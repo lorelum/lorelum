@@ -142,9 +142,14 @@ export function registerLorelum(
     if (stopped || event.toolName !== "bash" || typeof event.input.command !== "string") {
       return;
     }
-    const lookup = prepareLookup?.(event);
-    if (lookup === null) return;
-    if (lookup?.block) return lookup;
+    const preparation = prepareLookup?.(event, ctx);
+    const lookup = preparation instanceof Promise ? await preparation : preparation;
+    if (
+      lookup?.block ||
+      lookup?.input?.command?.toString().startsWith("LORELUM_REMINDER_REVISION=")
+    ) {
+      return lookup;
+    }
     const input = lookup?.input ?? event.input;
     const command = input.command as string;
     const requestGeneration = generation;

@@ -41,6 +41,7 @@ import { createFeedbackCommand } from "./feedback/index.js";
 import { createLogCommands } from "./log/command.js";
 import { createCliUpdateCommand } from "./update/update-command.js";
 import { createRegistryCommands } from "./registry-sources/commands.js";
+import { createDismissReminderCommand } from "./reminder/command.js";
 
 export interface CommandOption {
   readonly longFlag: string;
@@ -382,6 +383,7 @@ export const commandRegistry = snapshotCommandDefinitions([
   createUpdateCommand(sharedInstallServices),
   createCliUpdateCommand(),
   ...createRegistryCommands(),
+  createDismissReminderCommand(),
   createRemoveCommand({ store: sharedStore, storageRoot: sharedStorageRoot }),
   createGetCommand({
     store: sharedStore,

@@ -26,7 +26,16 @@ export type BridgeRequest =
       command: string;
       syntax?: "posix" | "powershell" | "cmd" | "fish" | "unknown";
     }
-  | { event: "read-hints"; sessionId: string };
+  | { event: "read-hints"; sessionId: string }
+  | {
+      event: "reminders";
+      revision: string;
+      operation: "read" | "create" | "stage-dismiss" | "revoke";
+      snapshot?: unknown;
+      sessionId?: string;
+      callId?: string;
+      id?: string;
+    };
 
 export type BridgeExecutor = (options: {
   cwd: string;

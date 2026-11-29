@@ -41,8 +41,12 @@ omp 插件 SHALL 从成功的 `todo init` 和 `append` 实际提交的任务登�
 - **THEN** 插件 SHALL 保留待查项并返回结果或原因，MUST NOT 自动重试或声明已消费
 
 #### Scenario: 用户显式撤销指定编号
-- **WHEN** 用户要求撤销一个待查编号，Agent 通过 omp Bash 提交独立前台命令 `: lorelum-cancel --todo <编号>`，宿主执行和原分支写回成功
-- **THEN** 插件 SHALL 在同一响应返回撤销状态，只移除该编号。插件 MUST NOT 发起检索、改写 todo 或注册独立撤销工具。审批拒绝或保存失败 MUST 保留提醒
+- **WHEN** Agent 在拥有该待查提醒的会话分支中通过既有命令执行工具调用 `lore reminder dismiss <编号>`，宿主允许执行且权威状态写回成功
+- **THEN** 同一调用 SHALL 返回撤销状态，只结束该编号。命令 MUST NOT 发起检索、改写原生 todo 或依赖专用模型工具。
+
+#### Scenario: 无法撤销指定编号
+- **WHEN** 命令缺少有效提醒作用域、编号未知或已终态、审批拒绝，或状态无法写回
+- **THEN** 命令或宿主 SHALL 给出对应结果或原因，MUST NOT 报告新的撤销成功，也 MUST NOT 修改其他会话或分支的同号提醒。写回未成功的待查项 SHALL 保持待查。
 
 #### Scenario: 压缩后重放旧编号
 - **WHEN** 摘要仍提到终态编号，模型再次提交绑定该编号的调用

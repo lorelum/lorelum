@@ -4,7 +4,7 @@ Source and maintenance notes for the omp Plugin. Installation and usage are docu
 
 `.omp-plugin/marketplace.json` points to this package; keep its entry version and the package version in sync. `omp.extensions` loads the Catalog and Practice reminder extensions. `skills/lorelum/` contains the generated omp Skill and its references. Host imports are type-only; the Plugin has no runtime dependencies.
 
-`extensions/practice-todo.ts` records `[query: question]` and `[get: exact.practice.id]` markers in the active omp session branch. Standalone bound Bash calls use native approval. A query with candidates or `finish-lookup`, or a get with the requested Practice body, settles its ID. To cancel at the user's request, submit `: lorelum-cancel --todo P2` as a standalone Bash command. The extension reports cancellation after the branch update succeeds. Settled IDs are rejected before Bash runs.
+The extension registers `[query: question]` and `[get: exact.practice.id]` from native todo results. The branch points at a Lorelum reminder revision; the CLI owns the reminder state. Standalone Bash calls use native approval. A completed query (including `finish-lookup`) or a get with the requested Practice body settles its ID. `lore reminder dismiss P2` dismisses an unnecessary lookup without changing the plan or running retrieval.
 
 Registration uses the operation and tasks in the successful host result. An `init` that carries forward a closed question leaves it closed. Explicitly appending that question can create a fresh reminder when no matching reminder is pending.
 

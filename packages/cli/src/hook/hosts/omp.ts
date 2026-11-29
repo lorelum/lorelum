@@ -1,5 +1,6 @@
 import { sessionRefSchema } from "@lorelum/backend/client";
 import type { Logger } from "@lorelum/log";
+import { handleReminderBridge } from "../../reminder/omp-bridge.js";
 import type {
   AutoUpdatePoller,
   CatalogReader,
@@ -28,6 +29,8 @@ type OmpBridgeResponse = {
   readonly additionalContext?: string;
   readonly updateNotice?: string;
   readonly command?: string;
+  readonly snapshot?: unknown;
+  readonly saved?: boolean;
 };
 
 function isOmpBridgeRequest(value: unknown): value is OmpBridgeRequest {
@@ -78,6 +81,14 @@ export function createOmpEndpoint(
   return {
     label: "omp",
     async handle(payload, { byteLength }): Promise<OmpBridgeResponse> {
+      if (
+        typeof payload === "object" &&
+        payload !== null &&
+        "event" in payload &&
+        payload.event === "reminders"
+      ) {
+        return handleReminderBridge(payload as Record<string, unknown>);
+      }
       if (!isOmpBridgeRequest(payload)) {
         throw new Error(
           "Lorelum omp Hook input must be a valid catalog, shell, or read-hints request.",

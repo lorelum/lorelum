@@ -14,6 +14,7 @@ Lorelum CLI 的普通命令默认在 stdout 输出可读 text。`lore pack list`
 - `lore feedback draft`：从一个 `traceId` 或高级 input 生成仅保存在本机的反馈草稿；默认包含已留存的同 trace `error`、`warn`、`info` 调用链，`--include-logs debug` 才追加此前记录的 debug。任何外发仍须用户单独确认；只有 credential 或其他实际敏感材料需要额外审阅。
 - `lore cache status` / `lore cache prune`：查看或显式清理用户级、可重建的 query cache；不会扫描或修改项目源文件。
 - [Get](get.md)：读取一个已安装 Practice。
+- `lore reminder dismiss <编号>`：在提供明确提醒作用域的 Agent 命令工具中撤销一条待查项。成功返回 `{id, state: "dismissed"}`，不检索、不启动 Backend、不改计划；缺少有效作用域或编号不可操作时返回 `reminder.inactive`，本地写入失败返回 `reminder.write-failed`。
 - [Pack catalog](list.md)：列出已安装 Pack 或其 Practice 目录。
 - [Pack 生命周期](packs.md)：安装、更新或移除某个 Pack。
 - [宿主 Hooks 与 omp extension bridge](hook.md)：提供受限的 Installed Pack Catalog、shell 会话身份和宿主支持的已读候选提示；区分原生 Hook envelope 与 omp 的进程内 extension 协议。
