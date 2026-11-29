@@ -199,6 +199,7 @@ test("returns machine-readable root capability discovery when explicitly request
         { name: "registry.list" },
         { name: "registry.remove" },
         { name: "registry.set-default" },
+        { name: "reminder.dismiss" },
         { name: "pack.remove" },
         { name: "get" },
         { name: "init" },
