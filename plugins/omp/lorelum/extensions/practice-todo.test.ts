@@ -1,0 +1,316 @@
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
+import { dismissReminder } from "../../../../packages/cli/src/reminder/store";
+import practiceTodo from "./practice-todo";
+
+const temporaryRoots: string[] = [];
+afterEach(() => {
+  for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function harness() {
+  type Result = { content: { text?: string }[] } | undefined;
+  type ResultHandler = (event: ToolResultEvent, ctx: ExtensionContext) => Promise<Result>;
+  type RestoreHandler = (event: unknown, ctx: ExtensionContext) => Promise<void>;
+  const handlers: ResultHandler[] = [];
+  const root = mkdtempSync(join(tmpdir(), "lore-reminders-test-"));
+  temporaryRoots.push(root);
+  let sessionId = "test-session";
+  let branch: { type: "custom"; customType: string; data: unknown }[] = [];
+  let restore: RestoreHandler;
+  const ctx = {
+    cwd: process.cwd(),
+    sessionManager: {
+      getSessionId: () => sessionId,
+      getBranch: () => branch,
+      ensureOnDisk: async () => {},
+    },
+  } as unknown as ExtensionContext;
+  const onResult = async (event: ToolResultEvent) => {
+    for (const handler of handlers) {
+      const result = await handler(event, ctx);
+      if (result) return result;
+    }
+  };
+  const prepare = practiceTodo(
+    {
+      on(name: string, handler: ResultHandler | RestoreHandler) {
+        if (name === "tool_result") handlers.push(handler as ResultHandler);
+        if (name === "session_tree") restore = handler as RestoreHandler;
+      },
+      appendEntry(customType: string, data: unknown) {
+        branch.push({ type: "custom", customType, data });
+      },
+    } as unknown as ExtensionAPI,
+    async ({ request }) => {
+      if (request.event !== "reminder-directory") throw new Error("Unexpected bridge request");
+      return {
+        code: 0,
+        stdout: JSON.stringify({ directory: join(root, request.sessionId, "reminders") }),
+      };
+    },
+  );
+
+  return {
+    branch() {
+      return [...branch];
+    },
+    async restore(path: typeof branch, session = "test-session") {
+      branch = [...path];
+      sessionId = session;
+      await restore(undefined, ctx);
+    },
+    lookup(command: string, id = "bash") {
+      return prepare(
+        { type: "tool_call", toolName: "bash", toolCallId: id, input: { command } },
+        ctx,
+      );
+    },
+    async finishLookup(command: string, response: unknown, isError = false) {
+      const capture = / > '([^']+)'$/.exec(command)?.[1];
+      if (!capture) throw new Error(`Missing stdout capture in ${command}`);
+      writeFileSync(capture, JSON.stringify(response));
+      return (
+        await onResult({
+          type: "tool_result",
+          toolName: "bash",
+          toolCallId: "bash",
+          input: { command },
+          content: [],
+          details: undefined,
+          isError,
+        })
+      )?.content.map((item) => item.text);
+    },
+    async cancel(id: string, isError = false) {
+      const command = `lore reminder dismiss ${id}`;
+      const prepared = await prepare(
+        { type: "tool_call", toolName: "bash", toolCallId: "cancel", input: { command } },
+        ctx,
+      );
+      const key = /^LORELUM_REMINDER_RECORD=([^ ]+)/.exec(String(prepared?.input?.command))?.[1];
+      if (!key) throw new Error("Dismissal was not bound");
+      if (!isError) {
+        expect(
+          dismissReminder(join(root, sessionId, "reminders"), key, { callId: "cancel", id }),
+        ).toBe("dismissed");
+      }
+      await onResult({
+        type: "tool_result",
+        toolName: "bash",
+        toolCallId: "cancel",
+        input: { command },
+        content: [],
+        details: undefined,
+        isError,
+      });
+    },
+    async todo(input: Record<string, unknown>, op: string, committed: string[], isError = false) {
+      const result = await onResult({
+        type: "tool_result",
+        toolName: "todo",
+        toolCallId: "todo",
+        input,
+        content: [{ type: "text", text: "Host todo result" }],
+        details: {
+          op,
+          storage: "session",
+          phases: [
+            { name: "Review", tasks: committed.map((content) => ({ content, status: "pending" })) },
+          ],
+        },
+        isError,
+      } satisfies ToolResultEvent);
+      return result?.content.at(-1)?.text;
+    },
+  };
+}
+
+test("a flat init survives replacement even with an empty phased list", async () => {
+  const { todo } = harness();
+  const task = "Investigate [query: Which layer owns fallback?]";
+  await todo({ op: "init", list: [], items: [task] }, "init", [task]);
+  expect(await todo({ op: "init", items: ["Continue"] }, "init", ["Continue"])).toBe(
+    "Pending Lorelum reminders:\nP1: [query: Which layer owns fallback?]",
+  );
+});
+
+test("append registers only the items the host appended, not the unused list", async () => {
+  const { todo } = harness();
+  const old = "Existing [query: Old question?]";
+  const added = "Verify [query: Which probe proves recovery?]";
+  expect(
+    await todo(
+      {
+        op: "append",
+        phase: "Review",
+        items: [added],
+        list: [{ phase: "Ignored", items: ["Ignored [query: Never written?]"] }],
+      },
+      "append",
+      [old, added],
+    ),
+  ).toBe("Pending Lorelum reminders:\nP1: [query: Which probe proves recovery?]");
+});
+
+test("the host's resolved operation takes precedence over an omitted input op", async () => {
+  const { todo } = harness();
+  const task = "Inspect [query: What is the accepted contract?]";
+  expect(await todo({ items: [task] }, "init", [task])).toBe(
+    "Pending Lorelum reminders:\nP1: [query: What is the accepted contract?]",
+  );
+});
+
+test("a rebuilt plan retains closure while a later append can register the same question again", async () => {
+  const { todo, cancel } = harness();
+  const first = "Review [query: Which failure is visible?]";
+  const added = "Verify [query: Which failure is visible?]";
+  const duplicate = "Document [query: Which failure is visible?]";
+  await todo({ op: "init", items: [first] }, "init", [first]);
+  await cancel("P1", true);
+  expect(await todo({ op: "init", items: [first] }, "init", [first])).toContain("P1: [query:");
+  await cancel("P1");
+  expect(await todo({ op: "init", items: [first] }, "init", [first])).toBeUndefined();
+  expect(await todo({ op: "append", items: [added] }, "append", [first, added])).toBe(
+    "Pending Lorelum reminders:\nP2: [query: Which failure is visible?]",
+  );
+  expect(
+    await todo({ op: "append", items: [duplicate] }, "append", [first, added, duplicate]),
+  ).toBe("Pending Lorelum reminders:\nP2: [query: Which failure is visible?]");
+});
+
+test("a rejected init leaves previously registered reminders intact", async () => {
+  const { todo } = harness();
+  const task = "Review [query: Which contract applies?]";
+  await todo({ op: "init", items: [task] }, "init", [task]);
+  const rejected = "Rejected [query: Never committed?]";
+  expect(
+    await todo({ op: "init", items: [rejected, rejected] }, "init", [task], true),
+  ).toBeUndefined();
+  expect(await todo({ op: "init", items: ["Continue"] }, "init", ["Continue"])).toBe(
+    "Pending Lorelum reminders:\nP1: [query: Which contract applies?]",
+  );
+});
+
+test("successful query settles one ID and replay is blocked before execution", async () => {
+  const { todo, lookup, finishLookup } = harness();
+  const query = 'lore query "How should recovery work?" --todo P1';
+  await todo({ op: "init" }, "init", [
+    "Design [query: How should recovery work?]",
+    "Read [get: sample.recovery]",
+  ]);
+  const command = (await lookup(query))?.input?.command as string;
+  expect(await lookup(query, "concurrent")).toMatchObject({
+    block: true,
+    reason: expect.stringContaining("already running"),
+  });
+  const response = {
+    command: "query",
+    ok: true,
+    data: { results: [{ practiceId: "sample.recovery" }] },
+  };
+  expect(await finishLookup(command, response)).toEqual([
+    JSON.stringify(response),
+    "Lorelum reminder P1 completed.",
+  ]);
+  expect(await lookup(query)).toMatchObject({
+    block: true,
+    reason: expect.stringContaining("settled"),
+  });
+  expect(await todo({ op: "init" }, "init", ["Continue"])).toBe(
+    "Pending Lorelum reminders:\nP2: [get: sample.recovery]",
+  );
+});
+
+test("preparation, incomplete envelopes and command errors keep a query pending", async () => {
+  const { todo, lookup, finishLookup } = harness();
+  const query = 'lore query "How should recovery work?" --todo P1';
+  await todo({ op: "init" }, "init", ["Design [query: How should recovery work?]"]);
+  for (const [data, isError] of [
+    [{ state: "preparing" }, false],
+    [{ results: [] }, false],
+    [{ results: [{ practiceId: "sample.recovery" }] }, true],
+  ] as const) {
+    const command = (await lookup(query))?.input?.command as string;
+    expect(
+      (await finishLookup(command, { command: "query", ok: true, data }, isError))?.at(-1),
+    ).toBe("Lorelum reminder P1 remains pending.");
+  }
+});
+
+test("a finished empty query settles only its ID and blocks replay", async () => {
+  const { todo, lookup, finishLookup } = harness();
+  const query = 'lore query "How should recovery work?" --todo P1';
+  await todo({ op: "init" }, "init", [
+    "Design [query: How should recovery work?]",
+    "Read [get: sample.recovery]",
+  ]);
+  const command = (await lookup(query))?.input?.command as string;
+  const response = {
+    command: "query",
+    ok: true,
+    data: { results: [], empty: { reason: "corpus-empty", nextAction: "finish-lookup" } },
+  };
+  expect(await finishLookup(command, response)).toEqual([
+    JSON.stringify(response),
+    "Lorelum reminder P1 completed.",
+  ]);
+  expect(await todo({ op: "init" }, "init", ["Continue"])).toBe(
+    "Pending Lorelum reminders:\nP2: [get: sample.recovery]",
+  );
+  expect(await lookup(query)).toMatchObject({
+    block: true,
+    reason: expect.stringContaining("settled"),
+  });
+});
+
+test("get requires the registered ID and full body", async () => {
+  const { todo, lookup, finishLookup } = harness();
+  await todo({ op: "init" }, "init", ["Read [get: sample.recovery]"]);
+  expect(await lookup("lore get other.practice --todo P1")).toMatchObject({ block: true });
+  const get = "lore get sample.recovery --todo P1";
+  for (const practice of [{ id: "sample.recovery" }, { id: "other.practice", body: "Other" }]) {
+    const command = (await lookup(get))?.input?.command as string;
+    expect(
+      (await finishLookup(command, { command: "get", ok: true, data: { practice } }))?.at(-1),
+    ).toBe("Lorelum reminder P1 remains pending.");
+  }
+  const command = (await lookup(get))?.input?.command as string;
+  expect(
+    (
+      await finishLookup(command, {
+        command: "get",
+        ok: true,
+        data: { practice: { id: "sample.recovery", body: "Recover explicitly." } },
+      })
+    )?.at(-1),
+  ).toBe("Lorelum reminder P1 completed.");
+});
+
+test("a large inherited reminder record restores on both paths while dismissal is path-local", async () => {
+  const host = harness();
+  const question = "Why?".repeat(9_000);
+  await host.todo({ op: "init" }, "init", [
+    `Review [query: ${question}]`,
+    "Read [get: match.exact]",
+  ]);
+  const common = host.branch();
+  await host.cancel("P1", true);
+  await host.restore(host.branch());
+  expect(await host.todo({ op: "init" }, "init", ["Continue"])).toContain(question);
+  await host.cancel("P1");
+  const dismissed = host.branch();
+  await host.restore(common, "fork");
+  expect(await host.todo({ op: "init" }, "init", ["Continue"])).toContain(question);
+  await host.restore(dismissed);
+  expect(await host.todo({ op: "init" }, "init", ["Continue"])).toBe(
+    "Pending Lorelum reminders:\nP2: [get: match.exact]",
+  );
+  expect(await host.lookup("lore reminder dismiss P1")).toMatchObject({
+    block: true,
+    reason: expect.stringContaining("settled"),
+  });
+});

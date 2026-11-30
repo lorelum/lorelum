@@ -7,16 +7,18 @@ import type {
   ToolCallEvent,
   ToolCallEventResult,
 } from "@oh-my-pi/pi-coding-agent";
-import { createBridgeExecutor, type BridgeRequest } from "./subprocess";
+import {
+  readReminderRecord,
+  removePendingDismissal,
+  writeReminderFile,
+  type Reminder,
+  type ReminderChange,
+  type ReminderRecord,
+} from "./reminder-files";
+import { createBridgeExecutor } from "./subprocess";
 
-const ENTRY = "lorelum.practice-todo";
-const REVISION = "lorelum.reminder-revision";
-
-interface Reminder {
-  action?: "query" | "get";
-  question: string;
-  closed: boolean;
-}
+const LEGACY_ENTRY = "lorelum.practice-todo";
+const RECORD = "lorelum.reminder-record";
 
 interface TodoDetails {
   op: string;
@@ -25,6 +27,7 @@ interface TodoDetails {
 
 interface RunningLookup {
   id: string;
+  directory: string;
   reminder: Reminder;
   capture: { directory: string; output: string };
 }
@@ -70,90 +73,83 @@ export default function practiceTodo(
   let reminders = new Map<string, Reminder>();
   let generation = 0;
   let ready = Promise.resolve();
-  let tail = Promise.resolve();
-  let dismissal: { callId: string; revision: string } | undefined;
-  let recoveryRequired = false;
-  const todoCalls = new Set<string>();
+  let location: { sessionId: string; directory: Promise<string> } | undefined;
+  const dismissals = new Map<string, { id: string; directory: string; record: ReminderRecord }>();
   const running = new Map<string, RunningLookup>();
 
-  async function bridge(
-    ctx: ExtensionContext,
-    request: Omit<Extract<BridgeRequest, { event: "reminders" }>, "event">,
-  ): Promise<{ snapshot?: [string, Reminder][]; saved?: boolean }> {
-    const result = await execute({
+  function locate(ctx: ExtensionContext): Promise<string> {
+    const sessionId = ctx.sessionManager.getSessionId();
+    if (location?.sessionId === sessionId) return location.directory;
+    const directory = execute({
       cwd: ctx.cwd,
       signal: new AbortController().signal,
-      request: { event: "reminders", ...request },
+      request: { event: "reminder-directory", sessionId },
+    }).then(({ code, stdout }) => {
+      if (code !== 0) throw new Error("Could not open this session's Lorelum reminder directory.");
+      const result: { directory?: unknown } = JSON.parse(stdout);
+      if (typeof result.directory !== "string")
+        throw new Error("Missing Lorelum reminder directory.");
+      return result.directory;
     });
-    if (result.code !== 0) throw new Error("Lorelum reminder storage is unavailable.");
-    return JSON.parse(result.stdout);
+    location = { sessionId, directory };
+    return directory;
   }
 
-  function serialize<T>(operation: () => Promise<T>): Promise<T> {
-    const result = tail.then(operation);
-    tail = result.then(
-      () => {},
-      () => {},
-    );
-    return result;
-  }
-
-  async function save(
-    next: Map<string, Reminder>,
-    ctx: ExtensionContext,
-    epoch: number,
-  ): Promise<void> {
-    const revision = crypto.randomUUID();
-    const result = await bridge(ctx, { operation: "create", revision, snapshot: [...next] });
-    if (!result.saved || epoch !== generation)
-      throw new Error("Reminder revision was not saved to this branch.");
-    api.appendEntry(REVISION, revision);
-    reminders = next;
-  }
-
-  async function finishDismissal(ctx: ExtensionContext): Promise<void> {
-    const active = dismissal;
-    if (!active) return;
-    try {
-      const { snapshot } = await bridge(ctx, { operation: "revoke", revision: active.revision });
-      if (!snapshot) throw new Error("Could not reload reminders after dismissal.");
-      reminders = new Map(snapshot);
-    } catch (error) {
-      recoveryRequired = true;
-      throw error;
-    } finally {
-      dismissal = undefined;
+  function apply(target: Map<string, Reminder>, change: ReminderChange): void {
+    if ("added" in change) {
+      for (const [id, reminder] of change.added) target.set(id, reminder);
+    } else {
+      const reminder = target.get(change.id);
+      if (reminder) reminder.closed = true;
     }
+  }
+
+  function save(ctx: ExtensionContext, directory: string, change: ReminderChange): void {
+    const record = { sessionId: ctx.sessionManager.getSessionId(), key: crypto.randomUUID() };
+    writeReminderFile(directory, `${record.key}.json`, change);
+    api.appendEntry(RECORD, record);
+    apply(reminders, change);
+  }
+
+  function finishDismissal(callId: string): void {
+    const scope = dismissals.get(callId);
+    if (!scope) return;
+    dismissals.delete(callId);
+    removePendingDismissal(scope.directory, scope.record.key);
+    const change = readReminderRecord(scope.directory, scope.record);
+    if (change) apply(reminders, change);
   }
 
   function clearRunning(): void {
     for (const { capture } of running.values()) removeCapture(capture.directory);
     running.clear();
-    todoCalls.clear();
+    for (const callId of dismissals.keys()) finishDismissal(callId);
   }
 
   function restore(_event: unknown, ctx: ExtensionContext): Promise<void> {
     const epoch = ++generation;
     clearRunning();
-    ready = serialize(async () => {
-      await finishDismissal(ctx);
-      if (epoch !== generation) return;
-      const entry = ctx.sessionManager
-        .getBranch()
-        .findLast(
-          (item) =>
-            item.type === "custom" && (item.customType === REVISION || item.customType === ENTRY),
-        );
-      if (entry?.customType === REVISION && typeof entry.data === "string") {
-        const { snapshot } = await bridge(ctx, { operation: "read", revision: entry.data });
-        if (!snapshot) throw new Error("Lorelum reminder revision is unavailable.");
-        if (epoch === generation) reminders = new Map(snapshot);
-      } else if (entry?.customType === ENTRY && Array.isArray(entry.data)) {
-        await save(new Map(entry.data as [string, Reminder][]), ctx, epoch);
-      } else {
-        reminders = new Map();
+    reminders = new Map();
+    const branch = ctx.sessionManager.getBranch();
+    const inherited = new Map<string, Reminder>();
+    let directory: string | undefined;
+    ready = (async () => {
+      for (const entry of branch) {
+        if (entry.type !== "custom") continue;
+        if (entry.customType === LEGACY_ENTRY && Array.isArray(entry.data)) {
+          inherited.clear();
+          for (const [id, reminder] of entry.data as [string, Reminder][]) {
+            inherited.set(id, { ...reminder });
+          }
+        } else if (entry.customType === RECORD) {
+          directory ??= await locate(ctx);
+          if (epoch !== generation) return;
+          const change = readReminderRecord(directory, entry.data as ReminderRecord);
+          if (change) apply(inherited, change);
+        }
       }
-    });
+      if (epoch === generation) reminders = inherited;
+    })();
     return ready;
   }
 
@@ -161,33 +157,22 @@ export default function practiceTodo(
   api.on("session_switch", restore);
   api.on("session_branch", restore);
   api.on("session_tree", restore);
-  api.on("tool_call", (event, ctx) => {
-    if (event.toolName !== "todo") return;
-    todoCalls.add(event.toolCallId);
-    // A batch can prepare a later Bash before executing its exclusive todo call.
-    // Native todo must never wait for a Bash call that has not started yet.
-    return serialize(() => finishDismissal(ctx));
-  });
-  api.on("turn_end", async (_event, ctx) => {
-    clearRunning();
-    await serialize(() => finishDismissal(ctx));
-  });
-  api.on("session_shutdown", async (_event, ctx) => {
+  api.on("turn_end", clearRunning);
+  api.on("session_shutdown", () => {
     generation++;
     clearRunning();
-    await serialize(() => finishDismissal(ctx));
   });
 
   api.on("tool_result", async (event, ctx) => {
     if (event.toolName !== "bash") return;
-    if (dismissal?.callId === event.toolCallId) {
-      await serialize(() => finishDismissal(ctx));
+    if (dismissals.has(event.toolCallId)) {
+      finishDismissal(event.toolCallId);
       return;
     }
     const lookup = running.get(event.toolCallId);
     if (!lookup) return;
     running.delete(event.toolCallId);
-    const { id, reminder, capture } = lookup;
+    const { id, reminder, directory, capture } = lookup;
     let text: string | undefined;
     try {
       text = readFileSync(capture.output, "utf8");
@@ -200,18 +185,12 @@ export default function practiceTodo(
 
     let status = `Lorelum reminder ${id} remains pending.`;
     if (!event.isError && text && completedLookup(text, reminder)) {
-      const epoch = generation;
-      status = await serialize(async () => {
-        if (epoch !== generation || reminders.get(id) !== reminder) return status;
-        const next = new Map(reminders);
-        next.set(id, { ...reminder, closed: true });
-        try {
-          await save(next, ctx, epoch);
-          return `Lorelum reminder ${id} completed.`;
-        } catch {
-          return `Lorelum reminder ${id} remains pending because its completion could not be saved.`;
-        }
-      });
+      try {
+        save(ctx, directory, { id });
+        status = `Lorelum reminder ${id} completed.`;
+      } catch {
+        status = `Lorelum reminder ${id} remains pending because its completion could not be saved.`;
+      }
     }
     return {
       content: [
@@ -224,22 +203,19 @@ export default function practiceTodo(
 
   api.on("tool_result", async (event, ctx) => {
     if (event.toolName !== "todo") return;
-    todoCalls.delete(event.toolCallId);
     if (event.isError) return;
     const epoch = generation;
-    await ready;
-    return serialize(async () => {
+    let status: string | undefined;
+    try {
+      await ready;
       if (epoch !== generation) return;
-      if (recoveryRequired)
-        throw new Error("Reopen this session before updating Lorelum reminders.");
       const details = event.details as TodoDetails | undefined;
       if (!details) return;
       const { op, phases } = details;
       if (op === "init" || op === "append") {
-        // The append result contains the whole plan. Only submitted append items
-        // identify the new tasks, whose contents are unique in the committed plan.
+        // Only submitted append items identify the new tasks in the committed plan.
         const appended = op === "append" ? new Set<string>(event.input.items) : undefined;
-        let next: Map<string, Reminder> | undefined;
+        const added: [string, Reminder][] = [];
         for (const { tasks } of phases) {
           for (const { content } of tasks) {
             if (appended && !appended.has(content)) continue;
@@ -249,36 +225,41 @@ export default function practiceTodo(
               const action = kind === "get" ? "get" : "query";
               const question = value.trim();
               if (!question) continue;
-              for (const item of (next ?? reminders).values()) {
-                if (
-                  (item.action ?? "query") === action &&
-                  item.question === question &&
-                  (op === "init" || !item.closed)
-                )
-                  continue markers;
-              }
-              next ??= new Map(reminders);
-              next.set(`P${next.size + 1}`, { action, question, closed: false });
+              const same = (item: Reminder) =>
+                (item.action ?? "query") === action &&
+                item.question === question &&
+                (op === "init" || !item.closed);
+              for (const item of reminders.values()) if (same(item)) continue markers;
+              if (added.some(([, item]) => same(item))) continue;
+              added.push([
+                `P${reminders.size + added.length + 1}`,
+                { action, question, closed: false },
+              ]);
             }
           }
         }
-        if (next) await save(next, ctx, epoch);
+        if (added.length) {
+          const directory = await locate(ctx);
+          if (epoch !== generation) return;
+          save(ctx, directory, { added });
+        }
       } else if (op !== "start" && op !== "done") {
         return;
       }
-
-      const pending: string[] = [];
-      for (const [id, { action, question, closed }] of reminders) {
-        if (!closed) pending.push(`${id}: [${action ?? "query"}: ${question}]`);
-      }
-      if (pending.length === 0) return;
-      return {
-        content: [
-          ...event.content,
-          { type: "text", text: `Pending Lorelum reminders:\n${pending.join("\n")}` },
-        ],
-      };
-    });
+    } catch {
+      status =
+        "Could not synchronize this session's Lorelum reminders. The native todo was not changed by Lorelum.";
+    }
+    if (epoch !== generation) return;
+    const pending: string[] = [];
+    for (const [id, { action, question, closed }] of reminders) {
+      if (!closed) pending.push(`${id}: [${action ?? "query"}: ${question}]`);
+    }
+    if (pending.length) {
+      const list = `Pending Lorelum reminders:\n${pending.join("\n")}`;
+      status = status ? `${status}\n${list}` : list;
+    }
+    if (status) return { content: [...event.content, { type: "text", text: status }] };
   });
 
   return (event, ctx) => {
@@ -296,18 +277,9 @@ export default function practiceTodo(
         reason: "Use one standalone lore query/get command with a literal target and --todo ID.",
       };
     const epoch = generation;
-    return ready.then(() =>
-      serialize(async () => {
+    return ready
+      .then(async (): Promise<ToolCallEventResult> => {
         if (epoch !== generation) return { block: true, reason: "The reminder branch changed." };
-        if (recoveryRequired)
-          return { block: true, reason: "Reopen this session before using Lorelum reminders." };
-        if (dismissal || (dismiss && (running.size || todoCalls.size))) {
-          return {
-            block: true,
-            reason:
-              "A Lorelum reminder call is already running; try the command after it finishes.",
-          };
-        }
         const reminder = reminders.get(id);
         if (!reminder || reminder.closed) {
           return {
@@ -338,7 +310,24 @@ export default function practiceTodo(
         ) {
           return { block: true, reason: `Run Lorelum reminder ${id} as a foreground Bash call.` };
         }
-        if ([...running.values()].some((lookup) => lookup.id === id)) {
+        const directory = await locate(ctx);
+        if (epoch !== generation) return { block: true, reason: "The reminder branch changed." };
+        if (reminder.closed) {
+          return {
+            block: true,
+            reason: `Lorelum reminder ${id} is settled in this branch. No lookup ran.`,
+          };
+        }
+        for (const active of dismissals.values()) {
+          if (active.id === id) {
+            return {
+              block: true,
+              reason: `Lorelum reminder ${id} already has a dismissal in progress.`,
+            };
+          }
+        }
+        for (const lookup of running.values()) {
+          if (lookup.id !== id) continue;
           return {
             block: true,
             reason: `Lorelum reminder ${id} is already running. No lookup ran.`,
@@ -346,53 +335,51 @@ export default function practiceTodo(
         }
         if (!match) {
           const sessionId = ctx.sessionManager.getSessionId();
-          const revision = crypto.randomUUID();
+          const record = { sessionId, key: crypto.randomUUID(), dismissal: true as const };
           const callId = event.toolCallId;
-          const result = await bridge(ctx, {
-            operation: "stage-dismiss",
-            revision,
-            sessionId,
-            callId,
-            id,
-            snapshot: [...reminders],
-          });
-          if (!result.saved || epoch !== generation) {
-            if (result.saved) await bridge(ctx, { operation: "revoke", revision });
-            return { block: true, reason: "Could not bind the dismissal to the current branch." };
-          }
-          api.appendEntry(REVISION, revision);
+          dismissals.set(callId, { id, directory, record });
           try {
+            // Persist the reference before permitting the CLI to commit its outcome.
+            api.appendEntry(RECORD, record);
             await ctx.sessionManager.ensureOnDisk();
+            if (epoch !== generation || !dismissals.has(callId)) {
+              return { block: true, reason: "The reminder branch changed." };
+            }
+            writeReminderFile(directory, `${record.key}.pending`, { id, callId });
           } catch {
-            await bridge(ctx, { operation: "revoke", revision });
+            dismissals.delete(callId);
             return {
               block: true,
               reason: "Could not save the dismissal scope. The reminder is still pending.",
             };
           }
-          if (epoch !== generation) {
-            await bridge(ctx, { operation: "revoke", revision });
-            return { block: true, reason: "The reminder branch changed." };
-          }
-          dismissal = { callId, revision };
           return {
-            input: { ...event.input, command: `LORELUM_REMINDER_REVISION=${revision} ${command}` },
+            input: { ...event.input, command: `LORELUM_REMINDER_RECORD=${record.key} ${command}` },
           };
         }
         const [, executable, action, literal] = match;
-        const directory = mkdtempSync(join(tmpdir(), "lore-lookup-"));
-        const output = join(directory, "result.json");
+        const capture = mkdtempSync(join(tmpdir(), "lore-lookup-"));
+        const output = join(capture, "result.json");
         // Foreground omp Bash uses its POSIX shell, including on Windows.
         const path = process.platform === "win32" ? output.replaceAll("\\", "/") : output;
         const quotedPath = `'${path.replaceAll("'", "'\\''")}'`;
-        running.set(event.toolCallId, { id, reminder, capture: { directory, output } });
+        running.set(event.toolCallId, {
+          id,
+          reminder,
+          directory,
+          capture: { directory: capture, output },
+        });
         return {
           input: {
             ...event.input,
             command: `${executable} ${action} ${literal} --json > ${quotedPath}`,
           },
         };
-      }),
-    );
+      })
+      .catch(() => ({
+        block: true,
+        reason:
+          "Could not open this session's Lorelum reminders. Reopen the session before retrying.",
+      }));
   };
 }

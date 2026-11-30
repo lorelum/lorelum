@@ -1,6 +1,8 @@
+import { createSessionService, sessionRefSchema } from "@lorelum/backend/client";
+import { join } from "node:path";
 import type { CommandDefinition } from "../registry.js";
 import { CliError, frameworkErrorCodes, invalidInvocationError } from "../runtime/errors.js";
-import { dismissReminder, reminderId, revisionId } from "./store.js";
+import { dismissReminder, reminderId, reminderRecordId } from "./store.js";
 
 export function createDismissReminderCommand(): CommandDefinition {
   return {
@@ -19,10 +21,13 @@ export function createDismissReminderCommand(): CommandDefinition {
     async handler({ positionals: [id] }) {
       if (!id || !reminderId.test(id))
         throw invalidInvocationError("Expected a reminder ID such as P1.");
-      const revision = process.env.LORELUM_REMINDER_REVISION;
-      const sessionId = process.env.PI_SESSION_ID;
+      const record = process.env.LORELUM_REMINDER_RECORD;
+      const session = sessionRefSchema.safeParse({
+        hostKey: "omp",
+        sessionId: process.env.PI_SESSION_ID,
+      });
       const callId = process.env.PI_TOOL_CALL_ID;
-      if (!revision || !revisionId.test(revision) || !sessionId || !callId) {
+      if (!record || !reminderRecordId.test(record) || !session.success || !callId) {
         throw new CliError(
           "reminder.inactive",
           "Run this command in the agent branch that owns the pending reminder.",
@@ -30,7 +35,8 @@ export function createDismissReminderCommand(): CommandDefinition {
       }
       let state: ReturnType<typeof dismissReminder>;
       try {
-        state = dismissReminder(revision, { sessionId, callId, id });
+        const directory = join(createSessionService().sessionDirectory(session.data), "reminders");
+        state = dismissReminder(directory, record, { callId, id });
       } catch (cause) {
         throw new CliError(
           "reminder.write-failed",

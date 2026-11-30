@@ -146,7 +146,7 @@ export function registerLorelum(
     const lookup = preparation instanceof Promise ? await preparation : preparation;
     if (
       lookup?.block ||
-      lookup?.input?.command?.toString().startsWith("LORELUM_REMINDER_REVISION=")
+      lookup?.input?.command?.toString().startsWith("LORELUM_REMINDER_RECORD=")
     ) {
       return lookup;
     }
