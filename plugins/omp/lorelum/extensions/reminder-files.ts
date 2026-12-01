@@ -13,6 +13,7 @@ export interface ReminderRecord {
   sessionId: string;
   key: string;
   dismissal?: true;
+  binding?: { id: string; callId: string };
 }
 
 export function writeReminderFile(directory: string, name: string, change: ReminderChange): void {

@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
@@ -19,7 +19,19 @@ function harness() {
   const root = mkdtempSync(join(tmpdir(), "lore-reminders-test-"));
   temporaryRoots.push(root);
   let sessionId = "test-session";
-  let branch: { type: "custom"; customType: string; data: unknown }[] = [];
+  type BranchEntry =
+    | { type: "custom"; customType: string; data: unknown }
+    | {
+        type: "message";
+        message: {
+          role: "toolResult";
+          toolName: "bash";
+          toolCallId: string;
+          isError: boolean;
+          content: { type: "text"; text: string }[];
+        };
+      };
+  let branch: BranchEntry[] = [];
   let restore: RestoreHandler;
   const ctx = {
     cwd: process.cwd(),
@@ -85,27 +97,35 @@ function harness() {
         })
       )?.content.map((item) => item.text);
     },
-    async cancel(id: string, isError = false) {
+    async cancel(id: string, isError = false, afterCommit?: (record: string) => void) {
+      const callId = crypto.randomUUID();
       const command = `lore reminder dismiss ${id}`;
       const prepared = await prepare(
-        { type: "tool_call", toolName: "bash", toolCallId: "cancel", input: { command } },
+        { type: "tool_call", toolName: "bash", toolCallId: callId, input: { command } },
         ctx,
       );
       const key = /^LORELUM_REMINDER_RECORD=([^ ]+)/.exec(String(prepared?.input?.command))?.[1];
       if (!key) throw new Error("Dismissal was not bound");
+      const directory = join(root, sessionId, "reminders");
       if (!isError) {
-        expect(
-          dismissReminder(join(root, sessionId, "reminders"), key, { callId: "cancel", id }),
-        ).toBe("dismissed");
+        expect(dismissReminder(directory, key, { callId, id })).toBe("dismissed");
+        afterCommit?.(join(directory, key));
       }
+      const content = [
+        { type: "text" as const, text: isError ? "Denied" : `id: ${id}\nstate: dismissed\n` },
+      ];
       await onResult({
         type: "tool_result",
         toolName: "bash",
-        toolCallId: "cancel",
+        toolCallId: callId,
         input: { command },
-        content: [],
+        content,
         details: undefined,
         isError,
+      });
+      branch.push({
+        type: "message",
+        message: { role: "toolResult", toolName: "bash", toolCallId: callId, isError, content },
       });
     },
     async todo(input: Record<string, unknown>, op: string, committed: string[], isError = false) {
@@ -313,4 +333,36 @@ test("a large inherited reminder record restores on both paths while dismissal i
     block: true,
     reason: expect.stringContaining("settled"),
   });
+});
+
+test("the CLI receipt settles only its branch when the committed file is lost", async () => {
+  const host = harness();
+  await host.todo({ op: "init" }, "init", ["Read [get: first]", "Read [get: second]"]);
+  const common = host.branch();
+  await host.cancel("P2", false, (record) => {
+    rmSync(`${record}.json`);
+    // A successful rename consumed the scope. A subsequent cleanup here would fail.
+    mkdirSync(`${record}.pending`);
+  });
+  const confirmed = host.branch();
+  const rebuild = () => host.todo({ op: "init" }, "init", ["Continue"]);
+  expect(await rebuild()).toBe("Pending Lorelum reminders:\nP1: [get: first]");
+  await host.restore(common);
+  expect(await rebuild()).toContain("P2: [get: second]");
+  await host.restore(confirmed);
+  expect(await rebuild()).toBe("Pending Lorelum reminders:\nP1: [get: first]");
+  expect(await host.lookup("lore get second --todo P2")).toMatchObject({ block: true });
+});
+
+test("a commit without a host receipt still closes the ID on the prepared branch", async () => {
+  const host = harness();
+  await host.todo({ op: "init" }, "init", ["Read [get: first]", "Read [get: second]"]);
+  let withoutReceipt = host.branch();
+  await host.cancel("P2", false, () => {
+    withoutReceipt = host.branch();
+  });
+  await host.restore(withoutReceipt);
+  expect(await host.todo({ op: "init" }, "init", ["Continue"])).toBe(
+    "Pending Lorelum reminders:\nP1: [get: first]",
+  );
 });

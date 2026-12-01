@@ -42,6 +42,20 @@ const lookupPrefix =
 const reminderSuffix = /^[ \t]+--todo[ \t]+(P[1-9]\d*)$/;
 const dismissCommand = /^lore(?:\.cmd)?[ \t]+reminder[ \t]+dismiss[ \t]+(P[1-9]\d*)$/;
 
+function hasDismissalReceipt(
+  result: { isError: boolean; content: readonly { type: string; text?: string }[] },
+  id: string,
+): boolean {
+  return (
+    !result.isError &&
+    result.content.some(
+      (part) =>
+        part.type === "text" &&
+        part.text?.trimEnd().replace(/\r\n/g, "\n") === `id: ${id}\nstate: dismissed`,
+    )
+  );
+}
+
 export type PreparePracticeLookup = (
   event: ToolCallEvent,
   ctx: ExtensionContext,
@@ -111,30 +125,44 @@ export default function practiceTodo(
     apply(reminders, change);
   }
 
-  function finishDismissal(callId: string): void {
+  function finishDismissal(callId: string, leavingBranch = false): void {
     const scope = dismissals.get(callId);
     if (!scope) return;
     dismissals.delete(callId);
     removePendingDismissal(scope.directory, scope.record.key);
+    if (leavingBranch) return;
     const change = readReminderRecord(scope.directory, scope.record);
     if (change) apply(reminders, change);
   }
 
-  function clearRunning(): void {
+  function clearRunning(leavingBranch = false): void {
     for (const { capture } of running.values()) removeCapture(capture.directory);
     running.clear();
-    for (const callId of dismissals.keys()) finishDismissal(callId);
+    for (const callId of dismissals.keys()) finishDismissal(callId, leavingBranch);
   }
 
   function restore(_event: unknown, ctx: ExtensionContext): Promise<void> {
     const epoch = ++generation;
-    clearRunning();
     reminders = new Map();
     const branch = ctx.sessionManager.getBranch();
     const inherited = new Map<string, Reminder>();
+    const unconfirmed = new Map<string, ReminderRecord>();
     let directory: string | undefined;
     ready = (async () => {
+      clearRunning(true);
       for (const entry of branch) {
+        if (entry.type === "message" && entry.message.role === "toolResult") {
+          const result = entry.message;
+          const record = unconfirmed.get(result.toolCallId);
+          if (
+            record?.binding &&
+            result.toolName === "bash" &&
+            hasDismissalReceipt(result, record.binding.id)
+          ) {
+            apply(inherited, { id: record.binding.id });
+            unconfirmed.delete(result.toolCallId);
+          }
+        }
         if (entry.type !== "custom") continue;
         if (entry.customType === LEGACY_ENTRY && Array.isArray(entry.data)) {
           inherited.clear();
@@ -144,7 +172,19 @@ export default function practiceTodo(
         } else if (entry.customType === RECORD) {
           directory ??= await locate(ctx);
           if (epoch !== generation) return;
-          const change = readReminderRecord(directory, entry.data as ReminderRecord);
+          const record = entry.data as ReminderRecord;
+          if (record.binding) {
+            unconfirmed.set(record.binding.callId, record);
+          } else {
+            const change = readReminderRecord(directory, record);
+            if (change) apply(inherited, change);
+          }
+        }
+      }
+      // A CLI can commit even when no successful Bash result reaches the branch.
+      if (directory) {
+        for (const record of unconfirmed.values()) {
+          const change = readReminderRecord(directory, record);
           if (change) apply(inherited, change);
         }
       }
@@ -157,16 +197,23 @@ export default function practiceTodo(
   api.on("session_switch", restore);
   api.on("session_branch", restore);
   api.on("session_tree", restore);
-  api.on("turn_end", clearRunning);
+  api.on("turn_end", () => clearRunning());
   api.on("session_shutdown", () => {
     generation++;
-    clearRunning();
+    clearRunning(true);
   });
 
   api.on("tool_result", async (event, ctx) => {
     if (event.toolName !== "bash") return;
-    if (dismissals.has(event.toolCallId)) {
-      finishDismissal(event.toolCallId);
+    const scope = dismissals.get(event.toolCallId);
+    if (scope) {
+      if (hasDismissalReceipt(event, scope.id)) {
+        // The CLI has consumed .pending. There is nothing to revoke or read back.
+        dismissals.delete(event.toolCallId);
+        apply(reminders, { id: scope.id });
+      } else {
+        finishDismissal(event.toolCallId);
+      }
       return;
     }
     const lookup = running.get(event.toolCallId);
@@ -335,8 +382,13 @@ export default function practiceTodo(
         }
         if (!match) {
           const sessionId = ctx.sessionManager.getSessionId();
-          const record = { sessionId, key: crypto.randomUUID(), dismissal: true as const };
           const callId = event.toolCallId;
+          const record = {
+            sessionId,
+            key: crypto.randomUUID(),
+            dismissal: true as const,
+            binding: { id, callId },
+          };
           dismissals.set(callId, { id, directory, record });
           try {
             // Persist the reference before permitting the CLI to commit its outcome.
@@ -345,7 +397,7 @@ export default function practiceTodo(
             if (epoch !== generation || !dismissals.has(callId)) {
               return { block: true, reason: "The reminder branch changed." };
             }
-            writeReminderFile(directory, `${record.key}.pending`, { id, callId });
+            writeReminderFile(directory, `${record.key}.pending`, record.binding);
           } catch {
             dismissals.delete(callId);
             return {
