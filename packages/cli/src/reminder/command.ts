@@ -1,8 +1,7 @@
-import { createSessionService, sessionRefSchema } from "@lorelum/backend/client";
-import { join } from "node:path";
+import { sessionRefSchema } from "@lorelum/backend/client";
 import type { CommandDefinition } from "../registry.js";
 import { CliError, frameworkErrorCodes, invalidInvocationError } from "../runtime/errors.js";
-import { dismissReminder, reminderId, reminderRecordId } from "./store.js";
+import { dismissReminder, ompReminderDirectory, reminderId, reminderRecordId } from "./store.js";
 
 export function createDismissReminderCommand(): CommandDefinition {
   return {
@@ -35,7 +34,7 @@ export function createDismissReminderCommand(): CommandDefinition {
       }
       let state: ReturnType<typeof dismissReminder>;
       try {
-        const directory = join(createSessionService().sessionDirectory(session.data), "reminders");
+        const directory = await ompReminderDirectory(session.data, "read");
         state = dismissReminder(directory, record, { callId, id });
       } catch (cause) {
         throw new CliError(

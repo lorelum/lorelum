@@ -59,7 +59,8 @@ function harness() {
       },
     } as unknown as ExtensionAPI,
     async ({ request }) => {
-      if (request.event !== "reminder-directory") throw new Error("Unexpected bridge request");
+      if (request.event !== "reminder-directory" && request.event !== "read-reminder-directory")
+        throw new Error("Unexpected bridge request");
       return {
         code: 0,
         stdout: JSON.stringify({ directory: directoryFor(request.sessionId) }),
@@ -318,6 +319,21 @@ test("get requires the registered ID and full body", async () => {
       })
     )?.at(-1),
   ).toBe("Lorelum reminder P1 completed.");
+});
+
+test("overlapping appends retain distinct IDs and register a shared marker only once", async () => {
+  const host = harness();
+  const first = "A [get: first] [get: shared]";
+  const second = "B [get: second] [get: shared]";
+  await Promise.all(
+    [first, second].map((item) =>
+      host.todo({ op: "append", items: [item] }, "append", [first, second]),
+    ),
+  );
+  await host.restore(host.branch());
+  expect(await host.todo({ op: "init" }, "init", ["Continue"])).toBe(
+    "Pending Lorelum reminders:\nP1: [get: first]\nP2: [get: shared]\nP3: [get: second]",
+  );
 });
 
 test("a large inherited reminder record restores on both paths while dismissal is path-local", async () => {

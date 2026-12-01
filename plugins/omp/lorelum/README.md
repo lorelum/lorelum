@@ -4,7 +4,7 @@ Source and maintenance notes for the omp Plugin. Installation and usage are docu
 
 `.omp-plugin/marketplace.json` points to this package; keep its entry version and the package version in sync. `omp.extensions` loads the Catalog and Practice reminder extensions. `skills/lorelum/` contains the generated omp Skill and its references. Host imports are type-only; the Plugin has no runtime dependencies.
 
-The extension registers `[query: question]` and `[get: exact.practice.id]` from native todo results. Each branch entry references one change in the originating session's `reminders/` directory beside `practice-reads.jsonl`. During replay, the extension resolves each originating session through the CLI's `reminder-directory` bridge and reuses its directory for subsequent records.
+The extension registers `[query: question]` and `[get: exact.practice.id]` from native todo results. Each branch entry references one change in the originating session's `reminders/` directory beside `practice-reads.jsonl`. Replay uses the read-only `read-reminder-directory` bridge to locate records, including those inherited from another session. The `reminder-directory` bridge prepares the owner directory for new records.
 
 Standalone Bash calls use native approval. A completed query (including `finish-lookup`) or a get with the requested Practice body settles its ID. For `lore reminder dismiss P2`, Bash shows the scoped command with `--json`. The CLI renames that call's pending file and returns the dismissed ID in its JSON result. The extension correlates that receipt with the Bash call on the active branch. Replay also recognizes receipts from earlier sessions that used text output. If the receipt never arrived, the extension reads the referenced change.
 

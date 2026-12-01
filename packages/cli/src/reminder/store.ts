@@ -1,6 +1,7 @@
 import {
   createSessionService,
   ensureSessionDirectory,
+  existingSessionDirectory,
   type SessionRef,
 } from "@lorelum/backend/client";
 import { readFileSync, renameSync } from "node:fs";
@@ -11,9 +12,14 @@ export const reminderRecordId = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 
 export async function ompReminderDirectory(
   session: SessionRef,
+  access: "read" | "write",
   sessions = createSessionService(),
 ): Promise<string> {
-  return join(await ensureSessionDirectory(sessions, session), "reminders");
+  const owner =
+    access === "write"
+      ? await ensureSessionDirectory(sessions, session)
+      : ((await existingSessionDirectory(sessions, session)) ?? sessions.sessionDirectory(session));
+  return join(owner, "reminders");
 }
 
 function missing(error: unknown): boolean {

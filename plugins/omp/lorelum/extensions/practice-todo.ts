@@ -104,13 +104,18 @@ export default function practiceTodo(
   const dismissals = new Map<string, { id: string; directory: string; record: ReminderRecord }>();
   const running = new Map<string, RunningLookup>();
 
-  function locate(ctx: ExtensionContext, sessionId: string): Promise<string> {
-    const cached = directories.get(sessionId);
+  function locate(
+    ctx: ExtensionContext,
+    sessionId: string,
+    event: "reminder-directory" | "read-reminder-directory" = "reminder-directory",
+  ): Promise<string> {
+    const key = `${event}:${sessionId}`;
+    const cached = directories.get(key);
     if (cached) return cached;
     const directory = execute({
       cwd: ctx.cwd,
       signal: new AbortController().signal,
-      request: { event: "reminder-directory", sessionId },
+      request: { event, sessionId },
     }).then(({ code, stdout }) => {
       if (code !== 0) throw new Error("Could not open this session's Lorelum reminder directory.");
       const result: { directory?: unknown } = JSON.parse(stdout);
@@ -118,8 +123,8 @@ export default function practiceTodo(
         throw new Error("Missing Lorelum reminder directory.");
       return result.directory;
     });
-    directories.set(sessionId, directory);
-    void directory.catch(() => directories.delete(sessionId));
+    directories.set(key, directory);
+    void directory.catch(() => directories.delete(key));
     return directory;
   }
 
@@ -162,7 +167,7 @@ export default function practiceTodo(
     const inherited = new Map<string, Reminder>();
     const unconfirmed = new Map<string, ReminderRecord>();
     async function replay(record: ReminderRecord): Promise<void> {
-      const directory = await locate(ctx, record.sessionId);
+      const directory = await locate(ctx, record.sessionId, "read-reminder-directory");
       if (epoch !== generation) return;
       const change = readReminderRecord(directory, record);
       if (change) apply(inherited, change);
@@ -278,6 +283,7 @@ export default function practiceTodo(
         // Only submitted append items identify the new tasks in the committed plan.
         const appended = op === "append" ? new Set<string>(event.input.items) : undefined;
         const added: [string, Reminder][] = [];
+        let directory: string | undefined;
         for (const { tasks } of phases) {
           for (const { content } of tasks) {
             if (appended && !appended.has(content)) continue;
@@ -287,6 +293,11 @@ export default function practiceTodo(
               const action = kind === "get" ? "get" : "query";
               const question = value.trim();
               if (!question) continue;
+              // Resolve once before assigning IDs so overlapping results see the latest additions.
+              if (!directory) {
+                directory = await locate(ctx, ctx.sessionManager.getSessionId());
+                if (epoch !== generation) return;
+              }
               const same = (item: Reminder) =>
                 (item.action ?? "query") === action &&
                 item.question === question &&
@@ -300,11 +311,7 @@ export default function practiceTodo(
             }
           }
         }
-        if (added.length) {
-          const directory = await locate(ctx, ctx.sessionManager.getSessionId());
-          if (epoch !== generation) return;
-          save(ctx, directory, { added });
-        }
+        if (directory && added.length) save(ctx, directory, { added });
       } else if (op !== "start" && op !== "done") {
         return;
       }

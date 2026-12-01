@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { createSessionService } from "@lorelum/backend/client";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { dismissReminder, ompReminderDirectory } from "./store.js";
@@ -12,9 +12,14 @@ test("a dismissal consumes only the prepared record in the selected session", as
   const token = crypto.randomUUID();
   const sibling = crypto.randomUUID();
   try {
-    const directory = await ompReminderDirectory({ hostKey: "omp", sessionId: "a" }, sessions);
-    const other = await ompReminderDirectory({ hostKey: "omp", sessionId: "b" }, sessions);
+    const a = { hostKey: "omp", sessionId: "a" } as const;
+    const b = { hostKey: "omp", sessionId: "b" } as const;
+    const directory = await ompReminderDirectory(a, "write", sessions);
+    const other = await ompReminderDirectory(b, "write", sessions);
     expect(directory).toBe(join(root, "sessions", "omp", "a", "reminders"));
+    rmSync(sessions.sessionDirectory(b), { recursive: true });
+    expect(await ompReminderDirectory(b, "read", sessions)).toBe(other);
+    expect(existsSync(sessions.sessionDirectory(b))).toBe(false);
     mkdirSync(directory);
     writeFileSync(join(directory, `${token}.pending`), JSON.stringify(binding));
     writeFileSync(join(directory, `${sibling}.pending`), JSON.stringify(binding));

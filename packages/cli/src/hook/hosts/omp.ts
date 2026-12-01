@@ -23,7 +23,10 @@ type OmpBridgeRequest =
       readonly command: string;
       readonly syntax?: ShellSyntax;
     }
-  | { readonly event: "read-hints" | "reminder-directory"; readonly sessionId: string };
+  | {
+      readonly event: "read-hints" | "reminder-directory" | "read-reminder-directory";
+      readonly sessionId: string;
+    };
 
 type OmpBridgeResponse = {
   readonly additionalContext?: string;
@@ -50,7 +53,8 @@ function isOmpBridgeRequest(value: unknown): value is OmpBridgeRequest {
   if (
     input.event !== "shell" &&
     input.event !== "read-hints" &&
-    input.event !== "reminder-directory"
+    input.event !== "reminder-directory" &&
+    input.event !== "read-reminder-directory"
   )
     return false;
   if (
@@ -87,15 +91,19 @@ export function createOmpEndpoint(
     async handle(payload, { byteLength }): Promise<OmpBridgeResponse> {
       if (!isOmpBridgeRequest(payload)) {
         throw new Error(
-          "Lorelum omp Hook input must be a valid catalog, shell, read-hints, or reminder-directory request.",
+          "Lorelum omp Hook input must be a valid catalog, shell, read-hints, reminder-directory, or read-reminder-directory request.",
         );
       }
       log?.debug("hook.payload.received", { byteLength, event: payload.event });
       let response: OmpBridgeResponse = {};
       switch (payload.event) {
         case "reminder-directory":
+        case "read-reminder-directory":
           return {
-            directory: await ompReminderDirectory({ hostKey: "omp", sessionId: payload.sessionId }),
+            directory: await ompReminderDirectory(
+              { hostKey: "omp", sessionId: payload.sessionId },
+              payload.event === "reminder-directory" ? "write" : "read",
+            ),
           };
         case "catalog":
           if (payload.agentKind !== "sub" || (await services.isSubagentCatalogEnabled())) {
