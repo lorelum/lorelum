@@ -18,6 +18,7 @@ function harness() {
   const handlers: ResultHandler[] = [];
   const root = mkdtempSync(join(tmpdir(), "lore-reminders-test-"));
   temporaryRoots.push(root);
+  const directoryFor = (owner: string) => join(root, `records-of-${owner}`);
   let sessionId = "test-session";
   type BranchEntry =
     | { type: "custom"; customType: string; data: unknown }
@@ -61,7 +62,7 @@ function harness() {
       if (request.event !== "reminder-directory") throw new Error("Unexpected bridge request");
       return {
         code: 0,
-        stdout: JSON.stringify({ directory: join(root, request.sessionId, "reminders") }),
+        stdout: JSON.stringify({ directory: directoryFor(request.sessionId) }),
       };
     },
   );
@@ -106,13 +107,22 @@ function harness() {
       );
       const key = /^LORELUM_REMINDER_RECORD=([^ ]+)/.exec(String(prepared?.input?.command))?.[1];
       if (!key) throw new Error("Dismissal was not bound");
-      const directory = join(root, sessionId, "reminders");
+      const directory = directoryFor(sessionId);
       if (!isError) {
         expect(dismissReminder(directory, key, { callId, id })).toBe("dismissed");
         afterCommit?.(join(directory, key));
       }
       const content = [
-        { type: "text" as const, text: isError ? "Denied" : `id: ${id}\nstate: dismissed\n` },
+        {
+          type: "text" as const,
+          text: isError
+            ? "Denied"
+            : JSON.stringify({
+                ok: true,
+                command: "reminder.dismiss",
+                data: { id, state: "dismissed" },
+              }),
+        },
       ];
       await onResult({
         type: "tool_result",
@@ -352,6 +362,13 @@ test("the CLI receipt settles only its branch when the committed file is lost", 
   await host.restore(confirmed);
   expect(await rebuild()).toBe("Pending Lorelum reminders:\nP1: [get: first]");
   expect(await host.lookup("lore get second --todo P2")).toMatchObject({ block: true });
+
+  // A pre-JSON session can have only the host's original receipt left.
+  const last = confirmed.at(-1);
+  if (last?.type !== "message") throw new Error("Missing Bash receipt");
+  last.message.content[0]!.text = "id: P2\r\nstate: dismissed\r\n";
+  await host.restore(confirmed);
+  expect(await rebuild()).toBe("Pending Lorelum reminders:\nP1: [get: first]");
 });
 
 test("a commit without a host receipt still closes the ID on the prepared branch", async () => {

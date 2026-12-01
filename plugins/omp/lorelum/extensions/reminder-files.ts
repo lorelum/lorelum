@@ -1,5 +1,5 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join } from "node:path";
 
 export interface Reminder {
   action?: "query" | "get";
@@ -25,24 +25,10 @@ export function readReminderRecord(
   directory: string,
   record: ReminderRecord,
 ): ReminderChange | undefined {
-  // omp forks can inherit records in the originating session. Never interpret
-  // a persisted session ID or record key as a path supplied by the caller.
-  if (
-    !record.sessionId ||
-    /[\\/:\0]/.test(record.sessionId) ||
-    record.sessionId === "." ||
-    record.sessionId === ".." ||
-    !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(record.key)
-  )
+  // The CLI resolves the owning session. Only the filename comes from the record.
+  if (!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(record.key))
     throw new Error("Invalid Lorelum reminder record reference.");
-  const path = join(
-    directory,
-    "..",
-    "..",
-    record.sessionId,
-    basename(directory),
-    `${record.key}.json`,
-  );
+  const path = join(directory, `${record.key}.json`);
   try {
     return JSON.parse(readFileSync(path, "utf8")) as ReminderChange;
   } catch (error) {

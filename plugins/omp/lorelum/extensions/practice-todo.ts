@@ -45,14 +45,27 @@ const dismissCommand = /^lore(?:\.cmd)?[ \t]+reminder[ \t]+dismiss[ \t]+(P[1-9]\
 function hasDismissalReceipt(
   result: { isError: boolean; content: readonly { type: string; text?: string }[] },
   id: string,
+  historical = false,
 ): boolean {
   return (
     !result.isError &&
-    result.content.some(
-      (part) =>
-        part.type === "text" &&
-        part.text?.trimEnd().replace(/\r\n/g, "\n") === `id: ${id}\nstate: dismissed`,
-    )
+    result.content.some((part) => {
+      if (part.type !== "text" || !part.text) return false;
+      try {
+        const receipt = JSON.parse(part.text);
+        return (
+          receipt?.ok === true &&
+          receipt.command === "reminder.dismiss" &&
+          receipt.data?.id === id &&
+          receipt.data.state === "dismissed"
+        );
+      } catch {
+        // Older branches contain the original two-line CLI receipt.
+        return (
+          historical && part.text.trimEnd().replace(/\r\n/g, "\n") === `id: ${id}\nstate: dismissed`
+        );
+      }
+    })
   );
 }
 
@@ -87,13 +100,13 @@ export default function practiceTodo(
   let reminders = new Map<string, Reminder>();
   let generation = 0;
   let ready = Promise.resolve();
-  let location: { sessionId: string; directory: Promise<string> } | undefined;
+  const directories = new Map<string, Promise<string>>();
   const dismissals = new Map<string, { id: string; directory: string; record: ReminderRecord }>();
   const running = new Map<string, RunningLookup>();
 
-  function locate(ctx: ExtensionContext): Promise<string> {
-    const sessionId = ctx.sessionManager.getSessionId();
-    if (location?.sessionId === sessionId) return location.directory;
+  function locate(ctx: ExtensionContext, sessionId: string): Promise<string> {
+    const cached = directories.get(sessionId);
+    if (cached) return cached;
     const directory = execute({
       cwd: ctx.cwd,
       signal: new AbortController().signal,
@@ -105,7 +118,8 @@ export default function practiceTodo(
         throw new Error("Missing Lorelum reminder directory.");
       return result.directory;
     });
-    location = { sessionId, directory };
+    directories.set(sessionId, directory);
+    void directory.catch(() => directories.delete(sessionId));
     return directory;
   }
 
@@ -147,17 +161,23 @@ export default function practiceTodo(
     const branch = ctx.sessionManager.getBranch();
     const inherited = new Map<string, Reminder>();
     const unconfirmed = new Map<string, ReminderRecord>();
-    let directory: string | undefined;
+    async function replay(record: ReminderRecord): Promise<void> {
+      const directory = await locate(ctx, record.sessionId);
+      if (epoch !== generation) return;
+      const change = readReminderRecord(directory, record);
+      if (change) apply(inherited, change);
+    }
     ready = (async () => {
       clearRunning(true);
       for (const entry of branch) {
+        if (epoch !== generation) return;
         if (entry.type === "message" && entry.message.role === "toolResult") {
           const result = entry.message;
           const record = unconfirmed.get(result.toolCallId);
           if (
             record?.binding &&
             result.toolName === "bash" &&
-            hasDismissalReceipt(result, record.binding.id)
+            hasDismissalReceipt(result, record.binding.id, true)
           ) {
             apply(inherited, { id: record.binding.id });
             unconfirmed.delete(result.toolCallId);
@@ -170,23 +190,18 @@ export default function practiceTodo(
             inherited.set(id, { ...reminder });
           }
         } else if (entry.customType === RECORD) {
-          directory ??= await locate(ctx);
-          if (epoch !== generation) return;
           const record = entry.data as ReminderRecord;
           if (record.binding) {
             unconfirmed.set(record.binding.callId, record);
           } else {
-            const change = readReminderRecord(directory, record);
-            if (change) apply(inherited, change);
+            await replay(record);
           }
         }
       }
       // A CLI can commit even when no successful Bash result reaches the branch.
-      if (directory) {
-        for (const record of unconfirmed.values()) {
-          const change = readReminderRecord(directory, record);
-          if (change) apply(inherited, change);
-        }
+      for (const record of unconfirmed.values()) {
+        if (epoch !== generation) return;
+        await replay(record);
       }
       if (epoch === generation) reminders = inherited;
     })();
@@ -286,7 +301,7 @@ export default function practiceTodo(
           }
         }
         if (added.length) {
-          const directory = await locate(ctx);
+          const directory = await locate(ctx, ctx.sessionManager.getSessionId());
           if (epoch !== generation) return;
           save(ctx, directory, { added });
         }
@@ -357,7 +372,7 @@ export default function practiceTodo(
         ) {
           return { block: true, reason: `Run Lorelum reminder ${id} as a foreground Bash call.` };
         }
-        const directory = await locate(ctx);
+        const directory = await locate(ctx, ctx.sessionManager.getSessionId());
         if (epoch !== generation) return { block: true, reason: "The reminder branch changed." };
         if (reminder.closed) {
           return {
@@ -406,7 +421,10 @@ export default function practiceTodo(
             };
           }
           return {
-            input: { ...event.input, command: `LORELUM_REMINDER_RECORD=${record.key} ${command}` },
+            input: {
+              ...event.input,
+              command: `LORELUM_REMINDER_RECORD=${record.key} ${command} --json`,
+            },
           };
         }
         const [, executable, action, literal] = match;
