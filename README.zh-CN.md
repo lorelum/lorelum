@@ -102,6 +102,8 @@ Agent 判断何时查询、哪些 Practice 适用。Lorelum 提供检索到的�
 lore pack install agentic-coding
 ```
 
+想选其他 Pack 或查看可用版本，请浏览[官方 Knowledge Pack 目录](https://github.com/lorelum/lorelum-packs)。
+
 安装保存 Pack，并启动所需的 semantic index 工作。响应中的 `data.indexSync` 表示索引已就绪、尚未完成或失败。索引失败不会撤销 Pack 安装。
 
 ### 3. 检索并阅读
@@ -135,12 +137,7 @@ lore get <practice-id>
 
 ## 选择或创建 Knowledge Pack
 
-| 官方 Pack | 版本 | 重点 |
-| --- | --- | --- |
-| `agentic-coding` | `0.5.1` | 34 条带明确停止点的步骤式决策 Practice，覆盖规划、实现、证据、恢复和交付 |
-| `pack-creator` | `0.2.0` | 27 条关于项目本地 Pack、编写、评审与 Registry 发布的 Practice |
-| `react-web-craft` | `0.1.0` | React Web 应用设计与性能：组件状态、异步数据流、代码加载、渲染与组合 |
-| `issue-pr-etiquette` | `0.1.0` | 可验证的单问题 Issue、单范围 PR、审查沟通与诚实披露 AI 协助 |
+在[官方 Knowledge Pack 目录](https://github.com/lorelum/lorelum-packs)查看有哪些 Pack、各自适用的场景和已发布版本。
 
 浏览已经安装的内容：
 
@@ -168,7 +165,7 @@ severity: warn
 验证规模应与实际改动和风险相称。仅修改文案时，无需重新验证无关的 API 或存储行为。
 ```
 
-每条 Practice 都应能独立理解：Agent 可能只检索到其中一条，并没有阅读整个 Pack。[创建 Pack](https://lorelum.com/zh/docs/create-pack)提供完整、可验证的示例，也可以浏览[官方 Pack 仓库](https://github.com/lorelum/lorelum-packs)。
+每条 Practice 都应能独立理解：Agent 可能只检索到其中一条，并没有阅读整个 Pack。[创建 Pack](https://lorelum.com/zh/docs/create-pack)提供完整、可验证的示例。
 
 ## 职责与边界
 

@@ -8,30 +8,20 @@ Knowledge Pack 是一组带版本的 Practice。安装与你的工作相关的 P
 
 ## 官方 Pack
 
-生态目前还很小，Lorelum 维护四个官方 Pack：
-
-| Pack             | 版本    | 内容                                     |
-| ---------------- | ------- | ---------------------------------------- |
-| `agentic-coding` | `0.5.1` | 34 条带明确停止点的步骤式决策 Practice，覆盖规划、实现、证据、恢复和交付 |
-| `pack-creator`   | `0.2.0` | 27 条关于项目本地 Pack、编写、评审与 Registry 发布的 Practice |
-| `react-web-craft` | `0.1.0` | React Web 应用设计与性能：组件状态、异步数据流、代码加载、渲染与组合 |
-| `issue-pr-etiquette` | `0.1.0` | 可验证的单问题 Issue、单范围 PR、审查沟通与诚实披露 AI 协助 |
+在 [GitHub 上的官方 Knowledge Pack 目录](https://github.com/lorelum/lorelum-packs)查看有哪些 Pack、各自适用的场景和已发布版本。安装时传入 Pack 名称，例如：
 
 ```sh
 lore pack install agentic-coding
-lore pack install pack-creator
-lore pack install react-web-craft
-lore pack install issue-pr-etiquette
 ```
 
-默认安装会解析 Registry 中最新发行版；只有在需要稳定复现时才指定固定版本。浏览本地安装内容：
+省略 `@version` 会安装所选 Registry 中的最新稳定版。只有需要特定发行版时才指定版本。要查看本地已安装的内容：
 
 ```sh
 lore pack list --details
 lore pack list agentic-coding
 ```
 
-第一条命令列出 Pack 元数据，第二条列出某个 Pack 中的 Practice；两者都不是整个生态的可用 Pack 目录。[官方 Pack 仓库](https://github.com/lorelum/lorelum-packs)包含源码和发布记录。更新、卸载、Registry、本地目录与 Store 选项见 [Pack 命令](./reference/packs)。
+第一条命令查看已安装 Pack 的元数据，包括版本；第二条列出某个已安装 Pack 中的 Practice。两条命令都不列出可下载的 Pack 或发行版。
 
 ## 选择 Registry 来源
 
@@ -45,7 +35,7 @@ lore registry list
 lore registry set-default team
 
 lore pack install team-pack
-lore pack update team-pack@0.2.0
+lore pack update team-pack
 ```
 
 默认来源是显式的：不传 `--registry` 时，install/update 使用保存的 default；未设置时使用
