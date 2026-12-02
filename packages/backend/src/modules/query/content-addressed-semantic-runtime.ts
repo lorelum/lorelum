@@ -749,8 +749,6 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
         operation.task.catch(() => undefined),
         Date.now() + policy.maxWaitMs,
       );
-      if ((await progress.status()).state === "ready")
-        return this.withContext(target, await complete());
     }
     const pending = async (): Promise<ContentAddressedSemanticQueryResult> => {
       const observed = await this.indexOperation(operation.operationId);
@@ -761,6 +759,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
           preparationId: observed.preparationId,
         });
       const status = await progress.status();
+      if (status.state === "ready") return this.withContext(target, await complete());
       return this.withContext(target, {
         state: "indexing",
         operationId: operation.operationId,
@@ -769,10 +768,12 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       });
     };
     const available = await progress.status();
+    if (available.state === "ready") return this.withContext(target, await complete());
     // Do not spend the single local model slot on a query embedding when the
     // caller cannot accept the resulting partial coverage anyway. This keeps
     // strict queries observational while a document batch continues indexing.
     if (
+      policy.minCoveragePercent === 100 ||
       available.state !== "indexing" ||
       available.indexedPracticeCount === 0 ||
       available.indexedPracticeCount * 100 <

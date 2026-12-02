@@ -720,8 +720,12 @@ ${id}
   }
 });
 
-test("queries only the 50 current Store Practices published by incremental progress", async () => {
+test("returns usable Store progress but waits for publication when complete coverage is required", async () => {
   const cache = await mkdtemp(join(tmpdir(), "lorelum-backend-store-progress-cache-"));
+  const secondBatch = Promise.withResolvers<void>();
+  const beforePublish = Promise.withResolvers<void>();
+  const publish = Promise.withResolvers<void>();
+  let runtime: ContentAddressedSemanticRuntime | undefined;
   try {
     const practices = Object.freeze(
       Array.from({ length: 100 }, (_value, index) =>
@@ -729,12 +733,18 @@ test("queries only the 50 current Store Practices published by incremental progr
       ),
     );
     const encoding = { encodingId, dimensions: 2 };
-    let releaseSecond!: () => void;
-    const second = new Promise<void>((resolve) => {
-      releaseSecond = resolve;
-    });
+    const journal = new (class extends SemanticOperationJournal {
+      override async upsert(record: Parameters<SemanticOperationJournal["upsert"]>[0]) {
+        await super.upsert(record);
+        // The last batch is readable while the builder is still recording progress.
+        if (record.state === "building" && record.indexedPracticeCount === practices.length) {
+          beforePublish.resolve();
+          await publish.promise;
+        }
+      }
+    })(join(cache, "journal"));
     let queryEmbeddings = 0;
-    const runtime = new ContentAddressedSemanticRuntime(
+    runtime = new ContentAddressedSemanticRuntime(
       {
         async readSnapshotIdentity() {
           return {
@@ -760,7 +770,7 @@ test("queries only the 50 current Store Practices published by incremental progr
       {
         maxBatchSize: 50,
         async embed(inputs) {
-          if (inputs.some((text) => /platform\.0[5-9]\d/.test(text))) await second;
+          if (inputs.some((text) => /platform\.0[5-9]\d/.test(text))) await secondBatch.promise;
           return { encodingId, vectors: inputs.map(() => [1, 0]) };
         },
       },
@@ -779,13 +789,17 @@ test("queries only the 50 current Store Practices published by incremental progr
           throw new Error("model preparation should not be needed");
         },
       },
+      journal,
     );
-    const result = await runtime.query(
-      { rootPath: "/isolated/store-progress" },
-      { kind: "store", cacheRoot: cache },
-      { text: "Store Practice", limit: 50 },
-      { maxWaitMs: 1_000, minCoveragePercent: 0, ranking: "rrf60" },
-    );
+    const root = { rootPath: "/isolated/store-progress" };
+    const target = { kind: "store", cacheRoot: cache } as const;
+    const request = { text: "Store Practice", limit: 50 };
+    const strict = { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" } as const;
+    const result = await runtime.query(root, target, request, {
+      maxWaitMs: 1_000,
+      minCoveragePercent: 0,
+      ranking: "rrf60",
+    });
     expect(result).toMatchObject({
       mode: "semantic",
       coverage: "partial",
@@ -797,18 +811,30 @@ test("queries only the 50 current Store Practices published by incremental progr
     expect(result.results).toHaveLength(50);
     expect(result.results.every((item) => Number(item.practiceId.slice(-3)) < 50)).toBe(true);
     expect(queryEmbeddings).toBe(1);
-    await expect(
-      runtime.query(
-        { rootPath: "/isolated/store-progress" },
-        { kind: "store", cacheRoot: cache },
-        { text: "Store Practice", limit: 50 },
-        { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" },
-      ),
-    ).resolves.toMatchObject({ state: "indexing", indexedPracticeCount: 50 });
+    await expect(runtime.query(root, target, request, strict)).resolves.toMatchObject({
+      state: "indexing",
+      indexedPracticeCount: 50,
+    });
     expect(queryEmbeddings).toBe(1);
-    releaseSecond();
+    secondBatch.resolve();
+    await beforePublish.promise;
+
+    await expect(runtime.query(root, target, request, strict)).resolves.toMatchObject({
+      state: "indexing",
+      indexedPracticeCount: 100,
+      totalPracticeCount: 100,
+    });
+    expect(queryEmbeddings).toBe(1);
+    publish.resolve();
     await runtime.waitForIdle();
+    await expect(runtime.query(root, target, request, strict)).resolves.toMatchObject({
+      coverage: "complete",
+      ranking: "rrf60",
+    });
   } finally {
+    secondBatch.resolve();
+    publish.resolve();
+    await runtime?.waitForIdle();
     await rm(cache, { recursive: true, force: true });
   }
 });
