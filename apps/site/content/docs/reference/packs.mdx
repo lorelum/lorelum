@@ -11,11 +11,11 @@ lore pack install agentic-coding
 
 Global `--store-root <path>` selects the LocalStore and `--log-level <level>` controls stderr logs. `--registry <source>` and `--path <directory>` are specific to install and update; they select mutually exclusive source routes.
 
-A version pins the release. Omitting it selects the selected Registry's latest release. Without `--registry`, Lorelum uses the saved default Registry or the built-in `official` source. Pass a saved alias or a one-time supported Git locator with `--registry`; see [Install and manage Packs](../packs) for catalog commands, accepted transports, and no-fallback behavior.
+Use `@version` to select an exact release, or omit it to use the latest stable release from the selected Registry. Without `--registry`, Lorelum uses the saved default Registry or the built-in `official` source. Pass a saved alias or a one-time supported Git locator with `--registry`; see [Install and manage Packs](../packs) for Pack discovery, accepted transports, and no-fallback behavior.
 
 ```sh
 lore pack install team-pack --registry team
-lore pack update team-pack@0.2.0 --registry https://gitlab.com/acme/team-packs.git
+lore pack update team-pack --registry https://gitlab.com/acme/team-packs.git
 ```
 
 For a transient local Pack directory, omit the Pack positional and use `--path`:

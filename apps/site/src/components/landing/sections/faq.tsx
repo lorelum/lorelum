@@ -8,7 +8,17 @@ export function Faq({ lang }: { lang: string }) {
   const faqs = [
     { q: t.faq1q, a: t.faq1a },
     { q: t.faq2q, a: t.faq2a },
-    { q: t.faq3q, a: t.faq3a },
+    {
+      q: t.faq3q,
+      a: (
+        <>
+          {t.faq3a}{" "}
+          <a className="text-fd-primary underline" href="https://github.com/lorelum/lorelum-packs">
+            {t.faq3Link}
+          </a>
+        </>
+      ),
+    },
     { q: t.faq4q, a: t.faq4a },
   ];
 

@@ -11,13 +11,13 @@ lore pack install agentic-coding
 
 全局 `--store-root <path>` 选择 LocalStore，`--log-level <level>` 控制 stderr 日志；`--registry <source>` 与 `--path <directory>` 仅用于 install 和 update，并选择互斥的 source route。
 
-指定版本可固定发行内容。省略版本时，使用选中 Registry 的最新版本。不传 `--registry` 时，Lorelum
+用 `@version` 选择确切的发行版，或省略它以使用所选 Registry 中的最新稳定版。不传 `--registry` 时，Lorelum
 使用保存的 default Registry；没有 default 时使用内置 `official`。`--registry` 可以接已保存 alias，
-也可以接一次性的受支持 Git locator。catalog 命令、transport 和“不回退”行为见[安装与管理 Pack](../packs)。
+也可以接一次性的受支持 Git locator。查找 Pack、支持的传输方式和“不回退”行为见[安装与管理 Pack](../packs)。
 
 ```sh
 lore pack install team-pack --registry team
-lore pack update team-pack@0.2.0 --registry https://gitlab.com/acme/team-packs.git
+lore pack update team-pack --registry https://gitlab.com/acme/team-packs.git
 ```
 
 如果要从一次性的本地 Pack 目录读取，则不要传 Pack positional，改用 `--path`：

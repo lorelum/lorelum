@@ -13,8 +13,8 @@ selected by this option.
 lore pack install agentic-coding
 
 # Saved alias or one-time remote Git locator.
-lore pack install team-pack@0.1.0 --registry team
-lore pack update team-pack@0.2.0 --registry https://git.example.com/acme/team-packs.git
+lore pack install team-pack --registry team
+lore pack update team-pack --registry https://git.example.com/acme/team-packs.git
 
 # One transient local Pack directory.
 lore pack install --path ./packs/team-pack
