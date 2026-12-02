@@ -150,6 +150,8 @@ lore --store-root ./scratch pack migrate --json
 lore --store-root ./scratch pack list tools
 ```
 
+If the path does not point to an existing Pack Store, the command reports an error rather than creating one. Retry with the directory where your Packs are installed.
+
 `data.layoutVersion` is `2`; `data.migrated` counts the installed Packs converted this time (`0` if already converted). No other Store changes. Your versions, Practices, resources, and source preferences stay intact, without downloading or reindexing. Get each new `packRoot` from `pack list <name>` or the matching Store source in `get`. Open resources relative to **that returned root**, then carry on updating as usual. Do not strip `p-` from an old path: the former root of `tools` may now belong to `p-tools`. There are no compatibility links.
 
 For example, if the installed `tools` Pack links to `resource:references/guide.md`, this shell example uses `jq` to open it from the migrated Store:

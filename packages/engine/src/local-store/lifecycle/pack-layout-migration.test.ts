@@ -3,6 +3,7 @@ import {
   lstat,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   readlink,
   realpath,
@@ -28,6 +29,7 @@ import {
   writeManifest,
 } from "../storage/manifest/manifest-store";
 import { openLocalStoreRepository, sqlitePath } from "../storage/sqlite/database";
+import { StoreNotFoundError } from "./errors";
 import { createLocalStore } from "./local-store";
 import { getEffectivePracticeWithPackRoots } from "./open";
 import { migratePackLayout } from "./pack-layout-migration";
@@ -396,7 +398,23 @@ test("a missing migration commit record cannot be replaced by reindex or migrate
   });
 });
 
-test("fresh, persisted empty v1, and unsupported Stores are distinct before initialization", async () => {
+test("migration refuses a missing root or a non-Store path without initializing it", async () => {
+  await withRoot(async (rootPath) => {
+    const missing = join(rootPath, "typo", "store");
+    await expect(migratePackLayout(missing)).rejects.toBeInstanceOf(StoreNotFoundError);
+    expect(await readdir(rootPath)).toEqual([]);
+
+    await expect(migratePackLayout(rootPath)).rejects.toBeInstanceOf(StoreNotFoundError);
+    const other = join(rootPath, "my-file");
+    await writeFile(other, "unrelated");
+    await expect(migratePackLayout(other)).rejects.toBeInstanceOf(StoreNotFoundError);
+    await expect(migratePackLayout(rootPath)).rejects.toBeInstanceOf(StoreNotFoundError);
+    expect(await readdir(rootPath)).toEqual(["my-file"]);
+    expect(await readFile(other, "utf8")).toBe("unrelated");
+  });
+});
+
+test("existing empty Stores and unsupported layouts are distinct", async () => {
   await withRoot(async (rootPath) => {
     const store = createLocalStore();
     const unknown = JSON.stringify({ ...createEmptyManifest(), schemaVersion: 41 });
@@ -406,8 +424,10 @@ test("fresh, persisted empty v1, and unsupported Stores are distinct before init
     expect(await readFile(manifestPath(rootPath), "utf8")).toBe(unknown);
     await expect(lstat(sqlitePath(rootPath))).rejects.toMatchObject({ code: "ENOENT" });
     await unlink(manifestPath(rootPath));
+    await store.open({ rootPath }); // Initializes SQLite without installing any Packs.
     expect(await migratePackLayout(rootPath)).toEqual({ layoutVersion: 2, migrated: 0 });
     expect((await databaseState(rootPath)).snapshot).toBeUndefined();
+    await unlink(sqlitePath(rootPath)); // An empty v1 manifest is sufficient without SQLite.
     await writeManifest(rootPath, { ...createEmptyManifest(), schemaVersion: 1 });
     expect(await migratePackLayout(rootPath)).toEqual({ layoutVersion: 2, migrated: 0 });
     expect(await readManifest(rootPath)).toEqual({ ...createEmptyManifest(), generation: 1 });

@@ -22,7 +22,7 @@ function slotsPath(rootPath: string, operationId: string): string {
   return join(rootPath, "packs", `.migrate-${operationId}`);
 }
 
-async function statIfPresent(path: string) {
+export async function statIfPresent(path: string) {
   try {
     return await lstat(path);
   } catch (error) {

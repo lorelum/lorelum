@@ -1,4 +1,3 @@
-import { mkdir } from "node:fs/promises";
 import { isPortablePackName } from "@lorelum/format";
 
 import type { LocalStoreRepository } from "../../persistence/repositories/local-store";
@@ -10,28 +9,46 @@ import {
 } from "../storage/journal/operation-journal";
 import {
   installedPackEntriesEqual,
+  manifestPath,
   storageKeyFor,
   type InstalledPacksManifest,
 } from "../storage/manifest/manifest-store";
 import { acquireMutationLock } from "../storage/mutation-lock";
-import { openLocalStoreRepository } from "../storage/sqlite/database";
+import { openLocalStoreRepository, sqlitePath } from "../storage/sqlite/database";
 import { resetLegacyStoreUnderLock } from "../storage/sqlite/legacy-reset";
 import { nextStoreCounter } from "./counters";
+import { StoreNotFoundError } from "./errors";
 import {
   finishPackLayoutMigration,
   preflightPackLayout,
   stagePackLayout,
+  statIfPresent,
   throwLayoutIoError,
   type LayoutCheckpoint,
 } from "./pack-layout-recovery";
 import { runStoreRecovery } from "./recovery";
+
+/** Opening SQLite would initialize a mistyped target; check for existing Store files first. */
+async function requireExistingStore(rootPath: string): Promise<void> {
+  try {
+    if (
+      (await statIfPresent(manifestPath(rootPath))) ||
+      (await statIfPresent(sqlitePath(rootPath)))
+    ) {
+      return;
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOTDIR") throwLayoutIoError(rootPath, error);
+  }
+  throw new StoreNotFoundError(rootPath);
+}
 
 /** Explicit offline alpha conversion. The SQLite commit separates the two rename rounds. */
 export async function migratePackLayout(
   rootPath: string,
   checkpoint?: LayoutCheckpoint,
 ): Promise<{ layoutVersion: 2; migrated: number }> {
-  await mkdir(rootPath, { recursive: true });
+  await requireExistingStore(rootPath);
   const lock = await acquireMutationLock(rootPath);
   let repository: LocalStoreRepository | undefined;
   try {

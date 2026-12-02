@@ -111,6 +111,7 @@ lore --store-root ./scratch pack migrate  # 只迁移指定 Store
 
 | 遇到什么 | 用户得到什么、怎么继续 |
 |---|---|
+| 指定的路径不存在或不是 Pack Store | 报错并指出所选路径，不创建目录或数据库。用 `--store-root` 指向已有 Store 后重试。 |
 | 老 Store 同时装了 `tools` 和 `p-tools` | 工具按各自的安装记录搬迁，不让用户手工排序或暂时卸载其中一个。迁移后各自的 `current` 仍指向各自的资源。 |
 | 原来就装有 `con`，或目标位置放着程序不拥有的对象 | 迁移说明具体 Pack 或占位路径，不覆盖对象、不擅改 Pack 身份。旧布局仍可使用。准备迁移时，可先从旧 `packRoot` 保存需要的资源，再用 `lore pack remove con` 移除旧项；要继续使用该 Pack，可安装作者提供的合法名版本。占位则由用户移走后重跑。其他正常 Pack 的更新不以解决此问题为前提。 |
 | 迁移中断 | 使用同一过渡 alpha 重跑 `lore pack migrate`，工具依据上次提交恢复，不要求手工改 SQLite、删除 Store 或重下 Pack。正在使用 Store 的进程不能取得一致状态时，沿用已有忙碌/恢复提示。 |

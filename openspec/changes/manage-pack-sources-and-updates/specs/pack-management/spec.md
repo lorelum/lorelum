@@ -122,6 +122,10 @@ Format 的新 Pack 名 SHALL 沿用现有单段 lowercase kebab-case 规则，�
 
 `lore pack migrate` SHALL 仅在所选 Store 内原地将 v1 转为 v2，支持全局 `--store-root`；不接触其他 Store、项目、Registry catalog、网络或 Backend，不重新取得或改写 Pack 内容，不推断或回填来源。成功后 manifest、已安装名称/版本、artifact、Practice 与资源 MUST 一致，原 digest、来源（含无记录）和 `effectiveRevision` 不变，不触发索引更新。MUST 使用 v2 的实际目录和 `current`，不保留旧路径兼容链接。成功 JSON 的 `data` SHALL 为 `{ "layoutVersion": 2, "migrated": N }`，`N` 为本次转换的已安装 Pack 数；已是 v2 时返回 0，不重复修改。
 
+#### Scenario: 错误路径不会创建 Store
+- **WHEN** 迁移目标不存在，或所选目录没有 Pack Store 的清单和数据库
+- **THEN** 命令 MUST 以 `usage.invalid` 退出 2，指出所选路径并提示指定已有 Store；不得创建目录、锁或 SQLite 文件，也不得以 `migrated: 0` 报告成功
+
 #### Scenario: 合法路径重叠不是未知冲突
 - **WHEN** `lore --store-root ./scratch pack migrate --json` 离线迁移一个同时安装 `foo`、`p-foo` 的 v1 Store
 - **THEN** MUST 返回 `data: {"layoutVersion":2,"migrated":2}`；原 `packs/p-foo` 是 `foo` 的已知旧目录，不是未知占位。迁移后分别按两个原名读取各自原有资源；另一 Store 不变，再执行同一命令返回 `migrated: 0`

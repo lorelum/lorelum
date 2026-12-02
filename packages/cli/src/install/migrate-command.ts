@@ -1,5 +1,6 @@
 import {
   StoreBusyError,
+  StoreNotFoundError,
   StoreRecoveryRequiredError,
   type LocalStore,
   type StorageRoot,
@@ -15,7 +16,7 @@ export function createPackMigrateCommand(services: {
 }): CommandDefinition {
   return {
     name: "pack.migrate",
-    summary: "Move this alpha Store to Pack-name directories. Refresh saved Pack roots afterward.",
+    summary: "Migrate an existing alpha Pack Store in place. Refresh saved Pack roots afterward.",
     positionals: [],
     options: [],
     resultSchema: {
@@ -36,6 +37,12 @@ export function createPackMigrateCommand(services: {
         const { layoutVersion, migrated } = await services.store.migratePackLayout(root);
         return { data: { layoutVersion, migrated } };
       } catch (error) {
+        if (error instanceof StoreNotFoundError) {
+          throw new CliError(
+            cliErrorCodes.usageInvalid,
+            `${error.message} Use --store-root to select the existing Store.`,
+          );
+        }
         if (error instanceof StoreBusyError) {
           throw new CliError(
             cliErrorCodes.storeBusy,

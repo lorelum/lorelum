@@ -48,6 +48,7 @@ export {
   PackNotInstalledError,
   PackUpdateSourceChangedError,
   StoreCounterExhaustedError,
+  StoreNotFoundError,
   StoreSnapshotChangedError,
   UpgradeRequiredError,
 } from "./lifecycle/errors";

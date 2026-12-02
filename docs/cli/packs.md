@@ -120,4 +120,6 @@ The layout belongs to the selected Store, not the CLI version. New Stores use v2
 
 Only `lore [--store-root <path>] pack migrate --json` converts that Store, offline and in place. Successful `data` is `{ "layoutVersion": 2, "migrated": N }` (active Packs converted, `0` on repeated v2 runs). It neither refreshes Pack contents nor backfills sources, changes `effectiveRevision`, or starts indexing. Reserved names and unmanaged conflicting objects are reported without overwrite. Rerun with the same transition alpha and root after resolving a conflict or interruption.
 
+Migration does not initialize a Store. A missing root or a directory with neither a Store manifest nor a Store database returns `usage.invalid` (exit `2`) without writing to the selected path.
+
 No compatibility alias is published: get/list callers must stop using old roots before migrating and obtain fresh `packRoot` values afterwards. A v1-only CLI cannot operate on v2; on v1 an old writer may discard unrecognized source metadata. See [ADR 0017](../adr/0017-versioned-pack-layout.md) for the storage decision and the [user guide](https://lorelum.com/en/docs/packs) for the cross-version procedure.
