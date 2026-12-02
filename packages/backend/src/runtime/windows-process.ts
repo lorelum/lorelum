@@ -2,6 +2,9 @@ import { dlopen, ptr } from "bun:ffi";
 import { BackendError } from "../protocol/errors";
 
 const PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+const SYNCHRONIZE = 0x00100000;
+const WAIT_OBJECT_0 = 0;
+const WAIT_TIMEOUT = 258;
 const PROCESS_BASIC_INFORMATION = 0;
 
 /**
@@ -21,6 +24,7 @@ function loadKernel32Symbols() {
       args: ["ptr", "ptr", "ptr", "ptr", "ptr"],
       returns: "bool",
     },
+    WaitForSingleObject: { args: ["ptr", "u32"], returns: "u32" },
     CloseHandle: { args: ["ptr"], returns: "bool" },
   }).symbols;
 }
@@ -35,15 +39,17 @@ function loadNtdllSymbols() {
 }
 
 /**
- * Return the process creation time as a FILETIME string for identity comparison, or
- * undefined when the process no longer exists. Lorelum daemons run as the current
- * user, so a null handle from OpenProcess is treated as "gone" rather than a failure.
+ * Return a live process's creation time for PID reuse checks. Windows can retain a
+ * terminated process object and its creation time while another handle is open.
  */
 export function windowsProcessStartTime(pid: number): string | undefined {
   const symbols = (kernel32Symbols ??= loadKernel32Symbols());
-  const handle = symbols.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+  const handle = symbols.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, 0, pid);
   if (handle === null) return undefined;
   try {
+    const state = symbols.WaitForSingleObject(handle, 0);
+    if (state === WAIT_OBJECT_0) return undefined;
+    if (state !== WAIT_TIMEOUT) throw new BackendError("backend.state-invalid");
     const times = Buffer.alloc(32);
     const readable = symbols.GetProcessTimes(
       handle,
