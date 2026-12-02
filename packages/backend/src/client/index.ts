@@ -6,6 +6,7 @@ export {
   type BackendIndexRequestOptions,
   type CreateBackendClientOptions,
 } from "./client";
+export type { QueryRanking } from "../modules/query/model";
 export type { ModelPreparation } from "../modules/embedding/dto";
 export {
   hostKeySchema,

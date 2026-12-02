@@ -92,4 +92,4 @@ benchmark runner 在进程外读取 gold labels 并评分；labels 永不发送�
 
 `63ec664` 至 `8e97b00` 的历史实现将重排后的数组作为 candidateIds，排序前观察点没有保持。其历史结果仍可用于判断候选集合命中与 final 排名，但 candidateIds 的位置不能解释为当时 reader 的原始召回名次。后续修复恢复了当时的 reader 顺序，未升级当时五字段请求或响应结构，也不改写历史记录；这不是当前生产者可以省略 `retrievalMethod` 的授权。
 
-当时的 FTS 辅助重排及相关失败记录只解释历史实现。当前两种方法都使用纯向量评分，不运行该词面 scorer；当前输入以本页六字段示例为准，旧评测的数字、Profile 和运行条件不能视为当前两种方法（包括默认 `multi-view-vector`）的重新评测。
+当时的 FTS 辅助重排及相关失败记录只解释历史实现。此 harness 中两种显式方法都使用纯向量评分；其 multi-view 结果可与 `lore query` 的显式 `--mode multi-view-vector` 对照。普通完整 multi-view 查询还会融合 BM25 名次。旧评测的数字、Profile 和运行条件不能视为当前方法或融合排序的重新评测。

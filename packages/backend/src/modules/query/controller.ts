@@ -13,7 +13,6 @@ import {
   defaultQueryArtifactCacheRoot,
   type QueryResult,
   type QueryService,
-  type SemanticQueryResult,
 } from "@lorelum/engine";
 import { Elysia, status } from "elysia";
 import { randomUUID } from "node:crypto";
@@ -25,7 +24,10 @@ import {
 } from "../../plugins/local-auth";
 import { noopEmitter, withDiagnosticLevel, type LogEmitter } from "@lorelum/log";
 import { BackendRemoteError, backendErrorBody, errorSchema } from "../../protocol/errors";
-import { resolveRequestedRetrievalMethod } from "../../protocol/retrieval-method";
+import {
+  resolveRequestedQueryRanking,
+  resolveRequestedRetrievalMethod,
+} from "../../protocol/retrieval-method";
 import { EmbeddingError } from "../embedding/errors";
 import { queryRequestSchema, queryResultSchema, type BackendQueryResult } from "./model";
 import type {
@@ -95,6 +97,7 @@ export function queryController(
                   targetFor(body.query),
                   query,
                   {
+                    ranking: resolveRequestedQueryRanking(body.query),
                     maxWaitMs: body.query.maxWaitMs ?? 3_000,
                     minCoveragePercent: body.query.minCoveragePercent ?? 0,
                   },
@@ -150,7 +153,7 @@ export function queryController(
               ...(rawError === undefined ? {} : { rawError }),
             });
           }
-          return queryFailure(error);
+          return queryFailure(error, body.query.mode !== "keyword");
         }
       },
       {
@@ -219,16 +222,25 @@ function queryFailureDiagnostic(error: unknown): {
   return { status: 500, code: "backend.failed" };
 }
 
-function queryFailure(error: unknown) {
+function queryFailure(error: unknown, semantic: boolean) {
   if (
     error instanceof InvalidQueryRequestError ||
     (error instanceof BackendRemoteError && error.code === "usage.invalid")
   )
     return status(400, domainError("usage.invalid", "The command invocation is invalid."));
-  if (error instanceof KeywordIndexUnavailableError)
-    return status(503, domainError("query.unavailable", "Keyword query is unavailable."));
-  if (error instanceof KeywordIndexError)
-    return status(500, domainError("query.failed", "Keyword query failed."));
+  if (error instanceof KeywordIndexError) {
+    const unavailable = error instanceof KeywordIndexUnavailableError;
+    const reason = unavailable ? "Keyword query is unavailable." : "Keyword query failed.";
+    return status(
+      unavailable ? 503 : 500,
+      domainError(
+        unavailable ? "query.unavailable" : "query.failed",
+        semantic
+          ? `${reason} Retry with --mode multi-view-vector for pure vector results.`
+          : reason,
+      ),
+    );
+  }
   if (error instanceof SemanticIndexNotReadyError)
     return status(503, domainError("semantic.index-not-ready", "Build the semantic index first."));
   if (error instanceof SemanticIndexIncompatibleError)
@@ -278,9 +290,7 @@ function domainError(code: string, message: string) {
   return { error: { code, message } };
 }
 
-function toResponse(
-  result: QueryResult | SemanticQueryResult | ContentAddressedSemanticQueryResult,
-): BackendQueryResult {
+function toResponse(result: QueryResult | ContentAddressedSemanticQueryResult): BackendQueryResult {
   if ("state" in result) return result;
   const results = result.results.map((hit) => ({
     practiceId: hit.practiceId,
@@ -301,6 +311,7 @@ function toResponse(
     mode: "semantic",
     profileId: result.profileId,
     coverage: result.coverage,
+    ranking: result.ranking,
     ...(result.emptyReason === undefined ? {} : { emptyReason: result.emptyReason }),
     ...("indexedPracticeCount" in result
       ? {

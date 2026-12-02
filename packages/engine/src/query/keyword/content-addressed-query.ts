@@ -1,6 +1,6 @@
-import { mkdir, rm } from "node:fs/promises";
+import type { EffectivePractice } from "../../local-store";
 
-import { KeywordIndexError } from "../errors";
+import { KeywordIndexError, KeywordIndexUnavailableError } from "../errors";
 import { projectKeywordIndexDatabaseDefinition } from "../../persistence/definitions";
 import {
   createPersistentKeywordIndexAt,
@@ -9,9 +9,15 @@ import {
   withPersistentKeywordIndexWriterAt,
   type PersistentKeywordIndex,
 } from "./persistent-keyword-index";
+import { toKeywordIndexError } from "./keyword-index";
 import { projectKeywordPractice } from "./projection";
 import { parseQueryRequest } from "../request";
-import { assembleQueryHits } from "../result";
+import {
+  queryPracticesById,
+  resolveQueryCandidates,
+  summarizeQueryPractices,
+  type QueryPractice,
+} from "../result";
 import type { QueryRequest, QueryResult } from "../types";
 import { withContentArtifactLease } from "../artifacts/artifact-lease";
 import {
@@ -93,28 +99,46 @@ async function reusableArtifact(
   return best;
 }
 
-async function openOrBuild(
+/** Read and validate under the writer lock so repair cannot replace a live reader. */
+async function searchOrBuild(
   corpus: ContentAddressedCorpus,
   cacheRoot: string,
+  input: Required<QueryRequest>,
+  byId: ReadonlyMap<string, EffectivePractice>,
   sourceSlotId: string | undefined,
-): Promise<PersistentKeywordIndex> {
+): Promise<readonly QueryPractice[]> {
   const paths = contentKeywordIndexPaths(cacheRoot, corpus);
-  return withPersistentKeywordIndexWriterAt(paths, async () => {
-    let existing: PersistentKeywordIndex | undefined;
+  const searchAndClose = (index: PersistentKeywordIndex) => {
     try {
-      existing = await openPersistentKeywordIndexAt(paths, projectKeywordIndexDatabaseDefinition);
-      if (existing !== undefined && currentArtifact(existing, corpus)) return existing;
-      existing?.close();
-      existing = undefined;
+      const candidates = index.search(input.text, input.limit);
+      if (new Set(candidates.map((candidate) => candidate.practiceId)).size !== candidates.length) {
+        throw new KeywordIndexError("Keyword candidates contain duplicate Practice IDs");
+      }
+      return resolveQueryCandidates(byId, candidates, (message) => new KeywordIndexError(message));
+    } finally {
+      index.close();
+    }
+  };
+  return withPersistentKeywordIndexWriterAt(paths, async () => {
+    try {
+      const existing = await openPersistentKeywordIndexAt(
+        paths,
+        projectKeywordIndexDatabaseDefinition,
+      );
+      if (existing !== undefined) {
+        if (currentArtifact(existing, corpus)) return searchAndClose(existing);
+        existing.close();
+      }
     } catch (error) {
-      existing?.close();
-      if (!(error instanceof KeywordIndexError)) throw error;
-      await rm(paths.active, { force: true }).catch(() => undefined);
+      if (!(error instanceof KeywordIndexError) || error instanceof KeywordIndexUnavailableError) {
+        throw error;
+      }
+      // Open, search, and digest failures all invalidate the derived artifact.
     }
     const reusable = await reusableArtifact(corpus, cacheRoot, sourceSlotId);
     if (reusable !== undefined) {
       try {
-        return await withContentArtifactLease(reusable.paths.directory, () =>
+        const forked = await withContentArtifactLease(reusable.paths.directory, () =>
           forkPersistentKeywordIndexAt(
             reusable.paths,
             paths,
@@ -124,18 +148,48 @@ async function openOrBuild(
             projectKeywordIndexDatabaseDefinition,
           ),
         );
+        return searchAndClose(forked);
       } catch {
         // Fall through to a complete artifact build. A source artifact is
         // optional derived state and never makes the current query fail.
       }
     }
-    return createPersistentKeywordIndexAt(
+    const built = await createPersistentKeywordIndexAt(
       paths,
       { rootBinding: corpus.indexCorpusDigest, effectiveRevision: 0 },
       corpus.practices.map(projectKeywordPractice),
       projectKeywordIndexDatabaseDefinition,
     );
+    return searchAndClose(built);
   });
+}
+
+export async function readContentAddressedKeywordCandidates(
+  corpus: ContentAddressedCorpus,
+  cacheRoot: string,
+  input: Required<QueryRequest>,
+  byId: ReadonlyMap<string, EffectivePractice>,
+  sourceSlotId?: string,
+): Promise<readonly QueryPractice[]> {
+  const paths = contentKeywordIndexPaths(cacheRoot, corpus);
+  try {
+    return await withContentArtifactLease(paths.directory, async () => {
+      const candidates = await searchOrBuild(corpus, cacheRoot, input, byId, sourceSlotId);
+      await recordContentArtifactCacheArtifact(cacheRoot, {
+        artifactId: contentKeywordArtifactId(corpus),
+        kind: "keyword",
+        corpusDigest: corpus.indexCorpusDigest,
+        ...(sourceSlotId === undefined ? {} : { sourceSlotId }),
+        documentCount: corpus.practices.length,
+        state: "ready",
+        filePath: paths.active,
+        verified: true,
+      });
+      return candidates;
+    });
+  } catch (error) {
+    throw toKeywordIndexError("Cannot use the content-addressed keyword cache", error);
+  }
 }
 
 /** Query a complete content-addressed artifact and read summaries from the current corpus. */
@@ -146,34 +200,16 @@ export async function queryContentAddressedKeyword(
   options: { readonly sourceSlotId?: string } = {},
 ): Promise<QueryResult> {
   const input = parseQueryRequest(request);
-  const paths = contentKeywordIndexPaths(cacheRoot, corpus);
-  await mkdir(paths.directory, { recursive: true });
-  return withContentArtifactLease(paths.directory, async () => {
-    const index = await openOrBuild(corpus, cacheRoot, options.sourceSlotId);
-    try {
-      await recordContentArtifactCacheArtifact(cacheRoot, {
-        artifactId: contentKeywordArtifactId(corpus),
-        kind: "keyword",
-        corpusDigest: corpus.indexCorpusDigest,
-        ...(options.sourceSlotId === undefined ? {} : { sourceSlotId: options.sourceSlotId }),
-        documentCount: corpus.practices.length,
-        state: "ready",
-        filePath: paths.active,
-        verified: true,
-      });
-      const candidates = index.search(input.text, input.limit);
-      const results = assembleQueryHits(
-        corpus.practices,
-        candidates,
-        (message) => new KeywordIndexError(message),
-      );
-      return Object.freeze({
-        mode: "keyword",
-        results,
-        ...(corpus.practices.length === 0 ? { emptyReason: "corpus-empty" } : {}),
-      });
-    } finally {
-      index.close();
-    }
+  const candidates = await readContentAddressedKeywordCandidates(
+    corpus,
+    cacheRoot,
+    input,
+    queryPracticesById(corpus.practices),
+    options.sourceSlotId,
+  );
+  return Object.freeze({
+    mode: "keyword",
+    results: summarizeQueryPractices(candidates),
+    ...(corpus.practices.length === 0 ? { emptyReason: "corpus-empty" } : {}),
   });
 }

@@ -7,27 +7,40 @@ export interface QueryCandidateIdentity {
   readonly contentDigest: string;
 }
 
-/**
- * Read canonical Practice rows into the public query summary shape.
- *
- * The caller supplies the domain-specific error constructor so keyword and
- * semantic queries preserve their existing typed failure boundaries.
- */
-export function assembleQueryHits(
-  practices: readonly EffectivePractice[],
+export type QueryPractice = EffectivePractice & {
+  practice: EffectivePractice["practice"] & { severity: QueryHit["severity"] };
+};
+
+function isCanonical(effective: EffectivePractice): effective is QueryPractice {
+  return effective.practice.severity !== undefined;
+}
+
+export function queryPracticesById(practices: readonly EffectivePractice[]) {
+  return new Map(practices.map((practice) => [practice.practiceId, practice]));
+}
+
+/** Validate every scored identity, retaining only the rows needed for ranking or display. */
+export function resolveQueryCandidates(
+  byId: ReadonlyMap<string, EffectivePractice>,
   candidates: readonly QueryCandidateIdentity[],
   createError: (message: string) => Error,
-): readonly QueryHit[] {
-  const byId = new Map(practices.map((practice) => [practice.practiceId, practice]));
-  const results = candidates.map((candidate): QueryHit => {
+  limit = candidates.length,
+): readonly QueryPractice[] {
+  const rows: QueryPractice[] = [];
+  for (const candidate of candidates) {
     const effective = byId.get(candidate.practiceId);
     if (effective === undefined || effective.contentDigest !== candidate.contentDigest) {
       throw createError("Query candidate differs from its query snapshot");
     }
+    if (!isCanonical(effective)) throw createError("Query snapshot is not canonical");
+    if (rows.length < limit) rows.push(effective);
+  }
+  return rows;
+}
+
+export function summarizeQueryPractices(practices: readonly QueryPractice[]): readonly QueryHit[] {
+  const results = practices.map((effective): QueryHit => {
     const { practice } = effective;
-    if (practice.severity === undefined) {
-      throw createError("Query snapshot is not canonical");
-    }
     return Object.freeze({
       practiceId: effective.practiceId,
       title: practice.title,
@@ -39,4 +52,14 @@ export function assembleQueryHits(
     });
   });
   return Object.freeze(results);
+}
+
+export function assembleQueryHits(
+  practices: readonly EffectivePractice[],
+  candidates: readonly QueryCandidateIdentity[],
+  createError: (message: string) => Error,
+): readonly QueryHit[] {
+  return summarizeQueryPractices(
+    resolveQueryCandidates(queryPracticesById(practices), candidates, createError),
+  );
 }

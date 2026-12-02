@@ -8,7 +8,12 @@ import {
   resolveVectorRetrievalMethod,
   VECTOR_RETRIEVAL_METHOD_IDS,
 } from "../semantic";
-import { contentSemanticArtifactId, contentSemanticIndexPaths } from "./cache";
+import {
+  contentKeywordIndexPaths,
+  contentSemanticArtifactId,
+  contentSemanticIndexPaths,
+} from "./cache";
+import { KeywordIndexError } from "../errors";
 import { createIsolatedProjectSandbox } from "../../project-context/project-sandbox.test-helper";
 import { resolveProjectContext } from "../../project-context/resolver";
 import {
@@ -312,4 +317,82 @@ test("complete artifacts keep independently selected method vectors and query re
       results: [{ practiceId: "platform.write-pr-body-for-a-cold-reviewer" }],
     });
     await expect(single.index.status(single.root)).resolves.toMatchObject({ state: "ready" });
+  }));
+
+test("fusion uses only the effective project winner for each keyword match", () =>
+  fixture(async (root, cache) => {
+    await writeProjectCorpus(root, 24);
+    const child = join(root, "child");
+    const parent = join(root, ".lorelum", "packs", "platform", "practices");
+    const local = join(child, ".lorelum", "packs", "platform", "practices");
+    await mkdir(local, { recursive: true });
+    await writeFile(join(local, "..", "pack.yaml"), "name: platform\nversion: 1.0.0\n");
+    const entry = (id: string, body: string) =>
+      `---\nid: platform.${id}\ntitle: Semantic project index\nstage: implementation\ntech_stack:\n  - typescript\napplies_when: When building a semantic index.\n---\n${body}\n`;
+    await writeFile(join(parent, "shadow.md"), entry("shadow", "Use updated_at."));
+    await writeFile(join(local, "shadow.md"), entry("shadow", "Use the current cursor."));
+    await writeFile(join(local, "semantic-16.md"), entry("semantic-16", "Use updated_at."));
+    const current = await snapshot(child);
+    const execution = createVectorExecution(
+      { encodingId, dimensions: 2 },
+      resolveVectorRetrievalMethod("multi-view-vector"),
+    );
+    const embedding = {
+      maxBatchSize: 8,
+      async embed(inputs: readonly string[]) {
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    };
+    const fused = createContentAddressedSemanticServices(
+      current,
+      cache,
+      execution,
+      embedding,
+      "rrf60",
+    );
+    await fused.index.build(fused.root);
+    const updated = await fused.query.query(fused.root, { text: "updated_at", limit: 2 });
+    expect(updated.results.map((hit) => hit.practiceId)).toEqual([
+      "platform.semantic-16",
+      "platform.semantic-00",
+    ]);
+    const cursor = await fused.query.query(fused.root, { text: "cursor", limit: 1 });
+    expect(cursor.results[0]).toMatchObject({
+      practiceId: "platform.shadow",
+      contentDigest: current.practices.find((row) => row.practiceId === "platform.shadow")!
+        .contentDigest,
+    });
+  }));
+
+test("an unrecoverable keyword cache fails fusion and leaves the pure vector query usable", () =>
+  fixture(async (root, cache) => {
+    await writeProject(root);
+    const current = await snapshot(root);
+    const execution = createVectorExecution(
+      { encodingId, dimensions: 2 },
+      resolveVectorRetrievalMethod("multi-view-vector"),
+    );
+    const embedding = {
+      maxBatchSize: 8,
+      async embed(inputs: readonly string[]) {
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    };
+    const pure = createContentAddressedSemanticServices(current, cache, execution, embedding);
+    const fused = createContentAddressedSemanticServices(
+      current,
+      cache,
+      execution,
+      embedding,
+      "rrf60",
+    );
+    await pure.index.build(pure.root);
+    const paths = contentKeywordIndexPaths(cache, current);
+    await mkdir(paths.directory, { recursive: true });
+    await writeFile(paths.writer, "blocks the cache writer directory");
+    const request = { text: "semantic" };
+    await expect(fused.query.query(fused.root, request)).rejects.toBeInstanceOf(KeywordIndexError);
+    await expect(pure.query.query(pure.root, request)).resolves.toMatchObject({
+      results: [{ practiceId: "platform.semantic" }],
+    });
   }));

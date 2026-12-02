@@ -17,6 +17,7 @@ test("query text keeps decision fields without metadata repeated by JSON", () =>
     mode: "semantic",
     profileId: "p".repeat(64),
     coverage: "complete",
+    ranking: "rrf60",
     results: [hit],
   });
   expect(semantic).toContain("practiceId: sample.react-auth");
@@ -25,6 +26,7 @@ test("query text keeps decision fields without metadata repeated by JSON", () =>
   expect(semantic).not.toContain("contentDigest:");
   expect(semantic).not.toContain("profileId:");
   expect(semantic).not.toContain("coverage:");
+  expect(semantic).not.toContain("ranking:");
   expect(semantic).not.toContain("severity: warn");
 
   const keyword = renderQueryDecisionText({

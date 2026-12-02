@@ -20,7 +20,10 @@ import {
   BackendError,
   backendErrorCodes,
 } from "../protocol/errors";
-import { resolveRequestedRetrievalMethod } from "../protocol/retrieval-method";
+import {
+  resolveRequestedQueryRanking,
+  resolveRequestedRetrievalMethod,
+} from "../protocol/retrieval-method";
 import { EmbeddingError, embeddingErrorCodes } from "../modules/embedding/errors";
 import { constantTimeEqual, identityProof, type InstanceIdentity } from "../protocol/identity";
 import {
@@ -29,6 +32,7 @@ import {
   type BackendQueryResult,
   type ProjectContextTargetRequest,
   type QueryMode,
+  type QueryRanking,
 } from "../modules/query/model";
 import {
   identitySchema,
@@ -75,6 +79,7 @@ import {
 export type BackendQueryRequest = QueryRequest & {
   readonly mode?: QueryMode;
   readonly retrievalMethod?: VectorRetrievalMethodId;
+  readonly ranking?: QueryRanking;
   readonly projectContext?: ProjectContextTargetRequest;
   readonly cacheRoot?: string;
   readonly maxWaitMs?: number;
@@ -443,7 +448,10 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       const payload = { storageRoot: root.rootPath, query };
       if (!queryRequestSchema.safeParse(payload).success)
         throw new BackendRemoteError("usage.invalid");
-      if (query.mode !== "keyword") resolveRequestedRetrievalMethod(query.retrievalMethod);
+      if (query.mode !== "keyword") {
+        resolveRequestedRetrievalMethod(query.retrievalMethod);
+        resolveRequestedQueryRanking(query);
+      }
       return request(BACKEND_ROUTES.query, queryResultSchema, { payload, ...requestOptions });
     },
     async indexStatus(root, requestOptions) {

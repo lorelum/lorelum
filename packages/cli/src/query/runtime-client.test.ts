@@ -17,6 +17,7 @@ const complete: BackendQueryResult = {
   mode: "semantic",
   profileId,
   coverage: "complete",
+  ranking: "rrf60",
   indexedPracticeCount: 1,
   totalPracticeCount: 1,
   results: [],

@@ -9,6 +9,13 @@ import { revisionDeltaPracticeIds, type RevisionDelta } from "../../local-store/
 import type { QueryHit, QueryRequest } from "../types";
 import { InvalidQueryRequestError } from "../errors";
 import { parseQueryRequest } from "../request";
+import { FUSION_BRANCH_LIMIT, fuseRrf60 } from "../rank-fusion";
+import {
+  queryPracticesById,
+  resolveQueryCandidates,
+  summarizeQueryPractices,
+  type QueryPractice,
+} from "../result";
 import type { EmbeddingPort } from "./encoding";
 import {
   SemanticIndexIncompatibleError,
@@ -23,7 +30,7 @@ import {
 import type { SemanticIndexPaths } from "./index/paths";
 import type { SemanticIndexDatabaseDefinition } from "./index/database";
 import type { VectorExecution } from "./profile";
-import { assembleSemanticArtifactResult, searchSemanticArtifact } from "./read";
+import { searchSemanticArtifact } from "./read";
 
 const MAX_QUERY_RETRIES = 3;
 
@@ -63,6 +70,11 @@ export interface SemanticQueryDependencies {
   readonly paths?: (root: StorageRoot, profileId: string) => SemanticIndexPaths;
   readonly definition?: SemanticIndexDatabaseDefinition;
 }
+
+type ReadCompleteKeywordCandidates = (
+  request: Required<QueryRequest>,
+  byId: ReadonlyMap<string, EffectivePractice>,
+) => Promise<readonly QueryPractice[]>;
 
 interface QueryCoverage {
   readonly identity: StoreSnapshotIdentity;
@@ -180,6 +192,7 @@ async function executeSemanticQuery(
   window: SemanticQueryWindow,
   /** Maximum ids reported to the benchmark harness; scoring always uses the full corpus. */
   candidateCap?: number,
+  readKeyword?: ReadCompleteKeywordCandidates,
 ): Promise<SemanticQueryExecution> {
   const { store, execution, embedding } = dependencies;
   const { profile } = execution;
@@ -219,21 +232,37 @@ async function executeSemanticQuery(
       const practices = await store.readEffectivePracticesAtSnapshot(
         root,
         coverage.identity,
-        candidates.map((candidate) => candidate.practiceId),
+        rankedCandidateIds,
       );
-      const assembled = assembleSemanticArtifactResult({
-        profile,
-        coverage: coverage.coverage,
-        practices,
+      const byId = queryPracticesById(practices);
+      const fuse = coverage.coverage === "complete" && readKeyword !== undefined;
+      const vector = resolveQueryCandidates(
+        byId,
         candidates,
+        (message) => new SemanticIndexQueryError(message),
+        fuse ? FUSION_BRANCH_LIMIT : window.resultLimit,
+      );
+      let selected = vector;
+      if (fuse && vector.length > 0) {
+        // eslint-disable-next-line no-await-in-loop -- this branch shares the retry's canonical snapshot.
+        const keyword = await readKeyword(
+          { text: window.request.text, limit: FUSION_BRANCH_LIMIT },
+          byId,
+        );
+        selected = fuseRrf60(vector, keyword, window.resultLimit);
+      }
+      const result: SemanticQueryResult = Object.freeze({
+        mode: "semantic",
+        profileId: profile.profileId,
+        coverage: coverage.coverage,
+        results: summarizeQueryPractices(selected),
       });
-      const results = Object.freeze(assembled.results.slice(0, window.resultLimit));
       // Candidate ids describe the full scored ordering; the cap only bounds reporting.
       const candidateIds =
         candidateCap === undefined
           ? rankedCandidateIds
           : Object.freeze(rankedCandidateIds.slice(0, candidateCap));
-      return Object.freeze({ result: Object.freeze({ ...assembled, results }), candidateIds });
+      return Object.freeze({ result, candidateIds });
     } catch (error) {
       if (error instanceof StoreSnapshotChangedError) {
         if (attempt + 1 < MAX_QUERY_RETRIES) continue;
@@ -249,10 +278,13 @@ async function executeSemanticQuery(
 
 export function createSemanticQueryService(
   dependencies: SemanticQueryDependencies,
+  readKeyword?: ReadCompleteKeywordCandidates,
 ): SemanticQueryService {
   return Object.freeze({
     async query(root: StorageRoot, request: QueryRequest): Promise<SemanticQueryResult> {
-      return (await executeSemanticQuery(dependencies, root, semanticQueryWindow(request))).result;
+      const window = semanticQueryWindow(request);
+      return (await executeSemanticQuery(dependencies, root, window, undefined, readKeyword))
+        .result;
     },
   });
 }

@@ -3,7 +3,7 @@ title: Backend 命令
 description: 启动、查看和停止 Lorelum 本地服务。
 ---
 
-Backend 是承载 embedding 和 semantic index 操作的长期本地服务，按用户共享；start、status、stop 与 Store 选择相互独立。CLI envelope 协议 `2` 与 Backend 内部协议 `4` 是不同版本。
+Backend 是承载 embedding 和 semantic index 操作的长期本地服务，按用户共享。start、status、stop 与 Store 选择相互独立。CLI envelope 协议 `2` 与 Backend 内部协议 `5` 是不同版本。
 
 ```sh
 lore backend start
@@ -20,7 +20,7 @@ lore backend stop --if-idle
 
 `status` 只读，不会启动进程。与 CLI 协议兼容的 Backend 会返回 `state`、`model`、Backend 的 `buildIdentity` 和构建来源信息，并与本地 CLI build、`sameBuild` 和 `protocolCompatible` 一起显示。同协议但 `sameBuild: false` 只是信息，不是错误；Backend 内部协议不兼容时返回 `backend.protocol-mismatch`。Backend 已停止时只显示本地 CLI 信息，不会虚构远端 build。`lore --version` 不连接 Backend，也会显示 CLI envelope 协议、Backend 协议和可读的构建来源信息。
 
-显式 `stop` 会请求服务停止并等待其退出；服务已停止时重复调用也安全。`stop --if-idle` 是有限制的安全恢复操作。Backend protocol 4 会在检查期间暂停接收新的业务请求，并检查是否有请求正在处理；有在途请求时返回 `active-long-task`，不停止服务。没有在途请求时，再检查后台模型准备、索引任务和仍有效的 task lease；确认这些工作都已结束后才停止服务。Lease 仅在 `expiresAt > now` 时有效。模型只是已加载、或另一个 Agent/聊天正在工作，都不算 Backend 活动。活动记录损坏或无法确认归属时返回 `unknown-activity`，不会当作空闲处理。
+显式 `stop` 会请求服务停止并等待其退出。服务已停止时重复调用也安全。`stop --if-idle` 是有限制的安全恢复操作。Backend protocol 4 和 5 都会在检查期间暂停接收新的业务请求，并检查是否有请求正在处理。有在途请求时返回 `active-long-task`，不停止服务。没有在途请求时，再检查后台模型准备、索引任务和仍有效的 task lease，确认这些工作都已结束后才停止服务。Lease 仅在 `expiresAt > now` 时有效。模型只是已加载、或另一个 Agent/聊天正在工作，都不算 Backend 活动。活动记录损坏或无法确认归属时返回 `unknown-activity`，保留运行中的服务。
 
 Backend protocol 3 没有 protocol 4 的在途请求保护，仍按旧的活动记录和 task lease 判断；过期 lease 也可能导致 `unknown-activity`。因此，不能保证 protocol 3 会在业务请求处理期间 defer。若 `stop --if-idle` 返回 `deferred`，保留原实例和任务，不要后台重试；未经用户明确同意，也不要改用普通 `stop` 强制停止。
 

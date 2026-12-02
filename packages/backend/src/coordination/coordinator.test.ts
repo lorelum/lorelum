@@ -12,6 +12,7 @@ const empty: BackendQueryResult = {
   mode: "semantic",
   profileId: "a".repeat(64),
   coverage: "complete",
+  ranking: "rrf60",
   results: [],
 };
 const root = { rootPath: "/isolated-test-store" };

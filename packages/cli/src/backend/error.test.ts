@@ -14,7 +14,7 @@ const build: BuildInfo = {
 };
 
 test("protocol mismatch adds local provenance without losing remote guidance", async () => {
-  const message = `${new BackendError("backend.protocol-mismatch").message} Backend: version unknown, build ${"a".repeat(64)}, Backend protocol 3.`;
+  const message = `${new BackendError("backend.protocol-mismatch").message} Backend: version unknown, build ${"a".repeat(64)}, Backend protocol 4.`;
   const result = await backendCliError(
     new BackendError("backend.protocol-mismatch", undefined, message),
     build,

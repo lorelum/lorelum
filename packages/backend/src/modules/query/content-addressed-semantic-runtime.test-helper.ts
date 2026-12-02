@@ -16,12 +16,13 @@ export function createContentAddressedSemanticRuntimeStub(
       _root: StorageRoot,
       _target: ContentAddressedTargetRequest,
       _query: QueryRequest,
-      _policy,
+      policy,
     ): Promise<ContentAddressedSemanticQueryResult> {
       return {
         mode: "semantic",
         profileId,
         coverage: "complete",
+        ranking: policy.ranking,
         results: [],
       };
     },
