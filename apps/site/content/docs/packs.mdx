@@ -8,20 +8,10 @@ A Knowledge Pack is a versioned collection of Practices. Install the Packs that 
 
 ## Official Packs
 
-The ecosystem is still small. Lorelum currently maintains four official Packs:
-
-| Pack | Version | What it covers |
-| --- | --- | --- |
-| `agentic-coding` | `0.5.1` | 34 step-style decision procedures for planning, implementation, evidence, recovery, and delivery |
-| `pack-creator` | `0.2.0` | 27 Practices for project-local Packs, authoring, evaluation, and Registry releases |
-| `react-web-craft` | `0.1.0` | React web application design and performance: component state, async data flow, loading, rendering, and composition |
-| `issue-pr-etiquette` | `0.1.0` | Evidence-grounded single-problem Issues, single-scope PRs, review communication, and honest AI-assistance disclosure |
+Browse the [official Knowledge Pack catalog on GitHub](https://github.com/lorelum/lorelum-packs) for available Packs, what they cover, and their published versions. Install by name. For example:
 
 ```sh
 lore pack install agentic-coding
-lore pack install pack-creator
-lore pack install react-web-craft
-lore pack install issue-pr-etiquette
 ```
 
 To see what is available **before installing**, read one Registry:
@@ -55,7 +45,7 @@ lore registry packs team
 lore registry set-default team
 
 lore pack install team-pack
-lore pack update team-pack@0.2.0
+lore pack update team-pack
 ```
 
 For a new install, `--registry` overrides the current default; without a default Lorelum uses `official`. `lore registry packs [source]` accepts the same choices as a positional argument: omit it for the default, or pass `official`, a saved alias (including local Git), or a supported remote locator such as `acme/team-packs`. It reads that Registry's descriptor without installing anything, changing the catalog, or inspecting your Store.

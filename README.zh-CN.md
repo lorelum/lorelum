@@ -107,6 +107,8 @@ Agent 判断何时查询、哪些 Practice 适用。Lorelum 提供检索到的�
 lore pack install agentic-coding
 ```
 
+想选其他 Pack 或查看可用版本，请浏览[官方 Knowledge Pack 目录](https://github.com/lorelum/lorelum-packs)。
+
 安装保存 Pack，并启动所需的 semantic index 工作。响应中的 `data.indexSync` 表示索引已就绪、尚未完成或失败。索引失败不会撤销 Pack 安装。
 
 ### 3. 检索并阅读
@@ -172,7 +174,7 @@ severity: warn
 验证规模应与实际改动和风险相称。仅修改文案时，无需重新验证无关的 API 或存储行为。
 ```
 
-每条 Practice 都应能独立理解：Agent 可能只检索到其中一条，并没有阅读整个 Pack。[创建 Pack](https://lorelum.com/zh/docs/create-pack)提供完整、可验证的示例，也可以浏览[官方 Pack 仓库](https://github.com/lorelum/lorelum-packs)。
+每条 Practice 都应能独立理解：Agent 可能只检索到其中一条，并没有阅读整个 Pack。[创建 Pack](https://lorelum.com/zh/docs/create-pack)提供完整、可验证的示例。
 
 ## 职责与边界
 
