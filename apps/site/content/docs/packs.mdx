@@ -8,30 +8,20 @@ A Knowledge Pack is a versioned collection of Practices. Install the Packs that 
 
 ## Official Packs
 
-The ecosystem is still small. Lorelum currently maintains four official Packs:
-
-| Pack | Version | What it covers |
-| --- | --- | --- |
-| `agentic-coding` | `0.5.1` | 34 step-style decision procedures for planning, implementation, evidence, recovery, and delivery |
-| `pack-creator` | `0.2.0` | 27 Practices for project-local Packs, authoring, evaluation, and Registry releases |
-| `react-web-craft` | `0.1.0` | React web application design and performance: component state, async data flow, loading, rendering, and composition |
-| `issue-pr-etiquette` | `0.1.0` | Evidence-grounded single-problem Issues, single-scope PRs, review communication, and honest AI-assistance disclosure |
+Browse the [official Knowledge Pack catalog on GitHub](https://github.com/lorelum/lorelum-packs) for available Packs, what they cover, and their published versions. Install by name. For example:
 
 ```sh
 lore pack install agentic-coding
-lore pack install pack-creator
-lore pack install react-web-craft
-lore pack install issue-pr-etiquette
 ```
 
-By default, installation resolves the latest Registry release. Install an exact release only when repeatability matters. Browse the local installation:
+Omit `@version` to install the latest stable release from the selected Registry. Specify an exact version only when you need that release. To see what is installed locally:
 
 ```sh
 lore pack list --details
 lore pack list agentic-coding
 ```
 
-The first command shows Pack metadata; the second lists Practices in one Pack. Neither is a catalog of every available Pack. The [official Pack repository](https://github.com/lorelum/lorelum-packs) contains source and release history. See [Pack commands](./reference/packs) for update, remove, Registry, local-directory, and Store options.
+The first command shows installed Pack metadata, including versions. The second lists Practices in one installed Pack. Neither command lists Packs or releases available for download.
 
 ## Choose a Registry source
 
@@ -45,7 +35,7 @@ lore registry list
 lore registry set-default team
 
 lore pack install team-pack
-lore pack update team-pack@0.2.0
+lore pack update team-pack
 ```
 
 The default is explicit: without `--registry`, Pack install and update use the saved default; if no
