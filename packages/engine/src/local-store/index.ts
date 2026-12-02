@@ -29,16 +29,24 @@ export {
 
 export type {
   InstallResult,
+  InstallOptions,
+  UpgradeOptions,
+  HigherOnlyUpgradeOptions,
+  InstalledPackVersion,
+  MigratePackLayoutResult,
+  UnchangedPackVersion,
   MutationResultBase,
   ReindexResult,
   UninstallResult,
 } from "./lifecycle/types";
 
 export type { EffectiveRevisionHook } from "./lifecycle/types";
+export type { PackUpdateSource } from "./storage/manifest/update-source";
 
 export {
   InvalidPracticeIdError,
   PackNotInstalledError,
+  PackUpdateSourceChangedError,
   StoreCounterExhaustedError,
   StoreSnapshotChangedError,
   UpgradeRequiredError,

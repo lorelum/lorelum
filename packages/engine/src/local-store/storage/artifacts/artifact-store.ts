@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 
+import { isPortablePackName } from "@lorelum/format";
+
 import { ArtifactIntegrityError } from "../errors";
 
 import {
@@ -76,7 +78,7 @@ export async function sealSnapshot(
 }
 
 export function artifactPath(rootPath: string, storageKey: string, artifactDigest: string): string {
-  if (!/^p-[a-z0-9]+(?:-[a-z0-9]+)*$/.test(storageKey) || !/^[a-f0-9]{64}$/.test(artifactDigest)) {
+  if (!isPortablePackName(storageKey) || !/^[a-f0-9]{64}$/.test(artifactDigest)) {
     throw new ArtifactIntegrityError(rootPath, "storage key or artifact digest is unsafe");
   }
   return join(rootPath, "packs", storageKey, artifactDigest);

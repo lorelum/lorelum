@@ -17,6 +17,7 @@ import {
   writeManifest,
   type InstalledPacksManifest,
 } from "../storage/manifest/manifest-store";
+import { finishPackLayoutMigration } from "./pack-layout-recovery";
 
 export interface RecoveryResult {
   manifest: InstalledPacksManifest;
@@ -33,6 +34,12 @@ function tupleEquals(
 
 function isManifestEqual(left: InstalledPacksManifest, right: InstalledPacksManifest): boolean {
   return serializeManifest(left) === serializeManifest(right);
+}
+
+function isUncommittedEmpty(manifest: InstalledPacksManifest): boolean {
+  return (
+    manifest.generation === 0 && manifest.effectiveRevision === 0 && manifest.packs.length === 0
+  );
 }
 
 /**
@@ -53,48 +60,40 @@ async function reconcileJournal(
   const targetManifest = parseManifest(record.targetManifest, operationId);
   const sqliteTuple = repository.readStoreMetadata();
 
-  if (sqliteTuple === undefined) {
-    // SQLite was never written. The only consistent journal state is the old
-    // tuple (0,0) — a fresh store with a leftover journal means the operation
-    // never committed SQLite, so the old manifest is the recovery image.
-    if (oldManifest.generation === 0 && oldManifest.effectiveRevision === 0) {
-      await writeManifest(rootPath, oldManifest);
-      await syncCurrentPackLocators(rootPath, oldManifest);
-      await clearOperationJournal(rootPath, operationId);
-      return;
-    }
+  let selected: InstalledPacksManifest;
+  if (sqliteTuple !== undefined && tupleEquals(sqliteTuple, targetManifest)) {
+    selected = targetManifest;
+  } else if (
+    sqliteTuple === undefined
+      ? isUncommittedEmpty(oldManifest) && repository.readActivePackEntries().length === 0
+      : tupleEquals(sqliteTuple, oldManifest)
+  ) {
+    selected = oldManifest;
+  } else {
     throw new StoreRecoveryRequiredError(
-      `journal ${operationId} targets a store that was never initialized`,
+      `${rootPath}: SQLite tuple for journal ${operationId} matches neither preimage nor target`,
     );
   }
 
-  const targetTuple = {
-    generation: targetManifest.generation,
-    effectiveRevision: targetManifest.effectiveRevision,
-  };
-  const oldTuple = {
-    generation: oldManifest.generation,
-    effectiveRevision: oldManifest.effectiveRevision,
-  };
-
-  if (tupleEquals(sqliteTuple, targetTuple)) {
-    const active = await tryReadManifest(rootPath);
-    if (active === undefined || !isManifestEqual(active, targetManifest)) {
-      await writeManifest(rootPath, targetManifest);
+  const active = await tryReadManifest(rootPath);
+  const opposite = selected === targetManifest ? oldManifest : targetManifest;
+  const alreadyPublished = active !== undefined && isManifestEqual(active, selected);
+  if (record.operationType === "migrate-layout") {
+    // No generic locator repair until this image's containers are back in place.
+    if (!active || (!alreadyPublished && !isManifestEqual(active, opposite))) {
+      throw new StoreRecoveryRequiredError(
+        `${rootPath}: active manifest does not match layout migration ${operationId}`,
+      );
     }
-    await syncCurrentPackLocators(rootPath, targetManifest);
-    await clearOperationJournal(rootPath, operationId);
+    await finishPackLayoutMigration(rootPath, operationId, selected, alreadyPublished);
     return;
   }
-  if (tupleEquals(sqliteTuple, oldTuple)) {
-    await writeManifest(rootPath, oldManifest);
-    await syncCurrentPackLocators(rootPath, oldManifest);
-    await clearOperationJournal(rootPath, operationId);
-    return;
+
+  if (!alreadyPublished) {
+    await writeManifest(rootPath, selected);
   }
-  throw new StoreRecoveryRequiredError(
-    `journal ${operationId} tuple (${sqliteTuple.generation}, ${sqliteTuple.effectiveRevision}) matches neither preimage nor target`,
-  );
+  await syncCurrentPackLocators(rootPath, selected, opposite);
+  await clearOperationJournal(rootPath, operationId);
 }
 
 /**
@@ -103,13 +102,12 @@ async function reconcileJournal(
  * tuple equals SQLite's derived tuple. Throws `StoreRecoveryRequiredError` on
  * any inconsistency; returns the converged manifest and SQLite metadata.
  *
- * The caller owns the persistence repository (it was opened and migrated before this
- * call). Mutation entries run this under the mutation lock; cold open runs it
- * on the lock-free path.
+ * Every caller holds the root's writer lock for all journal and locator repairs.
  */
 export async function runStoreRecovery(
   rootPath: string,
   repository: LocalStoreRepository,
+  repairLocators = true,
 ): Promise<RecoveryResult> {
   for (const operationId of await listOperationJournals(rootPath)) {
     // eslint-disable-next-line no-await-in-loop -- each journal converges the shared store state
@@ -121,15 +119,16 @@ export async function runStoreRecovery(
   if (manifest === undefined) {
     if (metadata === undefined) {
       // Fresh store: nothing was ever committed. Treat as consistent empty.
-      const empty = createEmptyManifest();
-      await syncCurrentPackLocators(rootPath, empty);
-      return { manifest: empty, metadata: undefined };
+      return { manifest: createEmptyManifest(), metadata: undefined };
     }
     throw new StoreRecoveryRequiredError(
       "SQLite has committed state but the active manifest is missing",
     );
   }
   if (metadata === undefined) {
+    if (isUncommittedEmpty(manifest) && repository.readActivePackEntries().length === 0) {
+      return { manifest, metadata: undefined };
+    }
     throw new StoreRecoveryRequiredError(
       "the active manifest exists but SQLite was never committed",
     );
@@ -144,6 +143,6 @@ export async function runStoreRecovery(
       `manifest tuple (${manifest.generation}, ${manifest.effectiveRevision}) differs from SQLite tuple (${metadata.generation}, ${metadata.effectiveRevision})`,
     );
   }
-  await syncCurrentPackLocators(rootPath, manifest);
+  if (repairLocators) await syncCurrentPackLocators(rootPath, manifest);
   return { manifest, metadata };
 }

@@ -14,6 +14,14 @@ export class PackNotInstalledError extends Error {
   }
 }
 
+/** A candidate from an implicit source is no longer applicable to this installation. */
+export class PackUpdateSourceChangedError extends Error {
+  constructor(readonly packName: string) {
+    super(`Pack "${packName}" changed update source; check it again`);
+    this.name = "PackUpdateSourceChangedError";
+  }
+}
+
 /**
  * `install` was called for a pack name that is already active with a
  * different artifact digest — the caller must use `upgrade` instead

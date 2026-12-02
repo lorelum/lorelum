@@ -36,6 +36,8 @@ export {
   readRegistryCatalog,
   removeRegistryCatalogSource,
   setRegistryCatalogDefault,
+  validateAlias as validateRegistryAlias,
+  validateRemoteLocator,
   RegistryCatalogBusyError,
   RegistryCatalogConflictError,
   RegistryCatalogError,

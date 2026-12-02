@@ -45,15 +45,16 @@ data: {
       version,
       description?,
       appliesTo,
+      updateSource?,
       packRoot
     }
   ]
 }
 ```
 
-This mode is intended for integrations that build a Pack index. `description` is omitted when the Pack does not declare it. `appliesTo` is always an array; a missing `applies_to` becomes `[]`, meaning that the Pack declares no technology-stack restriction. Rich metadata does not include `practiceCount`.
+`description` is omitted when undeclared. `appliesTo` is always an array; `[]` means no declared technology-stack restriction. Rich metadata omits `practiceCount`. The optional update source comes from the same committed installation snapshot, not a catalog or network lookup. For old records without a source, do not present today's default as a historical fact. Neither the local path of a directory snapshot nor a local Git worktree is exposed.
 
-In default text, `--details` shows each Pack's name, version, declared description, and non-empty applicable scope. It remains the rich-metadata view, not a general full-data switch; use `--verbose` for the complete text representation. The `--json` response continues to include the full data, including `packRoot`.
+In default text, `--details` shows the recorded source alongside the Pack's name, version, declared description, and non-empty applicable scope. Use `--verbose` for complete text or `--json` for protocol data (including `packRoot`). Update preferences are specific to details and not part of the host Catalog.
 
 ## Practice catalog
 
@@ -75,6 +76,8 @@ Practice entries are sorted by exact `id`. The returned `id` can be passed direc
 The default text for a named Pack includes its current `packRoot` and each Practice's ID, title, and applicability. This root remains visible without `--verbose`; full text and JSON also retain the complete result data.
 
 `packRoot` is an absolute `current` locator for the Pack active at this command's Store snapshot. A caller can browse this explicitly selected Pack root, or resolve a Practice resource target such as `resource:references/checklist.md` from it. It must not guess a root from a Pack name or depend on SQLite/projection layout. After install, update, remove, or recovery changes the Pack state, the same path can resolve to newer bytes or disappear; rerun the relevant `lore pack list` command or `lore get` before treating it as the current source.
+
+After layout migration, an old pathname may even belong to another active Pack. Reacquire the locator for the intended Pack from this same Store; do not strip the old layout prefix. For a Registry's available releases rather than local installations, use [`lore registry packs [source]`](packs.md).
 
 ## Errors and boundaries
 

@@ -1,9 +1,16 @@
 import type { Database } from "bun:sqlite";
+import { eq } from "drizzle-orm";
 
 import { createSqliteConnection } from "../../database/connection";
 import { localStoreDatabaseDefinition } from "../../definitions";
 import type { EffectivePractice } from "../../../local-store/model";
-import type { InstalledPackManifestEntry } from "../../../local-store/storage/manifest/manifest-store";
+import type {
+  InstalledPackManifestEntry,
+  InstalledPacksManifest,
+} from "../../../local-store/storage/manifest/manifest-store";
+import { activePacks, localStoreMetadata } from "../../schemas/local-store";
+import { LOCAL_STORE_SCHEMA_VERSION } from "../../../local-store/storage/sqlite/migrations";
+import { SqliteStateError } from "../../../local-store/storage/errors";
 import { readPractice } from "../../../local-store/storage/sqlite/practice-reader";
 import {
   readEffectiveRevisionLog,
@@ -53,6 +60,7 @@ export interface LocalStoreRepository {
   readEffectiveRevisionLog(afterRevision: number): readonly EffectiveRevisionLogEntry[];
   readPendingRevisionNotifications(): readonly PendingRevisionNotification[];
   deletePendingRevisionNotification(revision: number): void;
+  commitPackMetadata(target: InstalledPacksManifest, rewriteStorageKeys?: true): void;
   writeDerivedState(state: DerivedStoreState): void;
   applyIncrementalDerivedState(
     state: IncrementalDerivedStoreState,
@@ -99,6 +107,36 @@ export function createLocalStoreRepository(database: Database): LocalStoreReposi
     },
     deletePendingRevisionNotification(revision) {
       deletePendingRevisionNotification(connection.orm, revision);
+    },
+    commitPackMetadata(target, rewriteStorageKeys) {
+      try {
+        connection.orm.transaction((tx) => {
+          if (rewriteStorageKeys) {
+            // Updating (rather than replacing) rows preserves cascading Practice sources.
+            for (const entry of target.packs) {
+              tx.update(activePacks)
+                .set({ storageKey: entry.storageKey })
+                .where(eq(activePacks.packName, entry.packName))
+                .run();
+            }
+          }
+          // A persisted empty v1 preimage can legitimately have no SQL metadata yet.
+          tx.insert(localStoreMetadata)
+            .values({
+              singleton: 1,
+              schemaVersion: LOCAL_STORE_SCHEMA_VERSION,
+              installedPacksGeneration: target.generation,
+              effectiveRevision: target.effectiveRevision,
+            })
+            .onConflictDoUpdate({
+              target: localStoreMetadata.singleton,
+              set: { installedPacksGeneration: target.generation },
+            })
+            .run();
+        });
+      } catch (error) {
+        throw new SqliteStateError("cannot commit Pack metadata", error);
+      }
     },
     writeDerivedState(state) {
       writeDerivedState(connection.orm, state);

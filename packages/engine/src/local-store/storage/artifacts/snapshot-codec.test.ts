@@ -30,6 +30,13 @@ test("SnapshotCodec injects Markdown body and normalizes source paths", async ()
   });
 });
 
+test.each(["con", "com1"])("directory admission rejects reserved Pack %s", async (name) => {
+  await withSnapshot(async (path) => {
+    await writeFile(join(path, "pack.yaml"), `name: ${name}\nversion: 1.0.0\n`);
+    await expect(decodePackDirectory(path)).rejects.toBeInstanceOf(PackValidationError);
+  });
+});
+
 test("SnapshotCodec retains validated reference, asset, and script bytes", async () => {
   await withSnapshot(async (path) => {
     await mkdir(join(path, "references"), { recursive: true });

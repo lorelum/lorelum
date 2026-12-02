@@ -1,16 +1,25 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
-import type { ValidationIssue } from "@lorelum/format";
+import { buildReport, isPortablePackName, issue, type ValidationIssue } from "@lorelum/format";
 
-import { diffEffectivePractices, reconcileEffectivePractices, type PackCandidate } from "../model";
+import {
+  diffEffectivePractices,
+  PackValidationError,
+  reconcileEffectivePractices,
+  type PackCandidate,
+} from "../model";
 import {
   artifactPath,
   promoteArtifact,
   sealSnapshot,
   type SealedSnapshot,
 } from "../storage/artifacts/artifact-store";
-import { currentPackRoot, syncCurrentPackLocators } from "../storage/artifacts/current-locator";
+import {
+  assertPackLocatorAvailable,
+  currentPackRoot,
+  syncCurrentPackLocators,
+} from "../storage/artifacts/current-locator";
 import { createProjection, type SnapshotProjection } from "../storage/artifacts/projection";
 import { writeSnapshotFromCandidate } from "../storage/artifacts/snapshot-writer";
 import {
@@ -19,16 +28,32 @@ import {
   writeOperationJournal,
 } from "../storage/journal/operation-journal";
 import {
+  storageKeyFor,
   writeManifest,
   type InstalledPackManifestEntry,
   type InstalledPacksManifest,
 } from "../storage/manifest/manifest-store";
+import {
+  parsePackUpdateSource,
+  updateSourcesEqual,
+  type PackUpdateSource,
+} from "../storage/manifest/update-source";
 
-import { UpgradeRequiredError, PackNotInstalledError } from "./errors";
+import {
+  UpgradeRequiredError,
+  PackNotInstalledError,
+  PackUpdateSourceChangedError,
+} from "./errors";
 import { nextStoreCounter } from "./counters";
 import { activeSources, deliverRevisionNotifications, withStoreMutation } from "./mutation";
 import type { MutationMetricsObserver } from "../storage/sqlite/mutation-metrics";
-import type { EffectiveRevisionHook, InstallResult } from "./types";
+import type {
+  EffectiveRevisionHook,
+  HigherOnlyUpgradeOptions,
+  InstallResult,
+  UnchangedPackVersion,
+  UpgradeOptions,
+} from "./types";
 
 function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
@@ -37,12 +62,15 @@ function compareCodeUnits(left: string, right: string): number {
 function entryForCandidate(
   candidate: PackCandidate,
   artifactDigest: string,
+  storageKey: string,
+  updateSource: PackUpdateSource | undefined,
 ): InstalledPackManifestEntry {
   return Object.freeze({
     packName: candidate.pack.name,
     packVersion: candidate.pack.version,
     artifactDigest,
-    storageKey: "p-" + candidate.pack.name,
+    storageKey,
+    ...(updateSource === undefined ? {} : { updateSource }),
     installedAt: new Date().toISOString(),
   });
 }
@@ -65,19 +93,31 @@ function withPackEntry(
   });
 }
 
-/**
- * Install or upgrade one pack (ADR 0007 §7, 定稿 §5). The two flows share
- * this orchestration: only the conflict-check replacement set and the journal
- * operation type differ.
- *
- * Sequencing (all cross-medium commits happen here, never in storage/):
- * 1. stage a rebuilt snapshot + projection, seal it → snapshot path + digest
- * 2. idempotency check (same digest already active → no-op success)
- * 3. conflict check via the pure merge rules (install: add; upgrade: replace)
- * 4. promote the artifact, write the operation journal
- * 5. publish the target manifest, commit SQLite derived state
- * 6. clear the journal, fire the post-commit hook, collect garbage
- */
+/** SQLite already committed; a leftover journal is retryable cleanup. */
+async function clearCommittedJournal(rootPath: string, operationId: string): Promise<boolean> {
+  try {
+    await clearOperationJournal(rootPath, operationId);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+type MutationArguments = [
+  rootPath: string,
+  candidate: PackCandidate,
+  mode: "install" | "upgrade",
+  hook: EffectiveRevisionHook | undefined,
+  diagnostics?: readonly ValidationIssue[],
+  metrics?: MutationMetricsObserver,
+];
+
+export function installOrUpgrade(
+  ...args: [...MutationArguments, options?: UpgradeOptions]
+): Promise<InstallResult>;
+export function installOrUpgrade(
+  ...args: [...MutationArguments, options?: UpgradeOptions | HigherOnlyUpgradeOptions]
+): Promise<InstallResult | UnchangedPackVersion>;
 export async function installOrUpgrade(
   rootPath: string,
   candidate: PackCandidate,
@@ -85,7 +125,16 @@ export async function installOrUpgrade(
   hook: EffectiveRevisionHook | undefined,
   diagnostics: readonly ValidationIssue[] = [],
   metrics?: MutationMetricsObserver,
-): Promise<InstallResult> {
+  options?: UpgradeOptions | HigherOnlyUpgradeOptions,
+): Promise<InstallResult | UnchangedPackVersion> {
+  if (!isPortablePackName(candidate.pack.name)) {
+    throw new PackValidationError(
+      buildReport([issue("error", "format", "pack.name", "Pack name is not portable.")]),
+    );
+  }
+  const source =
+    options === undefined ? undefined : parsePackUpdateSource(options.source, rootPath);
+  let notify = false;
   const committed = await withStoreMutation(
     rootPath,
     async ({ repository, recovery }) => {
@@ -93,12 +142,31 @@ export async function installOrUpgrade(
       // store → empty manifest), so install never re-reads or re-guesses it.
       const active = recovery.manifest;
       const existingEntry = active.packs.find((pack) => pack.packName === candidate.pack.name);
+      if (mode === "upgrade") {
+        if (existingEntry === undefined) throw new PackNotInstalledError(candidate.pack.name);
+        if (
+          options?.mode === "higher-only" &&
+          Bun.semver.order(candidate.pack.version, existingEntry.packVersion) <= 0
+        ) {
+          return Object.freeze({
+            status: "unchanged" as const,
+            version: existingEntry.packVersion,
+          });
+        }
+        if (
+          options?.selectedFrom !== undefined &&
+          !updateSourcesEqual(existingEntry.updateSource, options.selectedFrom ?? undefined)
+        ) {
+          throw new PackUpdateSourceChangedError(candidate.pack.name);
+        }
+      }
+      const storageKey = storageKeyFor(active.schemaVersion, candidate.pack.name);
+      if (existingEntry === undefined) await assertPackLocatorAvailable(rootPath, storageKey);
 
       // Stage the immutable snapshot and compute its artifact digest before any
       // manifest or SQLite state changes. The staging dir is cleaned up on
       // every non-success path.
       const stagingPath = join(rootPath, "staging", crypto.randomUUID());
-      let sealedSnapshot: SealedSnapshot;
       try {
         await writeSnapshotFromCandidate(stagingPath, candidate);
         const projection: SnapshotProjection = createProjection(
@@ -106,84 +174,90 @@ export async function installOrUpgrade(
           candidate.sources,
           candidate.decisions,
         );
-        sealedSnapshot = await sealSnapshot(stagingPath, projection);
-      } catch (error) {
-        await rm(stagingPath, { recursive: true, force: true });
-        throw error;
-      }
-      const { artifactDigest } = sealedSnapshot;
+        const sealedSnapshot: SealedSnapshot = await sealSnapshot(stagingPath, projection);
+        const { artifactDigest } = sealedSnapshot;
 
-      // Same digest already active → idempotent success, no state change.
-      if (existingEntry !== undefined && existingEntry.artifactDigest === artifactDigest) {
-        await rm(stagingPath, { recursive: true, force: true });
-        await syncCurrentPackLocators(rootPath, active);
-        return Object.freeze({
-          generation: recovery.manifest.generation,
-          effectiveRevision: recovery.manifest.effectiveRevision,
-          delta: diffEffectivePractices([], []),
-          diagnostics,
-          cleanupPending: false,
-          artifactDigest,
-          packRoot: currentPackRoot(rootPath, existingEntry.storageKey),
-          idempotent: true,
-        });
-      }
-      // install is only for not-yet-active packs; a different digest requires
-      // the explicit upgrade flow (ADR 0007 §7).
-      if (mode === "install" && existingEntry !== undefined) {
-        await rm(stagingPath, { recursive: true, force: true });
-        throw new UpgradeRequiredError(
-          candidate.pack.name,
-          existingEntry.artifactDigest,
-          artifactDigest,
-        );
-      }
-      // upgrade replaces an active pack's sources; upgrading a pack that was
-      // never installed is the same class of error as uninstalling one that
-      // isn't there (ADR 0007 §7 — never silent success).
-      if (mode === "upgrade" && existingEntry === undefined) {
-        await rm(stagingPath, { recursive: true, force: true });
-        throw new PackNotInstalledError(candidate.pack.name);
-      }
-
-      const previousPackPracticeIds =
-        mode === "upgrade" ? repository.readPracticeIdsForPack(candidate.pack.name) : [];
-      const affectedPracticeIds = [
-        ...new Set([
-          ...candidate.sources.map((source) => source.practiceId),
-          ...previousPackPracticeIds,
-        ]),
-      ].sort(compareCodeUnits);
-      const effectivePractices =
-        recovery.metadata === undefined
-          ? []
-          : repository.materializeEffectivePracticesByIds(recovery.metadata, affectedPracticeIds);
-      if (metrics !== undefined) {
-        metrics.recordRead("effective_practices", effectivePractices.length);
-        const sourceRows = effectivePractices.reduce(
-          (count, practice) => count + practice.sources.length,
-          0,
-        );
-        metrics.recordRead("practice_sources", sourceRows);
-        metrics.recordMaterialization(effectivePractices.length, sourceRows);
-        if (mode === "upgrade") {
-          // The ID lookup is a separate SELECT from the bounded joined
-          // materialization above and is part of the mutation's logical reads.
-          metrics.recordRead("practice_sources", previousPackPracticeIds.length);
+        if (existingEntry?.artifactDigest === artifactDigest) {
+          await rm(stagingPath, { recursive: true, force: true });
+          const correctSource =
+            mode === "upgrade" &&
+            options?.mode === "explicit" &&
+            source !== undefined &&
+            !updateSourcesEqual(existingEntry.updateSource, source);
+          let generation = active.generation;
+          let cleanupPending = false;
+          if (correctSource) {
+            generation = nextStoreCounter(generation, "generation");
+            const target = withPackEntry(
+              active,
+              { ...existingEntry, updateSource: source },
+              true,
+              generation,
+              active.effectiveRevision,
+            );
+            const journal = createOperationJournalRecord("upgrade", active, target);
+            await writeOperationJournal(rootPath, journal);
+            await writeManifest(rootPath, target);
+            repository.commitPackMetadata(target);
+            cleanupPending = !(await clearCommittedJournal(rootPath, journal.operationId));
+          }
+          return Object.freeze({
+            generation,
+            effectiveRevision: active.effectiveRevision,
+            delta: diffEffectivePractices([], []),
+            diagnostics,
+            cleanupPending,
+            artifactDigest,
+            packRoot: currentPackRoot(rootPath, storageKey),
+            idempotent: !correctSource,
+          });
         }
-      }
+        if (mode === "install" && existingEntry !== undefined) {
+          throw new UpgradeRequiredError(
+            candidate.pack.name,
+            existingEntry.artifactDigest,
+            artifactDigest,
+          );
+        }
 
-      const entry = entryForCandidate(candidate, artifactDigest);
-      let reconciled: ReturnType<typeof reconcileEffectivePractices>;
-      let targetManifest: InstalledPacksManifest;
-      try {
+        const previousPackPracticeIds =
+          mode === "upgrade" ? repository.readPracticeIdsForPack(candidate.pack.name) : [];
+        const affectedPracticeIds = [
+          ...new Set([
+            ...candidate.sources.map(({ practiceId }) => practiceId),
+            ...previousPackPracticeIds,
+          ]),
+        ].sort(compareCodeUnits);
+        const effectivePractices =
+          recovery.metadata === undefined
+            ? []
+            : repository.materializeEffectivePracticesByIds(recovery.metadata, affectedPracticeIds);
+        if (metrics !== undefined) {
+          metrics.recordRead("effective_practices", effectivePractices.length);
+          const sourceRows = effectivePractices.reduce(
+            (count, practice) => count + practice.sources.length,
+            0,
+          );
+          metrics.recordRead("practice_sources", sourceRows);
+          metrics.recordMaterialization(effectivePractices.length, sourceRows);
+          if (mode === "upgrade") {
+            metrics.recordRead("practice_sources", previousPackPracticeIds.length);
+          }
+        }
+
+        const entry = entryForCandidate(
+          candidate,
+          artifactDigest,
+          storageKey,
+          source ?? existingEntry?.updateSource,
+        );
         const targetGeneration = nextStoreCounter(active.generation, "generation");
-        reconciled = reconcileEffectivePractices(
+        const reconciled = reconcileEffectivePractices(
           activeSources(effectivePractices),
           candidate,
           mode === "upgrade" ? candidate.pack.name : undefined,
         );
-        targetManifest = withPackEntry(
+        const targetManifest = withPackEntry(
           active,
           entry,
           mode === "upgrade",
@@ -192,23 +266,15 @@ export async function installOrUpgrade(
             ? nextStoreCounter(active.effectiveRevision, "effectiveRevision")
             : active.effectiveRevision,
         );
-      } catch (error) {
-        await rm(stagingPath, { recursive: true, force: true });
-        throw error;
-      }
-      const advances = reconciled.advancesEffectiveRevision;
+        const advances = reconciled.advancesEffectiveRevision;
+        const journal = createOperationJournalRecord(mode, active, targetManifest);
+        await writeOperationJournal(rootPath, journal);
 
-      // Persist the journal before publishing the target manifest so recovery
-      // can compare the (generation, effectiveRevision) tuple (ADR 0007 §8).
-      const journal = createOperationJournalRecord(mode, active, targetManifest);
-      await writeOperationJournal(rootPath, journal);
-
-      try {
         const promotion = await promoteArtifact(rootPath, entry.storageKey, sealedSnapshot, {
           replaceCorruptTarget: {
-            activeReferences: active.packs.map(({ storageKey, artifactDigest: digest }) => ({
-              storageKey,
-              artifactDigest: digest,
+            activeReferences: active.packs.map((pack) => ({
+              storageKey: pack.storageKey,
+              artifactDigest: pack.artifactDigest,
             })),
           },
         });
@@ -231,43 +297,38 @@ export async function installOrUpgrade(
           },
           metrics,
         );
+
+        let cleanupPending = !(await clearCommittedJournal(rootPath, journal.operationId));
+        // Only the replaced digest is now unreferenced. A failed GC never undoes the commit.
+        if (mode === "upgrade" && existingEntry !== undefined) {
+          try {
+            await rm(artifactPath(rootPath, entry.storageKey, existingEntry.artifactDigest), {
+              recursive: true,
+              force: true,
+            });
+          } catch {
+            cleanupPending = true;
+          }
+        }
+        notify = true;
+        return Object.freeze({
+          generation: targetManifest.generation,
+          effectiveRevision: targetManifest.effectiveRevision,
+          delta: reconciled.delta,
+          diagnostics,
+          cleanupPending,
+          artifactDigest,
+          packRoot: currentPackRoot(rootPath, entry.storageKey),
+          idempotent: false,
+        });
       } catch (error) {
         await rm(stagingPath, { recursive: true, force: true });
         throw error;
       }
-
-      // The mutation has committed. Hook delivery happens after withStoreMutation
-      // releases the commit lock, so a hook may safely start another mutation.
-      await clearOperationJournal(rootPath, journal.operationId);
-
-      // Post-commit GC: an upgrade leaves the previous digest's artifact
-      // unreferenced. Cleanup failure is retryable and never turns the
-      // committed mutation into a reported failure (ADR 0007 §3.3).
-      let cleanupPending = false;
-      if (mode === "upgrade" && existingEntry !== undefined) {
-        try {
-          await rm(artifactPath(rootPath, entry.storageKey, existingEntry.artifactDigest), {
-            recursive: true,
-            force: true,
-          });
-        } catch {
-          cleanupPending = true;
-        }
-      }
-
-      return Object.freeze({
-        generation: targetManifest.generation,
-        effectiveRevision: targetManifest.effectiveRevision,
-        delta: reconciled.delta,
-        diagnostics,
-        cleanupPending,
-        artifactDigest,
-        packRoot: currentPackRoot(rootPath, entry.storageKey),
-        idempotent: false,
-      });
     },
     { metrics },
   );
+  if ("status" in committed || !notify) return committed;
   const notificationPending = await deliverRevisionNotifications(
     rootPath,
     hook,

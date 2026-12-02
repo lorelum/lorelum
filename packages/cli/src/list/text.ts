@@ -14,11 +14,12 @@ export function renderPackListText(result: ListPacksResult): string {
 
 export function renderPackDetailsText(result: ListPackDetailsResult): string {
   return renderStructuredText({
-    packs: result.packs.map(({ name, version, description, applies_to }) => ({
+    packs: result.packs.map(({ name, version, description, applies_to, updateSource }) => ({
       name,
       version,
       ...(description === undefined ? {} : { description }),
       ...(applies_to === undefined || applies_to.length === 0 ? {} : { appliesTo: applies_to }),
+      ...(updateSource === undefined ? {} : { updateSource }),
     })),
   });
 }

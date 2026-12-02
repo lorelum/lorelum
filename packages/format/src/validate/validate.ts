@@ -11,7 +11,12 @@
  */
 
 import type { DecisionNode, Pack, Practice } from "../schema";
-import { DecisionNodeSchema, PackSchema, PracticeSchema } from "../schema";
+import {
+  DecisionNodeSchema,
+  LegacyInstalledPackSchema,
+  PackSchema,
+  PracticeSchema,
+} from "../schema";
 import { detectCycles } from "./cycle";
 import { buildReport, issue, type ValidationIssue, type ValidationReport } from "./report";
 
@@ -68,11 +73,13 @@ function zodIssuesToFormatErrors(
  */
 export function parsePackInput(
   input: UnvalidatedPackInput,
+  namePolicy: "portable" | "installed-v1" = "portable",
 ): { ok: true; value: PackInput } | { ok: false; report: ValidationReport } {
   const issues: ValidationIssue[] = [];
 
   // Stage 1 — format check.
-  const packParsed = PackSchema.safeParse(input.pack);
+  const packSchema = namePolicy === "installed-v1" ? LegacyInstalledPackSchema : PackSchema;
+  const packParsed = packSchema.safeParse(input.pack);
   if (!packParsed.success) {
     issues.push(...zodIssuesToFormatErrors(packParsed, "pack"));
   }

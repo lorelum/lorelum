@@ -9,19 +9,23 @@ import {
   type PracticeSource,
 } from "../../model";
 import { artifactPath, calculateArtifactDigest } from "./artifact-store";
-import { decodeSnapshot } from "./snapshot-codec";
+import { decodeInstalledSnapshot } from "./snapshot-codec";
 import { parseProjection, PROJECTION_RELATIVE_PATH, type SnapshotProjection } from "./projection";
 import { ArtifactIntegrityError, ManifestError } from "../errors";
 import type {
   InstalledPackManifestEntry,
   InstalledPacksManifest,
+  StoreLayoutVersion,
 } from "../manifest/manifest-store";
 
 function entryPath(rootPath: string, entry: InstalledPackManifestEntry): string {
   return artifactPath(rootPath, entry.storageKey, entry.artifactDigest);
 }
 
-async function readSealedProjection(artifactDir: string): Promise<SnapshotProjection> {
+async function readSealedProjection(
+  artifactDir: string,
+  layout: StoreLayoutVersion,
+): Promise<SnapshotProjection> {
   let text: string;
   try {
     text = await readFile(join(artifactDir, PROJECTION_RELATIVE_PATH), "utf8");
@@ -32,7 +36,7 @@ async function readSealedProjection(artifactDir: string): Promise<SnapshotProjec
         (error instanceof Error ? error.message : String(error)),
     );
   }
-  return parseProjection(text, artifactDir);
+  return parseProjection(text, artifactDir, layout);
 }
 
 function verifyProjectionMatches(
@@ -107,8 +111,14 @@ export async function rebuildEffectivePracticesFromManifest(
       if ((await calculateArtifactDigest(artifactDir)) !== entry.artifactDigest) {
         throw new ManifestError(artifactDir, "artifact digest does not match the active manifest");
       }
-      const decoded = await decodeSnapshot(artifactDir);
-      const projection = await readSealedProjection(artifactDir);
+      const decoded = await decodeInstalledSnapshot(artifactDir, manifest.schemaVersion);
+      if (
+        decoded.candidate.pack.name !== entry.packName ||
+        decoded.candidate.pack.version !== entry.packVersion
+      ) {
+        throw new ManifestError(artifactDir, "snapshot Pack identity differs from the manifest");
+      }
+      const projection = await readSealedProjection(artifactDir, manifest.schemaVersion);
       verifyProjectionMatches(
         entry,
         decoded.candidate.sources,

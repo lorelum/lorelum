@@ -146,12 +146,12 @@ test("returns canonical defaults, author order and merged sources independent of
       {
         packName: "a-pack",
         sourcePath: "practices/read.md",
-        packRoot: expect.stringMatching(/[\\/]packs[\\/]p-a-pack[\\/]/),
+        packRoot: expect.stringMatching(/[\\/]packs[\\/]a-pack[\\/]/),
       },
       {
         packName: "z-pack",
         sourcePath: "practices/read.md",
-        packRoot: expect.stringMatching(/[\\/]packs[\\/]p-z-pack[\\/]/),
+        packRoot: expect.stringMatching(/[\\/]packs[\\/]z-pack[\\/]/),
       },
     ]);
     const reverse = await get(directory, "reverse");
@@ -193,7 +193,7 @@ test.each(["artifact", "sqlite"] as const)(
       const root = await install(directory);
       await install(directory, "other", "store", "Other guidance.\n", "example.other");
       if (damage === "artifact") {
-        const artifactRoot = join(root.rootPath, "packs/p-other");
+        const artifactRoot = join(root.rootPath, "packs", "other");
         const [digest] = await readdir(artifactRoot);
         expect(digest).toBeDefined();
         await writeFile(join(artifactRoot, digest!, "practices/read.md"), "Changed artifact.\n");
@@ -218,7 +218,7 @@ test.each(["artifact", "sqlite"] as const)(
 test("reports recovery required when the selected source artifact is missing", async () => {
   await withDirectory(async (directory) => {
     const root = await install(directory);
-    const artifactRoot = join(root.rootPath, "packs/p-sample");
+    const artifactRoot = join(root.rootPath, "packs", "sample");
     await rm(await realpath(join(artifactRoot, "current")), { recursive: true });
     const result = await get(directory, "store", id);
     expect(result.exitCode).toBe(2);
@@ -239,7 +239,7 @@ test("resource-only upgrade keeps the current locator while updating resource by
     const first = await get(directory);
     expect(first.exitCode).toBe(0);
     const firstSource = first.response.data.sources[0];
-    expect(firstSource.packRoot).toBe(join(root.rootPath, "packs", "p-resource-pack", "current"));
+    expect(firstSource.packRoot).toBe(join(root.rootPath, "packs", "resource-pack", "current"));
 
     const packPath = join(directory, "resource-pack");
     await writeFile(join(packPath, "references", "api.md"), "second resource bytes\n");

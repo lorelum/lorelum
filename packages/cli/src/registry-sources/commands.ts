@@ -26,6 +26,8 @@ import {
   resolveRegistryRepository,
   type LoadedRegistry,
 } from "../install/load-registry.js";
+import { selectRegistry } from "../install/registry-selection.js";
+import { latestRegistryRelease } from "../install/resolve-release.js";
 
 const aliasPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const stringSchema: JsonSchema = { type: "string" };
@@ -300,6 +302,61 @@ function createListCommand(services: ResolvedRegistryCommandServices): CommandDe
   };
 }
 
+function createPacksCommand(services: ResolvedRegistryCommandServices): CommandDefinition {
+  return {
+    name: "registry.packs",
+    summary: "Browse a Registry, showing the newest release of each Pack (including prereleases).",
+    positionals: [{ name: "source", required: false }],
+    options: [],
+    resultSchema: {
+      type: "object",
+      required: ["registry", "packs"],
+      additionalProperties: false,
+      properties: {
+        registry: stringSchema,
+        packs: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["name", "version"],
+            additionalProperties: false,
+            properties: { name: stringSchema, version: stringSchema },
+          },
+        },
+      },
+    },
+    errorCodes: [
+      ...frameworkErrorCodes,
+      cliErrorCodes.registryAliasNotFound,
+      cliErrorCodes.registryCatalogBusy,
+      cliErrorCodes.registryCatalogInvalid,
+      cliErrorCodes.registryInvalid,
+      cliErrorCodes.registryUnavailable,
+    ],
+    exitCodes: [0, 2],
+    async handler({ positionals }) {
+      const source = await selectRegistry(positionals[0], services.readCatalog);
+      const { registry } =
+        source.kind === "local"
+          ? await services.loadLocalRegistry(source.worktree)
+          : await services.loadRemoteRegistry(source.locator);
+      const packs = registry.packs
+        .map(({ name, releases }) => ({
+          name,
+          version: latestRegistryRelease(releases, "all")!.version,
+        }))
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return {
+        data: { registry: registry.name, packs },
+        textRenderer: () =>
+          packs.length
+            ? `${registry.name}:\n${packs.map(({ name, version }) => `  ${name}@${version}`).join("\n")}`
+            : `${registry.name}: no Packs`,
+      };
+    },
+  };
+}
+
 function createRemoveCommand(services: ResolvedRegistryCommandServices): CommandDefinition {
   return {
     name: "registry.remove",
@@ -325,7 +382,8 @@ function createRemoveCommand(services: ResolvedRegistryCommandServices): Command
 function createSetDefaultCommand(services: ResolvedRegistryCommandServices): CommandDefinition {
   return {
     name: "registry.set-default",
-    summary: "Select the default Registry source for Pack mutations.",
+    summary:
+      "Choose the default Registry for browsing, new installs, and Packs without a recorded update source.",
     positionals: [{ name: "alias|official", required: true }],
     options: [],
     resultSchema: defaultResultSchema,
@@ -353,5 +411,6 @@ export function createRegistryCommands(
     createListCommand(resolved),
     createRemoveCommand(resolved),
     createSetDefaultCommand(resolved),
+    createPacksCommand(resolved),
   ];
 }

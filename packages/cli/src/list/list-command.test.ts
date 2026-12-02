@@ -76,6 +76,7 @@ const packDetailsResult = {
       packRoot: "/store/packs/p-agentic-coding/current",
       description: "Agentic coding practices.",
       applies_to: ["typescript"],
+      updateSource: { kind: "local-registry" as const, alias: "team" },
     },
     {
       name: "platform",
@@ -155,6 +156,7 @@ test("default Pack text keeps routing fields and explicit browse roots; verbose 
   expect(await runCli(["pack", "list", "--details"], { registry: definitions, stdout })).toBe(0);
   expect(stdout.value).toContain("description: Agentic coding practices.");
   expect(stdout.value).toContain("appliesTo:");
+  expect(stdout.value).toContain("alias: team");
   expect(stdout.value).not.toContain("packRoot:");
   expect(stdout.value).not.toContain("practiceCount:");
 
@@ -229,6 +231,7 @@ test("returns all list modes through their result schema", async () => {
           packRoot: "/store/packs/p-agentic-coding/current",
           description: "Agentic coding practices.",
           appliesTo: ["typescript"],
+          updateSource: { kind: "local-registry", alias: "team" },
         },
         {
           name: "platform",
@@ -239,6 +242,7 @@ test("returns all list modes through their result schema", async () => {
       ],
     },
   });
+  expect(response.data.packs[1]).not.toHaveProperty("updateSource");
   description = describeCommand("pack.list") as { resultSchema: JsonSchema };
   expect(validateJsonSchema(response.data, description.resultSchema)).toEqual([]);
 

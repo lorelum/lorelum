@@ -52,6 +52,7 @@ const packDetails: readonly InstalledPackDetails[] = [
     packRoot: "/packs/zeta",
     description: "Zeta guidance",
     applies_to: ["typescript"],
+    updateSource: { kind: "remote", locator: "official" },
   },
   { name: "alpha", version: "0.1.0", packRoot: "/packs/alpha" },
 ];
@@ -64,6 +65,7 @@ describe("retrievePacks", () => {
         version: "0.2.0",
         packRoot: "/packs/zeta",
         storageKey: "p-zeta",
+        updateSource: { kind: "directory" },
       },
       {
         name: "alpha",
@@ -116,6 +118,7 @@ describe("retrievePackDetails", () => {
           packRoot: "/packs/zeta",
           description: "Zeta guidance",
           applies_to: ["typescript"],
+          updateSource: { kind: "remote", locator: "official" },
         },
       ],
     });

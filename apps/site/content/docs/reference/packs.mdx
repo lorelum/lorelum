@@ -9,9 +9,7 @@ description: Install, browse, update, remove, and validate Packs.
 lore pack install agentic-coding
 ```
 
-Global `--store-root <path>` selects the LocalStore and `--log-level <level>` controls stderr logs. `--registry <source>` and `--path <directory>` are specific to install and update; they select mutually exclusive source routes.
-
-A version pins the release. Omitting it selects the selected Registry's latest release. Without `--registry`, Lorelum uses the saved default Registry or the built-in `official` source. Pass a saved alias or a one-time supported Git locator with `--registry`; see [Install and manage Packs](../packs) for catalog commands, accepted transports, and no-fallback behavior.
+Global `--store-root <path>` selects the LocalStore; it does not select the user Registry catalog. `--log-level <level>` controls stderr logs. For a new Registry install, `--registry <source>` overrides the saved default (otherwise `official`). An exact `name@version` selects a release for this invocation; an unqualified name selects the highest stable release. [Install and manage Packs](../packs) covers saved aliases, supported remote locators, and source recovery.
 
 ```sh
 lore pack install team-pack --registry team
@@ -25,13 +23,11 @@ lore pack install --path ./packs/team-pack
 lore pack update --path ../team-pack
 ```
 
-The directory path is resolved relative to the command's current working directory. It must be a
-readable Pack root; it does not need Git or `.lorelum/registry.yaml`, and it is not saved, watched, or
-written into Store provenance. `--path` cannot be combined with a Pack specifier or `--registry`.
+The directory must be a readable Pack root; it need not contain Git or `.lorelum/registry.yaml`. Relative paths resolve from the current working directory. The Store remembers the directory-snapshot category, never the path. `--path` cannot be combined with a Pack specifier or `--registry`.
 
 Installing the same artifact again is safe. If the installed name has different content, Lorelum returns `pack.update-required`; use `pack update`.
 
-Installation also starts the semantic index work needed for the Pack. The result includes its readable public `packRoot` at `packs/p-<pack-name>/current`; `indexSync` reports `ready`, `pending`, or `failed`, and an index failure leaves the Pack installed. Registry, source, Pack validation, Store, and `pack.update-required` errors exit `2`; see [Troubleshooting](../troubleshooting).
+Installation also starts the semantic index work needed for the Pack. The result includes its readable public `packRoot` in the selected Store; `indexSync` reports `ready`, `pending`, or `failed`, and an index failure leaves the Pack installed. Registry, source, Pack validation, Store, and `pack.update-required` errors exit `2`; see [Troubleshooting](../troubleshooting).
 
 After a successful install, `indexSync` reads the current [`query.retrievalMethod`](../configuration#semantic-retrieval-method) selection without requiring a Backend restart. If this derived work fails, including because the method setting is invalid, the Pack remains installed; correct the configuration and run `lore index build`.
 
@@ -47,6 +43,10 @@ without trying another saved source or silently switching back to `official`.
 
 ## Browse
 
+**Available releases:** `lore registry packs [source]` reads a single Registry descriptor. Omit the selector for the default (otherwise `official`), or pass `official`, a saved alias, or a direct remote locator. Each entry gives a Pack name and its highest SemVer, including prereleases. Install a displayed prerelease explicitly with `name@version` from the same source. `lore registry list` lists configured sources instead.
+
+**Installed Packs:** the following commands only read the selected Store:
+
 ```sh
 lore pack list
 lore pack list --details
@@ -55,18 +55,31 @@ lore pack list agentic-coding
 
 `lore pack list` default text shows Pack names and versions. `--details` keeps its rich-metadata role and shows declared descriptions and non-empty applicable scopes; it is not a general expansion flag. Use `--verbose` to render the complete result data as text, or `--json` to receive the complete envelope and data. JSON is unchanged when `--verbose` is also present. A Pack name lists that Pack's Practices and returns its `packRoot` on the `pack` object. Use a returned ID with [get](./get). Practice summaries deliberately do not repeat per-Practice paths or resource paths.
 
+`--details` also shows the recorded update source offline; a missing record is not evidence that a Pack came from the default. Ordinary list, get, query, and host Catalogs do not expose update preferences.
+
 When explicitly browsing a Pack, `lore pack list <name>` shows its current `packRoot` in default text alongside its Practice summaries. For ordinary query-and-read workflows, use the `packRoot` on the relevant Store source returned by [get](./get); each source has its own locator. A host-provided Pack Catalog contains names, descriptions, and applicable scopes, but no Pack roots, and does not load or enumerate resources automatically. This metadata boundary is the same for lifecycle Hooks and omp request-scoped Catalogs.
 
 A Store `packRoot` is a mutable `current` view, not an artifact digest path: after a mutation the same path may resolve to newer bytes or disappear after removal. Rerun `lore get` or explicitly browse with `lore pack list <name>` before treating it as current, rather than deriving a root from a Pack name or Store layout. See [Pack format](./pack-format).
 
-## Update and remove
+## Check, update, and remove
 
-```sh
-lore pack update <pack-name>@<version>
-lore pack remove <pack-name>
-```
+| Invocation | What it does |
+| --- | --- |
+| `lore pack outdated [names...]` | Checks installed versions against Registry descriptors without downloading releases, changing the Store layout, or starting the Backend/model. `available` means a higher stable release, `current` means none is higher, `manual` means a directory snapshot, and `failed` reports a check error. |
+| `lore pack update` | Updates all installed Packs with higher stable releases; skips known directory snapshots. No prompt or prior check required. |
+| `lore pack update <name>[@version]` | Updates one installed Pack to the highest stable or exact requested release, including an older version or prerelease. Does not pin future updates. |
+| `lore pack update <specifier> <specifier> ...` | Updates only the named Packs. Unversioned targets only move up; exact targets use the requested version. Repeated identical targets run once; conflicting targets for one name fail before any writes. |
+| `lore pack update --path <directory>` | Updates the installed Pack identified by the directory. The path is not saved. |
+| `lore pack update -i` | Terminal only: choose available updates by number (e.g. `1,3`), `all`, or Enter to cancel. Cannot be combined with names, `--registry`, `--path`, or `--json`. |
+| `lore pack remove <name>` | Removes that Pack from the selected Store. Neither update nor remove implicitly installs a missing target. |
 
-Update one Pack at a time. Both commands return `pack.not-installed` if the Pack is absent.
+Named checks and updates accept `--registry <source>`. Without it they use the recorded source, then the default or `official` **only if no source was recorded**. A named directory-snapshot update without an explicit Registry requires `--path` instead. To change the saved preference without replacing content, use a single named update with `--registry` or update via `--path`: the new source must supply the same verified artifact.
+
+For scripts, a single specifier or `--path` keeps the single-Pack result (`data.pack.version`); updates do not return `indexSync`. Every `outdated` and every zero- or multi-specifier update returns `data.items`, in input order or installed-name order when unnamed. Batch update statuses are `updated`, `unchanged`, `skipped`, `failed`, and `not-attempted`. Successful items stay committed. Exit `0` includes available upgrades or normal skips; `1` means the report contains a failure or an unattempted item; invocation and initial Store errors exit `2` instead.
+
+## Migrate a Store (transition alpha)
+
+`lore [--store-root <path>] pack migrate --json` converts just that Store offline. Its `data` is `{ "layoutVersion": 2, "migrated": N }`; running it again returns `0` Packs migrated. New Stores use `packs/<name>/current`; existing v1 Stores use `packs/p-<name>/current` until explicitly migrated. Retire old paths before migrating and obtain new roots with `pack list <name>` or `get` afterwards. Do not add or remove a prefix yourself. See [Install and manage Packs](../packs) for migration, interruptions, and cross-version use.
 
 ## Validate a Pack
 

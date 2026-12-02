@@ -36,6 +36,8 @@ import {
   tryReadManifest,
   type InstalledPacksManifest,
 } from "../storage/manifest/manifest-store";
+import type { PackUpdateSource } from "../storage/manifest/update-source";
+import type { InstalledPackVersion } from "./types";
 import {
   acquireMutationLock,
   isMutationLockHeld,
@@ -66,6 +68,7 @@ export interface ColdOpenResult {
 interface VerifiedPackArtifact {
   readonly pack: PackSnapshot;
   readonly packRoot: string;
+  readonly updateSource?: PackUpdateSource;
 }
 
 /** A source locator bound to the same committed Store snapshot as its Practice. */
@@ -149,14 +152,17 @@ function manifestsEqual(
   return serializeManifest(left) === serializeManifest(right);
 }
 
-async function readSealedProjection(artifactDir: string): Promise<SnapshotProjection> {
+async function readSealedProjection(
+  artifactDir: string,
+  layout: InstalledPacksManifest["schemaVersion"],
+): Promise<SnapshotProjection> {
   let text: string;
   try {
     text = await readFile(join(artifactDir, PROJECTION_RELATIVE_PATH), "utf8");
   } catch {
     throw new StoreRecoveryRequiredError(`cannot read sealed projection for ${artifactDir}`);
   }
-  return parseProjection(text, artifactDir);
+  return parseProjection(text, artifactDir, layout);
 }
 
 async function verifyArtifactsAndSources(
@@ -172,7 +178,7 @@ async function verifyArtifactsAndSources(
       if (artifactDigest !== entry.artifactDigest) {
         throw new StoreRecoveryRequiredError(`artifact digest mismatch for ${entry.storageKey}`);
       }
-      const projection = await readSealedProjection(artifactDir);
+      const projection = await readSealedProjection(artifactDir, manifest.schemaVersion);
       if (
         projection.pack.name !== entry.packName ||
         projection.pack.version !== entry.packVersion
@@ -190,6 +196,7 @@ async function verifyArtifactsAndSources(
       return Object.freeze({
         pack: projection.pack,
         packRoot: await verifiedCurrentPackRoot(rootPath, entry),
+        ...(entry.updateSource === undefined ? {} : { updateSource: entry.updateSource }),
       });
     }),
   );
@@ -361,6 +368,8 @@ async function verifyColdOpenSnapshot(rootPath: string): Promise<ColdOpenResult>
 
       const manifestB = await tryReadManifest(rootPath);
       if (!manifestsEqual(manifestA, manifestB)) continue;
+      // Layout migration commits SQLite before publishing its new public roots.
+      if (!metadataEqual(snapshot.metadata, repository.readStoreMetadata())) continue;
       return {
         manifest: manifestA,
         packDetails,
@@ -486,6 +495,33 @@ function identitiesEqual(left: StoreSnapshotIdentity, right: StoreSnapshotIdenti
 
 async function resolvedRootBinding(rootPath: string): Promise<string> {
   return digest(await realpath(rootPath));
+}
+
+/** Read update inputs from one committed manifest/SQLite snapshot, without opening artifacts. */
+export function readInstalledPackVersions(
+  rootPath: string,
+): Promise<readonly InstalledPackVersion[]> {
+  return readWithJournalRecovery(rootPath, async () => {
+    const { manifest, value: activePacks } = await readConsistentSnapshot(
+      rootPath,
+      (repository) => repository.readActivePackEntries(),
+      [],
+    );
+    if (!installedPackEntriesEqual(activePacks, manifest.packs)) {
+      throw new StoreRecoveryRequiredError(
+        "SQLite Active Pack rows differ from the active manifest",
+      );
+    }
+    return Object.freeze(
+      manifest.packs.map(({ packName, packVersion, updateSource }) =>
+        Object.freeze({
+          name: packName,
+          version: packVersion,
+          ...(updateSource === undefined ? {} : { updateSource }),
+        }),
+      ),
+    );
+  });
 }
 
 /** Read only the committed Store identity and active-pack rows. */

@@ -203,3 +203,55 @@ test("keeps the built-in official source protected and maps alias conflicts", as
   expect(JSON.parse(conflict.value)).toMatchObject({ error: { code: "registry.alias-conflict" } });
   expect(fixture.catalog.value).toEqual({ registries: {} });
 });
+
+test("browses the selected Registry, not the Store; returns just the highest SemVer per Pack", async () => {
+  const releases = (...versions: string[]) =>
+    versions.map((version) => ({ version, ref: `v${version}`, path: "pack" }));
+  const registry = RegistrySchema.parse({
+    schema_version: 1,
+    name: "team",
+    packs: [
+      { name: "tools", releases: releases("1.10.0", "2.0.0-beta.2", "1.9.9") },
+      { name: "preview", releases: releases("1.0.0-alpha.10", "1.0.0-alpha.2") },
+    ],
+  });
+  const definitions = snapshotCommandDefinitions(
+    createRegistryCommands({
+      readCatalog: async () => ({
+        defaultAlias: "work",
+        registries: { work: { kind: "local-git", worktree: "/private/work" } },
+      }),
+      loadLocalRegistry: async (worktree) => ({ registry, repository: { worktree } }),
+    }),
+  );
+  const stdout = new MemoryWriter();
+  expect(await run(["registry", "packs"], { registry: definitions, stdout })).toBe(0);
+  const { data } = JSON.parse(stdout.value);
+  expect(data).toEqual({
+    registry: "team",
+    packs: [
+      { name: "preview", version: "1.0.0-alpha.10" },
+      { name: "tools", version: "2.0.0-beta.2" },
+    ],
+  });
+  expect(
+    validateJsonSchema(data, definitions.find((d) => d.name === "registry.packs")!.resultSchema),
+  ).toEqual([]);
+});
+
+test("explicit remote browsing remains usable when the user catalog cannot be read", async () => {
+  const registry = snapshotCommandDefinitions(
+    createRegistryCommands({
+      readCatalog: async () => {
+        throw new Error("catalog unavailable");
+      },
+      loadRemoteRegistry: async (locator) => {
+        expect(locator).toBe("lorelum/lorelum-packs");
+        return { registry: descriptor, repository: resolveRegistryRepository(locator) };
+      },
+    }),
+  );
+  const stdout = new MemoryWriter();
+  expect(await run(["registry", "packs", "lorelum/lorelum-packs"], { registry, stdout })).toBe(0);
+  expect(JSON.parse(stdout.value).data).toEqual({ registry: "team-packs", packs: [] });
+});

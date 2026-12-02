@@ -34,6 +34,18 @@ describe("RegistrySchema", () => {
     expect(RegistrySchema.parse(registry()).packs[0]?.releases[0]?.version).toBe("0.1.0");
   });
 
+  test("a historical reserved Pack name does not hide other Registry entries", () => {
+    const input = registry();
+    input.packs.push({
+      name: "con",
+      releases: [{ version: "1.0.0", ref: "con-v1.0.0", path: "packs/legacy" }],
+    });
+    expect(RegistrySchema.parse(input).packs.map((pack) => pack.name)).toEqual([
+      "agentic-coding",
+      "con",
+    ]);
+  });
+
   test("rejects unknown fields", () => {
     const input = registry();
     input.extra = true;
