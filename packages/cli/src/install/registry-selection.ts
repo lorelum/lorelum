@@ -76,8 +76,7 @@ export async function selectRegistry(
     return fromSavedSource(selector, source);
   }
 
-  // Validate without changing the user-provided transient spelling. A direct
-  // locator is intentionally never persisted or made the default.
+  // A one-time selector is never added to the user catalog.
   resolveRegistryRepository(selector);
   return Object.freeze({ kind: "remote", locator: selector });
 }

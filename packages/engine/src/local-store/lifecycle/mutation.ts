@@ -7,7 +7,12 @@ import { installedPackEntriesEqual } from "../storage/manifest/manifest-store";
 import { acquireMutationLock } from "../storage/mutation-lock";
 import { openLocalStoreRepository } from "../storage/sqlite/database";
 import { resetLegacyStoreUnderLock } from "../storage/sqlite/legacy-reset";
-import { SqliteStateError, StoreBusyError, StoreRecoveryRequiredError } from "../storage/errors";
+import {
+  ManifestError,
+  SqliteStateError,
+  StoreBusyError,
+  StoreRecoveryRequiredError,
+} from "../storage/errors";
 import { runStoreRecovery, type RecoveryResult } from "./recovery";
 import type { EffectiveRevisionHook } from "./types";
 import type { MutationMetricsObserver } from "../storage/sqlite/mutation-metrics";
@@ -66,14 +71,7 @@ export async function withStoreMutation<T>(
   let repository: LocalStoreRepository | undefined;
   try {
     await resetLegacyStoreUnderLock(rootPath);
-    try {
-      repository = await (options.openRepository ?? openLocalStoreRepository)(rootPath);
-    } catch (error) {
-      if (error instanceof SqliteStateError) {
-        throw new StoreRecoveryRequiredError(`SQLite is missing or corrupt: ${error.message}`);
-      }
-      throw error;
-    }
+    repository = await (options.openRepository ?? openLocalStoreRepository)(rootPath);
     const recovery = await runStoreRecovery(rootPath, repository);
     if (recovery.metadata !== undefined) {
       const activePacks = repository.readActivePackEntries();
@@ -86,6 +84,12 @@ export async function withStoreMutation<T>(
     }
     options.metrics?.recordRead("local_store_metadata", recovery.metadata === undefined ? 0 : 1);
     return await run({ repository, recovery });
+  } catch (error) {
+    // A corrupt journal, manifest, or database is shared by all subsequent writers.
+    if (error instanceof SqliteStateError || error instanceof ManifestError) {
+      throw new StoreRecoveryRequiredError(error.message);
+    }
+    throw error;
   } finally {
     repository?.close();
     await lock.release();

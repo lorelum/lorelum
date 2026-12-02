@@ -6,11 +6,27 @@ export class InvalidPracticeIdError extends Error {
   }
 }
 
+/** An operation that needs an existing Pack Store was given a different path. */
+export class StoreNotFoundError extends Error {
+  constructor(rootPath: string) {
+    super(`No Pack Store found at ${rootPath}.`);
+    this.name = "StoreNotFoundError";
+  }
+}
+
 /** A Pack named in a mutation does not appear in the active manifest. */
 export class PackNotInstalledError extends Error {
   constructor(readonly packName: string) {
     super(`Pack "${packName}" is not installed`);
     this.name = "PackNotInstalledError";
+  }
+}
+
+/** A candidate from an implicit source is no longer applicable to this installation. */
+export class PackUpdateSourceChangedError extends Error {
+  constructor(readonly packName: string) {
+    super(`Pack "${packName}" changed update source; check it again`);
+    this.name = "PackUpdateSourceChangedError";
   }
 }
 

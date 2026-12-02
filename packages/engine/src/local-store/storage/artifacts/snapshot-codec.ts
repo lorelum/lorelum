@@ -11,6 +11,7 @@ import {
 import { createPackCandidate, type PackCandidate, type PackResource } from "../../model";
 
 import { SnapshotFormatError } from "../errors";
+import type { StoreLayoutVersion } from "../manifest/manifest-store";
 
 export interface PackDirectoryLimits {
   readonly maxPracticeFiles: number;
@@ -291,9 +292,29 @@ async function decodePracticeFile(
 }
 
 /** Reads Pack files and applies the format validation gate before storage sees a candidate. */
-export async function decodeSnapshot(
+export function decodeSnapshot(
   snapshotPath: string,
   limits: PackDirectoryLimits = defaultPackDirectoryLimits,
+): Promise<DecodedSnapshot> {
+  return readSnapshot(snapshotPath, limits, "portable");
+}
+
+/** The version comes from the authoritative manifest, never from untrusted Pack input. */
+export function decodeInstalledSnapshot(
+  snapshotPath: string,
+  layout: StoreLayoutVersion,
+): Promise<DecodedSnapshot> {
+  return readSnapshot(
+    snapshotPath,
+    defaultPackDirectoryLimits,
+    layout === 1 ? "installed-v1" : "portable",
+  );
+}
+
+async function readSnapshot(
+  snapshotPath: string,
+  limits: PackDirectoryLimits,
+  namePolicy: "portable" | "installed-v1",
 ): Promise<DecodedSnapshot> {
   const budget: DecodeBudget = { practiceFiles: 0, entries: 0, directories: 0, totalBytes: 0 };
   const rawPack = await readSnapshotFile(
@@ -341,5 +362,5 @@ export async function decodeSnapshot(
     decisions: await decodeDecisions(snapshotPath, limits, budget),
   };
   const resources = await decodeResourceFiles(snapshotPath, resourcePaths, limits, budget);
-  return Object.freeze(createPackCandidate(input, sourcePaths, resources));
+  return Object.freeze(createPackCandidate(input, sourcePaths, resources, namePolicy));
 }

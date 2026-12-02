@@ -35,12 +35,14 @@ docs/adr/
 ├── 0014-list-catalog-contract.md                # LocalStore-backed Pack catalog
 ├── 0015-pack-native-resources-and-locators.md   # Pack-native resources and verified local locators
 ├── 0016-public-pack-current-locator.md           # readable current Pack roots over sealed artifacts
+├── 0017-versioned-pack-layout.md                 # manifest-selected layout and explicit v1 → v2 cutover
 └── 0000-template.md                           # copy this to start a new ADR
 ```
 
 - Files are **zero-padded 4-digit numbers** + kebab-case title: `NNNN-short-title.md`.
 - Numbers are **monotonic** — never renumber, never reuse. Superseded ADRs keep their number.
 - Number `0010` was used by a withdrawn, unaccepted planning artifact and remains intentionally unused. Numbering resumed at `0011`; the withdrawn material is not restored by this document.
+- [ADR 0017](./0017-versioned-pack-layout.md) supersedes the always-prefixed storage key in [ADR 0007](./0007-engine-local-store.md) and its public-path consequence in [ADR 0016](./0016-public-pack-current-locator.md). Their other storage and mutable-locator decisions are not replaced.
 - One decision per file. If a decision has sub-decisions, link to child ADRs rather than cramming them in.
 
 ## ADR lifecycle

@@ -1,6 +1,39 @@
 import type { ValidationIssue } from "@lorelum/format";
 
 import type { RevisionDelta } from "../model";
+import type { PackUpdateSource } from "../storage/manifest/update-source";
+
+export interface InstallOptions {
+  readonly source: PackUpdateSource;
+}
+
+export interface UpgradeOptions extends InstallOptions {
+  /** Only an explicit single-Pack update may correct a same-digest source. */
+  readonly mode?: "explicit";
+  /** An implicit selection must still apply at commit time; null means unrecorded. */
+  readonly selectedFrom?: PackUpdateSource | null;
+}
+
+export interface HigherOnlyUpgradeOptions extends Omit<UpgradeOptions, "mode"> {
+  readonly mode: "higher-only";
+}
+
+export interface UnchangedPackVersion {
+  readonly status: "unchanged";
+  readonly version: string;
+}
+
+export interface InstalledPackVersion {
+  readonly name: string;
+  readonly version: string;
+  /** Absent: use the default. Null: recorded but unusable; require an explicit replacement. */
+  readonly updateSource?: PackUpdateSource | null;
+}
+
+export interface MigratePackLayoutResult {
+  readonly layoutVersion: 2;
+  readonly migrated: number;
+}
 
 /** The committed tuple + diagnostics shared by every mutation result (ADR 0007 §13). */
 export interface MutationResultBase {
@@ -20,7 +53,7 @@ export interface InstallResult extends MutationResultBase {
   artifactDigest: string;
   /** Public current view of the Pack activated by this operation. */
   packRoot: string;
-  /** True when the candidate matched the already-active artifact digest. */
+  /** True when neither the active artifact nor its update source changed. */
   idempotent: boolean;
 }
 

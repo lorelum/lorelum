@@ -3,6 +3,20 @@ import { describe, expect, test } from "bun:test";
 import { PackSchema } from "./pack";
 
 describe("PackSchema", () => {
+  test.each(["con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"])(
+    "rejects reserved name %s",
+    (name) => {
+      expect(PackSchema.safeParse({ name, version: "1.0.0" }).success).toBe(false);
+    },
+  );
+
+  test.each(["con-tools", "com10", "com0", "lpt10", "p-tools"])(
+    "admits portable name %s",
+    (name) => {
+      expect(PackSchema.safeParse({ name, version: "1.0.0" }).success).toBe(true);
+    },
+  );
+
   test("accepts a minimal pack (name + version)", () => {
     const r = PackSchema.safeParse({ name: "react-fullstack", version: "0.1.0" });
     expect(r.success).toBe(true);

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { access, mkdir, mkdtemp, readFile, rm, unlink, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,14 +8,27 @@ import type { Pack, UnvalidatedPackInput } from "@lorelum/format";
 import {
   createLocalStore,
   defaultStorageRoot,
+  PackNotInstalledError,
+  PackUpdateSourceChangedError,
   StoreCounterExhaustedError,
   StoreRecoveryRequiredError,
   StoreSnapshotChangedError,
   type StorageRoot,
 } from "../index";
 import { createPackCandidate, type PackCandidate } from "../model";
-import { artifactPath, calculateArtifactDigest } from "../storage/artifacts/artifact-store";
-import { listOperationJournals } from "../storage/journal/operation-journal";
+import {
+  artifactPath,
+  calculateArtifactDigest,
+  promoteArtifact,
+  sealSnapshot,
+} from "../storage/artifacts/artifact-store";
+import { createProjection } from "../storage/artifacts/projection";
+import { writeSnapshotFromCandidate } from "../storage/artifacts/snapshot-writer";
+import {
+  createOperationJournalRecord,
+  listOperationJournals,
+  writeOperationJournal,
+} from "../storage/journal/operation-journal";
 import { readManifest, writeManifest } from "../storage/manifest/manifest-store";
 import { openStoreDatabase } from "../storage/sqlite/database";
 
@@ -112,7 +125,7 @@ test("fresh store open + install + reopen round-trips state", async () => {
     expect(installed.effectiveRevision).toBe(1);
     expect(installed.delta.added).toEqual(["platform.api", "platform.auth"]);
     expect(installed.cleanupPending).toBe(false);
-    expect(installed.packRoot).toBe(join(root.rootPath, "packs", "p-platform", "current"));
+    expect(installed.packRoot).toBe(join(root.rootPath, "packs", "platform", "current"));
     await expect(access(installed.packRoot)).resolves.toBeNull();
 
     const reopened = await store.open(root);
@@ -121,7 +134,7 @@ test("fresh store open + install + reopen round-trips state", async () => {
       {
         name: "platform",
         version: "1.0.0",
-        packRoot: join(root.rootPath, "packs", "p-platform", "current"),
+        packRoot: join(root.rootPath, "packs", "platform", "current"),
       },
     ]);
     expect(reopened.effectivePractices.map((p) => p.practiceId)).toEqual([
@@ -143,9 +156,9 @@ test("open exposes verified installed Pack locators in manifest order", async ()
       {
         name: "platform",
         version: "1.0.0",
-        packRoot: join(root.rootPath, "packs", "p-platform", "current"),
+        packRoot: join(root.rootPath, "packs", "platform", "current"),
       },
-      { name: "web", version: "1.0.0", packRoot: join(root.rootPath, "packs", "p-web", "current") },
+      { name: "web", version: "1.0.0", packRoot: join(root.rootPath, "packs", "web", "current") },
     ]);
     expect(Object.isFrozen(opened.packs)).toBe(true);
     expect(Object.isFrozen(opened.packs[0])).toBe(true);
@@ -172,14 +185,14 @@ test("readInstalledPackDetails returns verified Pack metadata without widening o
         {
           name: "platform",
           version: "1.0.0",
-          packRoot: join(root.rootPath, "packs", "p-platform", "current"),
+          packRoot: join(root.rootPath, "packs", "platform", "current"),
           description: "Platform engineering guidance.",
           applies_to: ["typescript", "bun"],
         },
         {
           name: "web",
           version: "1.0.0",
-          packRoot: join(root.rootPath, "packs", "p-web", "current"),
+          packRoot: join(root.rootPath, "packs", "web", "current"),
         },
       ],
     });
@@ -192,9 +205,9 @@ test("readInstalledPackDetails returns verified Pack metadata without widening o
       {
         name: "platform",
         version: "1.0.0",
-        packRoot: join(root.rootPath, "packs", "p-platform", "current"),
+        packRoot: join(root.rootPath, "packs", "platform", "current"),
       },
-      { name: "web", version: "1.0.0", packRoot: join(root.rootPath, "packs", "p-web", "current") },
+      { name: "web", version: "1.0.0", packRoot: join(root.rootPath, "packs", "web", "current") },
     ]);
   });
 });
@@ -221,6 +234,10 @@ test("readInstalledPackDetails rejects tampered sealed Pack metadata", async () 
     };
     projection.pack.description = "Tampered metadata.";
     await writeFile(projectionPath, JSON.stringify(projection) + "\n", "utf8");
+    // Discovery needs only the committed identity, not even a readable sealed projection.
+    expect(await store.readInstalledPackVersions(root)).toEqual([
+      { name: "platform", version: "1.0.0" },
+    ]);
 
     await expect(store.readInstalledPackDetails(root)).rejects.toBeInstanceOf(
       StoreRecoveryRequiredError,
@@ -234,10 +251,149 @@ test("first install creates a missing storage root before acquiring its lock", a
   try {
     const installed = await createLocalStore().install(root, candidate("platform", platform));
     expect(installed.generation).toBe(1);
-    expect(await readManifest(root.rootPath)).toMatchObject({ generation: 1 });
+    expect(await readManifest(root.rootPath)).toMatchObject({ schemaVersion: 2, generation: 1 });
   } finally {
     await removeStoreRoot(parent);
   }
+});
+
+test("only explicit verified same-content upgrades correct the source; no revision work is done", async () => {
+  await withRoot(async (root) => {
+    let attempts = 0;
+    const store = createLocalStore({
+      onEffectiveRevisionAdvanced() {
+        attempts++;
+        throw new Error("leave notification pending");
+      },
+    });
+    const pack = candidate("platform", platform);
+    const source = {
+      kind: "remote",
+      locator: "ssh://deploy@registry.example:2222/team/repo",
+    } as const;
+    const first = await store.install(root, pack);
+    const old = await readManifest(root.rootPath);
+    expect(first.notificationPending?.revision).toBe(1);
+    expect(await store.install(root, pack, [], { source })).toMatchObject({
+      generation: 1,
+      idempotent: true,
+    });
+    expect(await store.upgrade(root, pack, [], { source, selectedFrom: null })).toMatchObject({
+      generation: 1,
+      idempotent: true,
+    });
+    expect(await readManifest(root.rootPath)).toEqual(old);
+
+    const corrected = await store.upgrade(root, pack, [], { source, mode: "explicit" });
+    expect(corrected).toMatchObject({
+      idempotent: false,
+      generation: 2,
+      effectiveRevision: first.effectiveRevision,
+      packRoot: first.packRoot,
+      artifactDigest: first.artifactDigest,
+      delta: { added: [], changed: [], invalidated: [] },
+    });
+    const target = await readManifest(root.rootPath);
+    expect(target.packs).toEqual([{ ...old.packs[0]!, updateSource: source }]);
+    expect(await store.upgrade(root, pack, [], { source, mode: "explicit" })).toMatchObject({
+      generation: 2,
+      idempotent: true,
+    });
+    expect(attempts).toBe(1);
+
+    // Recreate the post-SQL/pre-cleanup crash window, with the previous manifest on disk.
+    await writeOperationJournal(
+      root.rootPath,
+      createOperationJournalRecord("upgrade", old, target),
+    );
+    await writeManifest(root.rootPath, old);
+    expect(await store.readInstalledPackVersions(root)).toEqual([
+      { name: "platform", version: "1.0.0", updateSource: source },
+    ]);
+    expect(await listOperationJournals(root.rootPath)).toEqual([]);
+    expect((await store.readInstalledPackDetails(root)).packs[0]?.updateSource).toEqual(source);
+    expect((await store.open(root)).packs[0]).not.toHaveProperty("updateSource");
+    // Internal callers without an update source do not erase the committed preference.
+    await store.upgrade(root, candidate("platform", platformV2));
+    expect((await readManifest(root.rootPath)).packs[0]?.updateSource).toEqual(source);
+  });
+});
+
+test.each(["source-only", "replacement"])(
+  "an interrupted %s upgrade restores the source and bytes together",
+  async (operation) => {
+    await withRoot(async (root) => {
+      const store = createLocalStore();
+      const oldSource = { kind: "local-registry", alias: "team" } as const;
+      const installed = await store.install(root, candidate("platform", platform), [], {
+        source: oldSource,
+      });
+      const old = await readManifest(root.rootPath);
+      const database = await openStoreDatabase(root.rootPath);
+      try {
+        database.exec(
+          "CREATE TRIGGER interrupt_metadata BEFORE INSERT ON local_store_metadata " +
+            "BEGIN SELECT RAISE(ABORT, 'interrupted'); END",
+        );
+        const nextPack = candidate("platform", operation === "source-only" ? platform : platformV2);
+        await expect(
+          store.upgrade(root, nextPack, [], { source: { kind: "directory" }, mode: "explicit" }),
+        ).rejects.toBeInstanceOf(StoreRecoveryRequiredError);
+        expect(await listOperationJournals(root.rootPath)).toHaveLength(1);
+        expect((await readManifest(root.rootPath)).packs[0]?.updateSource).toEqual({
+          kind: "directory",
+        });
+      } finally {
+        database.close(true);
+      }
+      expect((await store.readInstalledPackVersions(root))[0]?.updateSource).toEqual(oldSource);
+      expect(await readManifest(root.rootPath)).toEqual(old);
+      expect((await store.open(root)).packs[0]?.packRoot).toBe(installed.packRoot);
+      expect(await listOperationJournals(root.rootPath)).toEqual([]);
+    });
+  },
+);
+
+test("commit-time eligibility uses the current Pack, before any staging", async () => {
+  await withRoot(async (root) => {
+    const store = createLocalStore();
+    const oldSource = { kind: "remote", locator: "official" } as const;
+    const local = { kind: "local-registry", alias: "team" } as const;
+    const pack = candidate("platform", platform);
+    await store.install(root, pack, [], { source: oldSource });
+    const [observed] = await store.readInstalledPackVersions(root);
+    const input = packInput("platform", platform);
+    const namedVersion = (version: string) =>
+      createPackCandidate({ ...input, pack: { name: "platform", version } }, sourcePaths(input))
+        .candidate;
+    await store.upgrade(root, namedVersion("2.0.0"), [], { source: local });
+
+    // A failed attempt to stage is observable, unlike an assertion about an empty staging folder.
+    const staging = join(root.rootPath, "staging");
+    await rm(staging, { recursive: true });
+    await writeFile(staging, "no staging allowed");
+    const options = {
+      source: oldSource,
+      selectedFrom: observed!.updateSource ?? null,
+      mode: "higher-only",
+    } as const;
+    expect(await store.upgrade(root, pack, [], options)).toEqual({
+      status: "unchanged",
+      version: "2.0.0",
+    });
+    await expect(store.upgrade(root, namedVersion("3.0.0"), [], options)).rejects.toBeInstanceOf(
+      PackUpdateSourceChangedError,
+    );
+    await expect(
+      store.upgrade(root, pack, [], { source: oldSource, selectedFrom: oldSource }),
+    ).rejects.toBeInstanceOf(PackUpdateSourceChangedError);
+    expect((await store.readInstalledPackVersions(root))[0]?.updateSource).toEqual(local);
+    await store.uninstall(root, "platform");
+    await expect(store.upgrade(root, pack, [], options)).rejects.toBeInstanceOf(
+      PackNotInstalledError,
+    );
+    expect(await store.readInstalledPackVersions(root)).toEqual([]);
+  });
 });
 
 test("install is idempotent for the same artifact digest", async () => {
@@ -300,45 +456,119 @@ test("upgrade replaces sources and removes old ones", async () => {
   });
 });
 
-test("a resource-only upgrade replaces the artifact without advancing retrieval revision", async () => {
+test("a v1 reserved Pack survives reindex, is readable alongside new installs, and can be removed", async () => {
   await withRoot(async (root) => {
+    // Seed the actual old storage format without admitting the legacy name via install.
+    const input = packInput("con", { "legacy.api": "Historical material.\n" });
+    const legacy = createPackCandidate(input, sourcePaths(input), [], "installed-v1").candidate;
+    const staging = join(root.rootPath, "fixture");
+    await writeSnapshotFromCandidate(staging, legacy);
+    const sealed = await sealSnapshot(staging, createProjection(legacy.pack, legacy.sources, []));
+    await promoteArtifact(root.rootPath, "p-con", sealed);
+    await writeManifest(root.rootPath, {
+      schemaVersion: 1,
+      generation: 1,
+      effectiveRevision: 1,
+      packs: [
+        {
+          packName: "con",
+          packVersion: "1.0.0",
+          artifactDigest: sealed.artifactDigest,
+          storageKey: "p-con",
+          installedAt: "2026-07-27T00:00:00.000Z",
+        },
+      ],
+    });
+
     const store = createLocalStore();
-    const practices = {
-      "platform.api":
-        "Read [the compatibility matrix](resource:references/api-compatibility.md).\n",
-    };
-    const first = await store.install(
-      root,
-      candidate("platform", practices, {}, [
-        {
-          sourcePath: "references/api-compatibility.md",
-          bytes: new TextEncoder().encode("v1 compatibility\n"),
-        },
-      ]),
+    await store.reindex(root);
+    const tools = await store.install(root, candidate("p-tools", platform));
+    expect(tools.packRoot).toBe(join(root.rootPath, "packs", "p-p-tools", "current"));
+    expect((await store.readInstalledPackDetails(root)).packs.map((pack) => pack.name)).toEqual([
+      "con",
+      "p-tools",
+    ]);
+    const source = (await store.getEffectivePracticeWithPackRoots(root, "legacy.api"))!.sources[0]!;
+    expect(source.packRoot).toBe(join(root.rootPath, "packs", "p-con", "current"));
+    expect(await readFile(join(source.packRoot, source.sourcePath), "utf8")).toContain(
+      "Historical material.",
     );
-    const upgraded = await store.upgrade(
-      root,
-      candidate("platform", practices, {}, [
-        {
-          sourcePath: "references/api-compatibility.md",
-          bytes: new TextEncoder().encode("v2 compatibility\n"),
-        },
-      ]),
+    await expect(store.migratePackLayout(root)).rejects.toThrow(source.packRoot);
+    expect(await listOperationJournals(root.rootPath)).toEqual([]);
+    await expect(store.upgrade(root, legacy)).rejects.toThrow();
+    await store.uninstall(root, "con");
+    await expect(access(source.packRoot)).rejects.toThrow();
+    await expect(store.install(root, legacy)).rejects.toThrow();
+    expect((await readManifest(root.rootPath)).schemaVersion).toBe(1);
+    expect((await store.open(root)).packs.map((pack) => pack.name)).toEqual(["p-tools"]);
+    expect(await store.migratePackLayout(root)).toEqual({ layoutVersion: 2, migrated: 1 });
+    expect((await store.open(root)).packs[0]?.packRoot).toBe(
+      join(root.rootPath, "packs", "p-tools", "current"),
     );
-
-    expect(upgraded.artifactDigest).not.toBe(first.artifactDigest);
-    expect(upgraded.packRoot).toBe(first.packRoot);
-    expect(upgraded.generation).toBe(first.generation + 1);
-    expect(upgraded.effectiveRevision).toBe(first.effectiveRevision);
-    expect(upgraded.delta).toEqual({ added: [], changed: [], invalidated: [] });
-    expect((await store.readEffectivePractices(root))[0]?.practice.body).toBe(
-      practices["platform.api"],
-    );
-
-    const resourcePath = join(upgraded.packRoot, "references", "api-compatibility.md");
-    expect(await readFile(resourcePath, "utf8")).toBe("v2 compatibility\n");
   });
 });
+
+test.each([1, 2] as const)(
+  "resource-only upgrade keeps layout v%s and revision",
+  async (layout) => {
+    await withRoot(async (root) => {
+      if (layout === 1) {
+        await writeManifest(root.rootPath, {
+          schemaVersion: 1,
+          generation: 0,
+          effectiveRevision: 0,
+          packs: [],
+        });
+      }
+      const store = createLocalStore();
+      const practices = {
+        "platform.api":
+          "Read [the compatibility matrix](resource:references/api-compatibility.md).\n",
+      };
+      const first = await store.install(
+        root,
+        candidate("platform", practices, {}, [
+          {
+            sourcePath: "references/api-compatibility.md",
+            bytes: new TextEncoder().encode("v1 compatibility\n"),
+          },
+        ]),
+      );
+      const upgraded = await store.upgrade(
+        root,
+        candidate("platform", practices, {}, [
+          {
+            sourcePath: "references/api-compatibility.md",
+            bytes: new TextEncoder().encode("v2 compatibility\n"),
+          },
+        ]),
+      );
+
+      expect(upgraded.artifactDigest).not.toBe(first.artifactDigest);
+      expect(first.packRoot).toBe(
+        join(root.rootPath, "packs", layout === 1 ? "p-platform" : "platform", "current"),
+      );
+      expect(upgraded.packRoot).toBe(first.packRoot);
+      expect(upgraded.generation).toBe(first.generation + 1);
+      expect(upgraded.effectiveRevision).toBe(first.effectiveRevision);
+      expect(upgraded.delta).toEqual({ added: [], changed: [], invalidated: [] });
+      expect((await store.readEffectivePractices(root))[0]?.practice.body).toBe(
+        practices["platform.api"],
+      );
+
+      const resourcePath = join(upgraded.packRoot, "references", "api-compatibility.md");
+      expect(await readFile(resourcePath, "utf8")).toBe("v2 compatibility\n");
+      expect((await store.readInstalledPackDetails(root)).packs[0]?.packRoot).toBe(first.packRoot);
+      await unlink(first.packRoot);
+      const located = await store.getEffectivePracticeWithPackRoots(root, "platform.api");
+      expect(located?.sources[0]?.packRoot).toBe(first.packRoot);
+      expect(await readFile(resourcePath, "utf8")).toBe("v2 compatibility\n");
+      await store.uninstall(root, "platform");
+      await expect(access(first.packRoot)).rejects.toThrow();
+      expect((await readManifest(root.rootPath)).schemaVersion).toBe(layout);
+    });
+  },
+);
 
 test("locator reads repair an old Store that lacks current without changing its tuple", async () => {
   await withRoot(async (root) => {
@@ -365,6 +595,28 @@ test("locator repair never removes an unknown current directory", async () => {
 
     await expect(store.open(root)).rejects.toBeInstanceOf(StoreRecoveryRequiredError);
     expect(await readFile(marker, "utf8")).toBe("do not remove\n");
+  });
+});
+
+test("ordinary mutations neither sweep an unrelated current nor claim its name", async () => {
+  await withRoot(async (root) => {
+    const occupied = join(root.rootPath, "packs", "p-tools");
+    const outside = join(root.rootPath, "user-files");
+    await mkdir(occupied, { recursive: true });
+    await mkdir(outside);
+    await writeFile(join(outside, "keep"), "mine");
+    await symlink(
+      outside,
+      join(occupied, "current"),
+      process.platform === "win32" ? "junction" : "dir",
+    );
+
+    const store = createLocalStore();
+    await store.install(root, candidate("platform", platform));
+    await store.uninstall(root, "platform");
+    await expect(store.install(root, candidate("p-tools", web))).rejects.toThrow("occupied");
+    expect(await readFile(join(occupied, "current", "keep"), "utf8")).toBe("mine");
+    expect(await listOperationJournals(root.rootPath)).toEqual([]);
   });
 });
 

@@ -14,14 +14,23 @@ Knowledge Pack 是一组带版本的 Practice。安装与你的工作相关的 P
 lore pack install agentic-coding
 ```
 
-省略 `@version` 会安装所选 Registry 中的最新稳定版。只有需要特定发行版时才指定版本。要查看本地已安装的内容：
+**安装前**想知道一个 Registry 提供哪些 Pack，可以直接查看：
+
+```sh
+lore registry packs           # 当前 default；未设置时为 official
+lore registry packs official  # 始终查看内置官方 Registry
+```
+
+结果列出每个 Pack 的名称和按 SemVer 排序的最高版本，包含预发布版。不带版本号的安装则选择最高**稳定版**。要安装列出的预发布版，请从同一来源用 `name@version` 显式选版。例如，从 `lore registry packs team` 的结果取出名称和版本，代入 `lore pack install <name>@<version> --registry team`。
+
+要查看所选 Store 中**已经安装**的内容：
 
 ```sh
 lore pack list --details
 lore pack list agentic-coding
 ```
 
-第一条命令查看已安装 Pack 的元数据，包括版本；第二条列出某个已安装 Pack 中的 Practice。两条命令都不列出可下载的 Pack 或发行版。
+第一条命令显示已安装的版本和已记录的更新来源；第二条列出指定 Pack 中的 Practice。两条命令都只查本机，不访问 Registry，也不列出可下载的 Pack。
 
 ## 选择 Registry 来源
 
@@ -32,17 +41,18 @@ Registry，之后只使用 alias，不必每次重复输入 locator：
 lore registry add team https://git.example.com/acme/team-packs.git
 lore registry add local-team --path ../team-packs
 lore registry list
+lore registry packs team
 lore registry set-default team
 
 lore pack install team-pack
 lore pack update team-pack
 ```
 
-默认来源是显式的：不传 `--registry` 时，install/update 使用保存的 default；未设置时使用
-`official`。`--registry team` 只为本次命令选择已保存 alias，`--registry <git-locator>` 只为
-本次命令选择远程 source，不会自动保存。使用 `lore registry set-default official` 回到内置
-来源，或用 `lore registry remove team` 删除保存的 source。删除当前 default 后也会恢复为
-`official`。Lorelum 不会搜索其他 source，也不会在选中的 source 不可用时静默回退。
+新安装优先使用 `--registry` 指定的来源；不传时使用当前 default，未设置则用 `official`。`lore registry packs [source]` 使用相同的选源规则，但来源是位置参数：省略即读 default，也可指定 `official`、已保存的 alias（含本地 Git），或 `acme/team-packs` 这样的远程 locator。命令只读所选 Registry 的描述文件，不安装 Pack、不改 catalog，也不查看 Store。
+
+已安装 Pack 会记住**下次去哪里检查**。例如将 default 改为 `official`，不会改变先前从 `team` 安装的 Pack 的来源。远程来源保存实际 locator 和传输方式；即使删除原 alias，仍能按原地址更新。直接指定 locator 不会新增 catalog 条目。本地 Git 来源只记 alias：将它重新指向另一个本地 worktree 后可以继续用；若删除它或改为远程类型，该 Pack 会报来源错误，不会改查其他 Registry。
+
+用 `lore registry set-default official` 恢复内置来源，或用 `lore registry remove team` 删除 alias。删除当前 default 也会恢复 `official`。这些命令都不会改写已安装 Pack。
 
 `lore registry add` 会先读取并校验 Registry descriptor，成功后才保存 alias。`lore registry list`
 只读取本地 catalog，不访问远端。catalog 是用户级状态，保存在 `~/.lorelum/registries.yaml`；
@@ -85,10 +95,7 @@ Lorelum 不会索取、打印或保存凭据；不要把 token 或密码写进 l
 - `lore pack install --path <directory>` 与 `lore pack update --path <directory>` 直接读取一个
   Pack 目录；它不要求 Git，也不要求 Registry descriptor。
 
-Pack 的 `--path` 形式是一次性的：不会保存路径、watch 目录，也不会在文件变化后自动更新已安装
-Pack。路径相对于命令执行时的 cwd 解析。`pack install --path` 保留正常的 install/index 行为，
-`pack update --path` 保留正常的 update 行为。不能把 `--path` 与 Pack specifier 或 `--registry`
-混用。
+通过 `--path` 安装的是 **Pack 目录快照**。Lorelum 只记住它需要手动更新，不保存路径，也不监听或自动重读目录。更新时再次传入 `pack update --path`，相对路径从命令执行时的工作目录解析。不要与 Pack 名或 `--registry` 混用。相比之下，本地 Git Registry 有可供普通更新检查的 release。
 
 目录无法打开时，修正路径后重试（`source.unavailable`）；目录可打开但不是有效 Pack 时，修正
 `pack.yaml` 或 Pack 内容后重试（`pack.invalid`）。两种结果都不会包含本地 source 路径，且无效
@@ -103,11 +110,57 @@ Registry 命令以文件系统实际允许的读写操作为准，不要求已�
 catalog，再重新运行 `lore registry list`。已经安装的 Pack 不受影响。临时的
 `registry.catalog-busy` 可以直接重试。
 
-## 更新或移除 Pack
+## 检查与更新已安装 Pack
 
-使用 `lore pack update <pack-name>@<version>` 将已安装 Pack 更新到指定版本。Pack 内容保存与派生索引工作分别处理；确认新内容可检索前，检查 `data.indexSync`。
+升级 CLI 后可以直接更新原 Store，不必先迁移、重装、补录来源或运行检查。
+
+```sh
+lore pack outdated                      # 检查所有已安装 Pack
+lore pack outdated team-pack --registry team
+lore pack update                        # 应用所有可用的稳定版升级
+lore pack update team-pack agentic-coding
+lore pack update -i                     # 在终端选择更新项
+```
+
+`outdated` 只读 release 描述，不下载 Pack，列出能查到的已安装版本和最高稳定版；`manual` 表示目录快照。空 Store 无需访问 Registry。普通批次会跳过目录快照，以及已装版本不低于最高稳定版的项。`-i` 列出编号和版本；输入 `1,3`、`all` 或直接回车取消。普通批次不会等待输入。
+
+只更新一个 Pack 时，`lore pack update team-pack` 会选择其 Registry 的最高稳定版，即使已安装版本更高。`team-pack@0.2.0` 只为本次操作精确选版，不会锁定以后更新；批次也支持精确版本。目录快照请用 `lore pack update --path ./team-pack` 更新。
+
+### 来源未记录或检查失败
+
+用 `lore pack list --details` 离线查看。旧安装可能没有来源记录；检查或更新时使用**当前** default，未设置则用 `official`，并不表示当初从这里安装。要改用其他 Registry，运行 `lore pack update team-pack --registry team`。成功替换内容时会记住实际来源；这条显式单包命令即使取得并核实了同一份内容，也能纠正来源。仅检查版本或重复安装不能改源。显式远程 locator、`official` 和 `--path` 都不依赖用户 catalog。
+
+如果详情显示 `updateSource: unavailable`（JSON 中为 `null`），表示有来源记录，但当前 CLI 无法使用它。已安装的内容照常可读；检查和更新只对这个 Pack 报错，不会改用默认 Registry。用 `lore pack update team-pack --registry team` 指定可用来源，或用 `--path` 指向你的 Pack 目录；不必重装或编辑 Store 文件。
+
+某个来源不可用时，原 Pack 仍可用，其余项继续更新。只有 Store 本身无法继续写入时，后续项才会标记为未尝试。查看逐项结果，解决来源或 Store 问题后重跑即可；普通批次会跳过已完成的版本。
 
 使用 `lore pack remove <pack-name>` 从所选 Store 中移除 Pack，其他已安装 Pack 仍然可用。响应字段和错误处理见 [Pack 命令](./reference/packs)。
+
+## 将已有 Store 切换到新布局
+
+过渡 alpha **新建**的 Store 使用 `packs/<name>/current`。已有 v1 Store 仍用 `packs/p-<name>/current`，连新装的 Pack 也是如此。升级 CLI 或更新 Pack 都不会搬目录。去掉的只是旧布局**额外添加的前缀**；本名就叫 `p-tools` 的 Pack 不改名。
+
+选择没有脚本使用已缓存的 Pack 路径、也没有旧 CLI 操作该 Store 的时段，离线执行迁移。默认 Store 可省略 `--store-root`；自选 Store 请在每一步使用相同的 root：
+
+```sh
+lore --store-root ./scratch pack migrate --json
+lore --store-root ./scratch pack list tools
+```
+
+如果路径不存在或不是 Pack Store，命令会报错，不会在那里新建 Store。请把 `--store-root` 指向原来安装 Pack 的 Store 目录后重试。
+
+成功时 `data.layoutVersion` 为 `2`，`data.migrated` 表示本次转换的已安装 Pack 数（已转换则为 `0`）。不影响其他 Store，无需下载或重建索引；版本、Practice、资源和来源偏好均保留。用 `pack list <name>` 或 `get` 中对应的 Store source 重新取得 `packRoot`，从**这次返回的根**打开相对资源，之后照常更新。不要从旧路径去掉 `p-` 来猜新路径：原来属于 `tools` 的绝对路径现在可能属于 `p-tools`。不会保留兼容链接。
+
+例如，若已安装的 `tools` Pack 链接了 `resource:references/guide.md`，可以在 shell 中用 `jq` 取出迁移后 Store 返回的根，再打开该文件：
+
+```sh
+root=$(lore --store-root ./scratch pack list tools --json | jq -er '.data.pack.packRoot') &&
+  cat "$root/references/guide.md"
+```
+
+若报告 `con` 等旧保留名，请先从其返回的根把需要的材料复制到 Store 外，再在该 Store 执行 `lore pack remove con`；要继续使用，可安装采用合法名称的版本。若有未受管的文件或目录占位，先备份并移开；若文件被其他进程占用，先关闭它。迁移中断后，用同一过渡 alpha 对同一 Store 重跑 `pack migrate`，不要清空 Store 或删除 journal。
+
+在将 v1 Store 交给 beta 前，先使用提供 `pack migrate` 的过渡 alpha 完成转换。如果跳过了过渡版，用最后一个提供该命令的 alpha 对同一 Store 进行转换，再切回 beta。只支持 v1 的旧 CLI 不能使用迁移后的 Store；即使尚未迁移，旧 CLI 重写 v1 安装记录时也可能丢失更新来源。
 
 ## 社区 Pack
 

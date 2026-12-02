@@ -1,5 +1,10 @@
-import { DecisionNodeSchema, PackSchema, PracticeSchema } from "@lorelum/format";
-import type { DecisionNode } from "@lorelum/format";
+import {
+  DecisionNodeSchema,
+  LegacyInstalledPackSchema,
+  PackSchema,
+  PracticeSchema,
+  type DecisionNode,
+} from "@lorelum/format";
 
 import {
   canonicalizePractice,
@@ -10,6 +15,7 @@ import {
 } from "../../model";
 
 import { ArtifactIntegrityError } from "../errors";
+import type { StoreLayoutVersion } from "../manifest/manifest-store";
 
 export const PROJECTION_RELATIVE_PATH = ".lorelum/local-store-projection.json";
 export const PROJECTION_VERSION = 2;
@@ -65,7 +71,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /** Decode generated JSON without trusting arbitrary projection shapes. */
-export function parseProjection(text: string, artifactPath: string): SnapshotProjection {
+export function parseProjection(
+  text: string,
+  artifactPath: string,
+  layout: StoreLayoutVersion = 2,
+): SnapshotProjection {
   let value: unknown;
   try {
     value = JSON.parse(text);
@@ -81,7 +91,7 @@ export function parseProjection(text: string, artifactPath: string): SnapshotPro
   if (!Array.isArray(value.decisions)) {
     throw new ArtifactIntegrityError(artifactPath, "projection decisions must be an array");
   }
-  const pack = PackSchema.safeParse(value.pack);
+  const pack = (layout === 1 ? LegacyInstalledPackSchema : PackSchema).safeParse(value.pack);
   if (!pack.success)
     throw new ArtifactIntegrityError(artifactPath, "projection Pack metadata is invalid");
   const practiceIds = new Set<string>();

@@ -3,6 +3,7 @@
 - **Date:** 2026-09-15
 - **Status:** Proposed (local implementation)
 - **Supersedes:** the locator portion of ADR 0015
+- **Partially superseded by:** [ADR 0017](./0017-versioned-pack-layout.md) (layout-dependent public pathname; `current` remains a mutable derived view).
 - **Related:** ADR 0007, ADR 0014, ADR 0015
 
 ## Context

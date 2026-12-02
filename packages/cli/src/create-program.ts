@@ -11,6 +11,7 @@ import {
   commandRegistry,
   describeCommand,
   discoveryCommandName,
+  positionalDeclaration,
   positionalValues,
   requireCommandDescription,
   type CommandOption,
@@ -101,14 +102,17 @@ export function createProgram(
     const command = commandForDefinition(program, commands, definition);
     command.description(definition.summary);
     for (const positional of definition.positionals) {
-      const argument = new Argument(
-        positional.required ? `<${positional.name}>` : `[${positional.name}]`,
-      );
+      const argument = new Argument(positionalDeclaration(positional));
       const values = positionalValues(definition, positional, registry);
       if (values !== undefined) {
-        argument.choices([...values]).argParser((value: string) => {
+        argument.choices([...values]).argParser<string | string[]>((value, previous) => {
           if (!values.includes(value))
             throw invalidChoiceError(`<${positional.name}>`, values, definition.name);
+          if (positional.variadic) {
+            const collected = Array.isArray(previous) ? previous : [];
+            collected.push(value);
+            return collected;
+          }
           return value;
         });
       }
@@ -126,8 +130,14 @@ export function createProgram(
         definition,
         commandInstance,
         arguments_
-          .slice(0, -1)
-          .filter((argument): argument is string => typeof argument === "string"),
+          .slice(0, definition.positionals.length)
+          .flatMap((value, index) =>
+            definition.positionals[index]?.variadic && Array.isArray(value)
+              ? (value as string[])
+              : typeof value === "string"
+                ? [value]
+                : [],
+          ),
         output,
         lifecycle,
         describeFromRegistry,

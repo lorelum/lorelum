@@ -7,6 +7,19 @@ interface ResolvedRegistryRelease {
   readonly release: RegistryRelease;
 }
 
+/** Registry descriptors guarantee non-empty releases and unique SemVer precedence. */
+export function latestRegistryRelease(
+  releases: readonly RegistryRelease[],
+  channel: "all" | "stable",
+): RegistryRelease | undefined {
+  let latest: RegistryRelease | undefined;
+  for (const release of releases) {
+    if (channel === "stable" && release.version.split("+", 1)[0]!.includes("-")) continue;
+    if (!latest || Bun.semver.order(release.version, latest.version) > 0) latest = release;
+  }
+  return latest;
+}
+
 export function resolveRegistryRelease(
   registry: Registry,
   packName: string,
@@ -22,9 +35,7 @@ export function resolveRegistryRelease(
 
   const release =
     requestedVersion === undefined
-      ? [...pack.releases]
-          .filter((candidate) => !candidate.version.split("+", 1)[0]!.includes("-"))
-          .sort((left, right) => Bun.semver.order(right.version, left.version))[0]
+      ? latestRegistryRelease(pack.releases, "stable")
       : pack.releases.find((candidate) => candidate.version === requestedVersion);
   if (release === undefined) {
     const message =

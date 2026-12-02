@@ -9,11 +9,7 @@ description: 安装、浏览、更新、移除和校验 Pack。
 lore pack install agentic-coding
 ```
 
-全局 `--store-root <path>` 选择 LocalStore，`--log-level <level>` 控制 stderr 日志；`--registry <source>` 与 `--path <directory>` 仅用于 install 和 update，并选择互斥的 source route。
-
-用 `@version` 选择确切的发行版，或省略它以使用所选 Registry 中的最新稳定版。不传 `--registry` 时，Lorelum
-使用保存的 default Registry；没有 default 时使用内置 `official`。`--registry` 可以接已保存 alias，
-也可以接一次性的受支持 Git locator。查找 Pack、支持的传输方式和“不回退”行为见[安装与管理 Pack](../packs)。
+全局 `--store-root <path>` 选择 LocalStore，不选择用户 Registry catalog；`--log-level <level>` 控制 stderr 日志。新安装 Pack 时，`--registry <source>` 优先于保存的 default，未设 default 则用 `official`。`name@version` 只为本次操作精确选版；省略版本时选择最高稳定版。已保存 alias、支持的远程 locator 和来源故障处理见[安装与管理 Pack](../packs)。
 
 ```sh
 lore pack install team-pack --registry team
@@ -27,13 +23,11 @@ lore pack install --path ./packs/team-pack
 lore pack update --path ../team-pack
 ```
 
-目录路径相对于命令执行时的 cwd 解析，必须是可读取的 Pack root；它不要求 Git 或
-`.lorelum/registry.yaml`，不会保存、watch，也不会写入 Store provenance。`--path` 不能与 Pack
-specifier 或 `--registry` 混用。
+目录必须是可读取的 Pack root，无需 Git 或 `.lorelum/registry.yaml`，相对路径从当前工作目录解析。Store 只记目录快照类别，不保存路径。`--path` 不能与 Pack specifier 或 `--registry` 混用。
 
 重复安装相同内容是安全的。如果同名 Pack 已安装不同内容，会返回 `pack.update-required`，请改用 `pack update`。
 
-安装也会启动 Pack 所需的 semantic index 工作。结果还会返回可直接读取的公开 `packRoot`，路径为 `packs/p-<pack-name>/current`；`indexSync` 为 `ready`、`pending` 或 `failed`，index 失败不会撤销 Pack 安装。Registry、source、Pack 校验、Store 与 `pack.update-required` 错误退出 `2`，恢复步骤见[故障排查](../troubleshooting)。
+安装也会启动 Pack 所需的 semantic index 工作。结果包含所选 Store 内可直接读取的公开 `packRoot`；`indexSync` 为 `ready`、`pending` 或 `failed`，index 失败不会撤销 Pack 安装。Registry、source、Pack 校验、Store 与 `pack.update-required` 错误退出 `2`，恢复步骤见[故障排查](../troubleshooting)。
 
 安装成功后，`indexSync` 会读取当前 [`query.retrievalMethod`](../configuration#semantic-检索方法) 选择，无需重启 Backend。即使这项派生工作失败（包括方法配置非法），Pack 仍保持已安装；修正配置后运行 `lore index build`。
 
@@ -48,6 +42,10 @@ update 结果，不会启动 index synchronization。
 
 ## 浏览
 
+**查看可安装版本：** `lore registry packs [source]` 只读一个 Registry 描述文件。省略来源即使用 default（未设则用 `official`），也可传 `official`、已保存的 alias 或直接传远程 locator。每项显示 Pack 名称和按 SemVer 排序的最高版本，包含预发布版。若要安装显示的预发布版，请从同一来源用 `name@version` 显式选版。`lore registry list` 列出的则是已配置的来源。
+
+**查看已安装 Pack：** 以下命令只读所选 Store：
+
 ```sh
 lore pack list
 lore pack list --details
@@ -56,18 +54,31 @@ lore pack list agentic-coding
 
 `lore pack list` 的默认 text 显示 Pack 名称和版本。`--details` 继续用于查看富元数据，会显示已声明的描述和非空适用范围；它不是通用展开选项。使用 `--verbose` 可将完整结果 data 输出为 text，使用 `--json` 可获得完整 envelope 和 data；即使同时传入 `--verbose`，JSON 也不变。指定 Pack 名则列出其中的 Practice，并在 `pack` object 上返回 `packRoot`。把结果中的 ID 传给 [get](./get)。Practice 摘要刻意不重复每条 Practice 或资源路径。
 
+`--details` 还会离线显示已记录的更新来源。没有记录不代表当初从 default 安装。普通 list、get、query 和宿主 Catalog 不公开更新偏好。
+
 明确浏览某个 Pack 时，`lore pack list <name>` 会在默认 text 中显示当前 `packRoot` 和其中的 Practice 摘要。普通 query 后读取 Practice 时，使用 [get](./get) 返回的对应 Store source `packRoot`；每个 source 都有自己的 locator。宿主提供的 Pack Catalog 只含名称、描述和适用范围等元数据，不包含 Pack root，也不会自动加载或枚举资源；生命周期 Hook 与 omp 请求级 Catalog 都遵守这一边界。
 
 Store 的 `packRoot` 是可变的 `current` view，不是 artifact digest 路径：发生 mutation 后，相同路径可能解析到新 bytes，或在 Pack 移除后消失。重新运行 `lore get`，或用 `lore pack list <name>` 明确浏览后，再将它视为当前 root；不能从 Pack 名或 Store 布局推导路径。详见 [Pack 格式](./pack-format)。
 
-## 更新和移除
+## 检查、更新与移除
 
-```sh
-lore pack update <pack-name>@<version>
-lore pack remove <pack-name>
-```
+| 调用 | 行为 |
+| --- | --- |
+| `lore pack outdated [names...]` | 只对照 Registry 描述文件检查已安装版本，不下载 release、不改 Store 布局，也不启动 Backend 或模型。`available` 表示有更高稳定版，`current` 表示没有，`manual` 表示目录快照，`failed` 表示检查失败。 |
+| `lore pack update` | 更新所有有更高稳定版的安装，跳过已知的目录快照，无需提前检查或回答提示。 |
+| `lore pack update <name>[@version]` | 更新一个已安装 Pack，取最高稳定版或精确指定的版本（可低于当前版本，也可为预发布版）。不会锁定以后的更新。 |
+| `lore pack update <specifier> <specifier> ...` | 只更新指定的 Pack。无版本目标只升不降；有版本目标按当次指定版本处理。相同目标去重；同名目标要求不同版本会在任何写入前报错。 |
+| `lore pack update --path <directory>` | 按目录中 Pack 的身份更新同名安装，不保存路径。 |
+| `lore pack update -i` | 仅限终端：输入编号（如 `1,3`）、`all`，或直接回车取消。不能与名称、`--registry`、`--path` 或 `--json` 混用。 |
+| `lore pack remove <name>` | 从所选 Store 移除该 Pack。更新和移除都不会安装缺失的目标。 |
 
-每次更新一个 Pack。两条命令在 Pack 未安装时返回 `pack.not-installed`。
+点名检查或更新时可传 `--registry <source>`。不传则使用已记录的来源；**仅在没有记录时**使用当前 default，未设则用 `official`。点名更新目录快照而未指定 Registry 时，须改用 `--path`。要在不替换内容的情况下改换来源，显式点名一个 Pack 并传 `--registry`，或用 `--path` 更新；新来源必须能提供经核实相同的 artifact。
+
+脚本只传一个 specifier 或使用 `--path` 时仍读单包 `data.pack.version`；update 不返回 `indexSync`。所有 `outdated`、零个或多个 specifier（至少两个）的 update 均返回 `data.items`，按输入顺序排列，未点名则按安装名排序。批次状态为 `updated`、`unchanged`、`skipped`、`failed`、`not-attempted`；已成功的项不回滚。发现新版本、正常跳过均可退出 `0`；报告中有失败或未尝试项则退出 `1`；调用错误或无法读取起始 Store 时退出 `2`。
+
+## 迁移 Store（过渡 alpha）
+
+`lore [--store-root <path>] pack migrate --json` 仅离线转换所选 Store。结果 `data` 为 `{ "layoutVersion": 2, "migrated": N }`，重复执行转换数为 `0`。新 Store 使用 `packs/<name>/current`；已有 v1 Store 在显式迁移前仍使用 `packs/p-<name>/current`。迁移前停止使用旧路径，完成后用 `pack list <name>` 或 `get` 重新取得对应的根，不要自行增减前缀。迁移、中断处理及跨版本用法见[安装与管理 Pack](../packs)。
 
 ## Validate a Pack
 

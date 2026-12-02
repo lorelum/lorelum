@@ -19,11 +19,8 @@ import { validateJsonSchema } from "../output/protocol-schema.test-helper.js";
 import { snapshotCommandDefinitions } from "../registry.js";
 import { CliError, cliErrorCodes } from "../runtime/errors.js";
 import { Logger } from "../runtime/logger.js";
-import {
-  createInstallCommand,
-  createUpdateCommand,
-  type InstallCommandServices,
-} from "./install-command.js";
+import { createInstallCommand, type InstallCommandServices } from "./install-command.js";
+import { createUpdateCommand } from "./update-command.js";
 import { resolveRegistryRepository } from "./load-registry.js";
 import { selectRegistry } from "./registry-selection.js";
 import {
@@ -32,7 +29,10 @@ import {
 } from "../query/settings.js";
 
 const run = (arguments_: readonly string[], options?: Parameters<typeof runCli>[1]) =>
-  runCli(["--json", ...arguments_], options);
+  runCli(["--json", ...arguments_], {
+    runtime: { logger: new Logger(new MemoryWriter()) },
+    ...options,
+  });
 
 class MemoryWriter {
   value = "";
@@ -117,12 +117,7 @@ function createServices(
           repository: resolveRegistryRepository(locator),
         };
       },
-      async selectRegistry(selector) {
-        return {
-          kind: "remote" as const,
-          ...(selector === undefined ? {} : { locator: selector }),
-        };
-      },
+      selectRegistry: (selector) => selectRegistry(selector, async () => ({ registries: {} })),
       async materializeRelease(release: RegistryRelease, repository: string) {
         observed.repository = repository;
         return {
@@ -214,7 +209,7 @@ test("installs from an explicit Registry repository and is idempotent", async ()
         generation: 1,
         effectiveRevision: 1,
         delta: { added: ["agentic-coding.installation.placeholder"] },
-        packRoot: join(storageRoot, "packs", "p-agentic-coding", "current"),
+        packRoot: join(storageRoot, "packs", "agentic-coding", "current"),
         indexSync: { state: "ready", index: { state: "ready", vectorCount: 1 } },
       },
     });
@@ -381,7 +376,7 @@ This placeholder proves the Pack can be upgraded.
         idempotent: false,
         generation: 2,
         effectiveRevision: 2,
-        packRoot: join(storageRoot, "packs", "p-agentic-coding", "current"),
+        packRoot: join(storageRoot, "packs", "agentic-coding", "current"),
         delta: { changed: ["agentic-coding.installation.placeholder"] },
       },
     });
@@ -412,7 +407,7 @@ test("reports a typed error when updating a Pack that is not installed", async (
       ok: false,
       error: { code: "pack.not-installed" },
     });
-    expect(fixture.observed.cleaned).toBe(1);
+    expect(fixture.observed.cleaned).toBe(0);
   } finally {
     await rm(directory, { force: true, recursive: true });
   }
@@ -758,6 +753,7 @@ test.each([
       const services: InstallCommandServices = {
         ...fixture.services,
         store: {
+          readInstalledPackVersions: fixture.store.readInstalledPackVersions,
           async install() {
             throw error;
           },

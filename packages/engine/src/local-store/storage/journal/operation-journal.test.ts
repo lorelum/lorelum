@@ -24,10 +24,10 @@ async function withRoot(run: (root: string) => Promise<void>): Promise<void> {
 
 test("journal round-trips full manifest preimage and target", async () => {
   await withRoot(async (root) => {
-    const oldManifest = createEmptyManifest();
+    const oldManifest = { ...createEmptyManifest(), schemaVersion: 1 as const };
     const targetManifest = parseManifest(
       serializeManifest({
-        ...createEmptyManifest(),
+        ...oldManifest,
         generation: 1,
         effectiveRevision: 1,
         packs: [
@@ -86,4 +86,40 @@ test("journal rejects malformed tuples and operation ids", () => {
       "unsupported shape",
     );
   }
+});
+
+test("a layout journal is exactly a 1→2 rekey of the same committed Packs and sources", () => {
+  const entry = {
+    packName: "tools",
+    packVersion: "1.0.0",
+    storageKey: "p-tools",
+    artifactDigest: "b".repeat(64),
+    installedAt: "2026-07-27T00:00:00.000Z",
+    updateSource: { kind: "directory" as const },
+  };
+  const before = { schemaVersion: 1 as const, generation: 4, effectiveRevision: 1, packs: [entry] };
+  const after = {
+    ...before,
+    schemaVersion: 2 as const,
+    generation: 5,
+    packs: [{ ...entry, storageKey: "tools" }],
+  };
+  const journal = createOperationJournalRecord("migrate-layout", before, after);
+  expect(parseOperationJournalRecord(JSON.stringify(journal), "journal")).toEqual(journal);
+  for (const change of [
+    { packs: [] },
+    { generation: 6 },
+    { effectiveRevision: 2 },
+    { packs: [{ ...after.packs[0]!, artifactDigest: "c".repeat(64) }] },
+    { packs: [{ ...after.packs[0]!, updateSource: { kind: "remote", locator: "official" } }] },
+  ]) {
+    const invalid = { ...journal, targetManifest: JSON.stringify({ ...after, ...change }) };
+    expect(() => parseOperationJournalRecord(JSON.stringify(invalid), "journal")).toThrow();
+  }
+  expect(() =>
+    parseOperationJournalRecord(
+      JSON.stringify({ ...journal, operationType: "upgrade" }),
+      "journal",
+    ),
+  ).toThrow("cannot change Store layout");
 });

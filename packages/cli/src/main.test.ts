@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -58,6 +58,23 @@ test("recognizes only the exact private backend daemon invocation", () => {
   expect(isInternalBackendServeInvocation([])).toBe(false);
   expect(isInternalBackendServeInvocation(["--internal-backend-serve", "extra"])).toBe(false);
   expect(isInternalBackendServeInvocation(["backend", "start"])).toBe(false);
+});
+
+test("pack migrate reports the missing Store root instead of creating it", async () => {
+  const home = await mkdtemp(join(tmpdir(), "lorelum-migrate-"));
+  try {
+    const root = join(home, "wrong-store");
+    const result = await runCliProcess(["--store-root", root, "pack", "migrate", "--json"], home);
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      command: "pack.migrate",
+      ok: false,
+      error: { code: "usage.invalid", message: expect.stringContaining(root) },
+    });
+    await expect(lstat(root)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test("CLI update reports a complete JSON result without invoking the installer", async () => {
@@ -194,11 +211,14 @@ test("returns machine-readable root capability discovery when explicitly request
         { name: "describe" },
         { name: "pack.install" },
         { name: "pack.update" },
+        { name: "pack.outdated" },
+        { name: "pack.migrate" },
         { name: "update" },
         { name: "registry.add" },
         { name: "registry.list" },
         { name: "registry.remove" },
         { name: "registry.set-default" },
+        { name: "registry.packs" },
         { name: "pack.remove" },
         { name: "get" },
         { name: "init" },

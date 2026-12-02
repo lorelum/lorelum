@@ -62,6 +62,29 @@ const richPackSchema: JsonSchema = {
     packRoot: stringSchema,
     description: stringSchema,
     appliesTo: stringArraySchema,
+    updateSource: {
+      oneOf: [
+        { const: null },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["kind", "locator"],
+          properties: { kind: { const: "remote" }, locator: stringSchema },
+        },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["kind", "alias"],
+          properties: { kind: { const: "local-registry" }, alias: stringSchema },
+        },
+        {
+          type: "object",
+          additionalProperties: false,
+          required: ["kind"],
+          properties: { kind: { const: "directory" } },
+        },
+      ],
+    },
   },
 };
 
@@ -137,6 +160,7 @@ function toRichPackListData(result: ListPackDetailsResult): JsonValue {
       packRoot: pack.packRoot,
       ...(pack.description === undefined ? {} : { description: pack.description }),
       appliesTo: [...(pack.applies_to ?? [])],
+      ...(pack.updateSource === undefined ? {} : { updateSource: pack.updateSource }),
     })),
   };
 }

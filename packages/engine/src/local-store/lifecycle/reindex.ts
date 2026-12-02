@@ -9,10 +9,12 @@ import {
   clearOperationJournal,
   createOperationJournalRecord,
   listOperationJournals,
+  readOperationJournal,
   writeOperationJournal,
 } from "../storage/journal/operation-journal";
 import {
   readManifest,
+  tryReadManifest,
   writeManifest,
   type InstalledPacksManifest,
 } from "../storage/manifest/manifest-store";
@@ -97,11 +99,28 @@ export async function reindexStore(
     const lock = await acquireMutationLock(rootPath);
     let repository: LocalStoreRepository | undefined;
     try {
+      // An unknown layout is not a rebuildable SQLite failure. Validate before
+      // a baseline reset or corruption fallback can replace any files.
+      await tryReadManifest(rootPath);
       // Reindex writes its own fresh full-refresh notification below, so a
       // baseline reset here only hydrates the new SQLite projection.
       await resetLegacyStoreUnderLock(rootPath, { fullRefresh: false });
       const priorJournalIds = await listOperationJournals(rootPath);
-      repository = await openDatabaseForReindex(rootPath);
+      let migrating = false;
+      for (const id of priorJournalIds) {
+        // eslint-disable-next-line no-await-in-loop -- validate before destructive fallbacks
+        const record = await readOperationJournal(rootPath, id);
+        if (record.operationType === "migrate-layout") migrating = true;
+      }
+      repository = migrating
+        ? await openLocalStoreRepository(rootPath)
+        : await openDatabaseForReindex(rootPath);
+      let migrated: InstalledPacksManifest | undefined;
+      if (migrating) {
+        // Converge while the original SQLite commit decision is still intact.
+        // A blocked rename or ambiguous tuple must escape, not fall through to rebuild.
+        migrated = (await runStoreRecovery(rootPath, repository, false)).manifest;
+      }
       try {
         repository.readLocalStoreSnapshot();
       } catch (error) {
@@ -122,7 +141,7 @@ export async function reindexStore(
       // commits successfully.
       let manifest: InstalledPacksManifest;
       try {
-        manifest = (await runStoreRecovery(rootPath, repository)).manifest;
+        manifest = migrated ?? (await runStoreRecovery(rootPath, repository)).manifest;
       } catch (error) {
         if (
           !(error instanceof StoreRecoveryRequiredError) &&

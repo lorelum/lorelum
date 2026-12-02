@@ -121,6 +121,10 @@ test.each([
   "git@git.example.com:team/../packs.git",
   "https://git.example.com/team/packs.git?token=secret",
   "https://git.example.com/team/packs.git#fragment",
+  "https://github.com/acme/packs.git?",
+  "git@git.example.com:team/packs.git?token=secret",
+  "file:relative",
+  "C:relative",
 ])("rejects unsupported or unsafe generic locator %s before git transport", (locator) => {
   expect(() => resolveRegistryRepository(locator)).toThrow("valid Git repository");
 });

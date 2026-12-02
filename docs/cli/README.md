@@ -15,7 +15,7 @@ Lorelum CLI 的普通命令默认在 stdout 输出可读 text。`lore pack list`
 - `lore cache status` / `lore cache prune`：查看或显式清理用户级、可重建的 query cache；不会扫描或修改项目源文件。
 - [Get](get.md)：读取一个已安装 Practice。
 - [Pack catalog](list.md)：列出已安装 Pack 或其 Practice 目录。
-- [Pack 生命周期](packs.md)：安装、更新或移除某个 Pack。
+- [Pack 生命周期与 Registry](packs.md)：区分 Registry 可安装列表、已安装项的版本检查、单包及批量更新、过渡 alpha 的显式 Store 布局转换。检查或批量更新的逐项报告有失败时保留 `data.items` 并退出 `1`。
 - [宿主 Hooks 与 omp extension bridge](hook.md)：提供受限的 Installed Pack Catalog、shell 会话身份和宿主支持的已读候选提示；区分原生 Hook envelope 与 omp 的进程内 extension 协议。
 
 使用 `lore --version` 查询 CLI 版本；`--help`、`--json`、`--debug` 和 `--log-level` 是全局选项。`--debug` 仅提升本次调用的持久本机日志到 debug；当调用进入 Backend 时，它只传给同一条 authenticated request 及关联 lifecycle，不改变 daemon 全局配置或其他调用的收集等级。`--log-level` 只控制 stderr 呈现。持续 debug 可在 `~/.lorelum/config.yaml` 设置 `logging.level: debug`。需要 Store 的命令支持 `--store-root <path>`；backend/model 命令不读取或修改 LocalStore，传入该选项不会改变它们的模型来源。`query`、`index` 与 cache 命令支持 `--cache-root <path>`，它只选择本次调用的用户级派生数据位置；未指定时默认使用 `~/.lorelum/cache`。

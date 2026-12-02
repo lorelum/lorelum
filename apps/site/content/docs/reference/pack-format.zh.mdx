@@ -21,6 +21,8 @@ Knowledge Pack 是一个带版本的目录：其中包含可独立召回的 Prac
 
 `pack.yaml` 标识 Pack 及其版本。所有 canonical runtime Practice 放在 `practices/` 下，并带有必填的 Practice frontmatter。存在 `decisions.yaml` 时，它提供既有的 decision graph。`i18n/` 仍是面向人工审阅的 companion，不构成第二套 runtime Pack。
 
+`pack.yaml` 的 `name` 必须是单段小写 kebab-case：由 ASCII 小写字母或数字组成，组间用单个连字符分隔。所有平台都禁止新 Pack 使用以下完整设备名：`con`、`prn`、`aux`、`nul`、`com1`–`com9`、`lpt1`–`lpt9`。`con-tools`、`com10`、`p-tools` 原样合法。这条规则只约束 Pack 名，不约束 Practice ID、Registry 名称或 alias。不要用 `p-` 编码名称。
+
 三个资源目录是 Pack 的普通内容，不是另一套附件系统：
 
 | 目录 | 适合放什么 | 不应放什么 |
@@ -59,9 +61,9 @@ lore validate /path/to/pack
 
 ## 调用方如何使用资源
 
-执行 `lore get <practice-id>` 后，每个 source 会包含 `packName`、`sourcePath` 和当前本地 `packRoot`。该 root 是可直接读取的 `current` view，不是 artifact digest 目录。使用同一个 source 的 root 解析 `resource:` 路径。调用方明确选择一个 Pack 时，也可通过 `lore pack list <pack-name>` 或成功的 install/update 获得同类 locator。locator 的生命周期和多 source 规则见 [get 参考](./get)与[Pack 命令](./packs)。
+执行 `lore get <practice-id>` 后，每个 **Store** source 都包含 `packName`、`sourcePath` 和当前安装可读取的 `packRoot`。从对应的根解析 `resource:` 路径，不要使用 artifact digest 目录或项目来源的逻辑标识。要明确读取某个已安装 Pack，可通过 `lore pack list <pack-name>` 或成功的单包 install/update 取得其当前根。详见 [get 参考](./get)与[Pack 命令](./packs)。
 
-这是一条路由约定，不是访问控制系统。`resource:` 推荐与当前 Practice 相匹配的材料；它不限制调用方浏览明确选择的 Pack root。不要从 Pack 名或 Store 内部实现推导路径。后续 mutation 可能让现有 `current` 路径解析到新 bytes，或使其消失；在把它作为当前 source 使用前重新执行 `lore get` 或 `lore pack list`。
+`resource:` 用于推荐相关材料，不限制对明确选择的 Pack 的普通浏览。不要从 Pack 名推导路径。更新后同一路径的内容可能改变，移除后路径可能消失，迁移后它甚至可能属于另一个 Pack。发生变更后请对同一 Store 重新执行 `lore get` 或 `lore pack list <name>`，再打开资源。
 
 reference 按需读取；asset 先复制到目标工作区再编辑；script 仅在当前任务授权、且 Practice 已明确输入和预期输出时显式运行。Lorelum 不会在 install、validate、query、list、get、index 或 recovery 期间自动运行 Pack script。
 

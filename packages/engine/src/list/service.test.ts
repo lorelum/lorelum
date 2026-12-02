@@ -113,7 +113,7 @@ test("ListService reads the Pack catalog and a selected Pack through LocalStore"
         {
           name: "local-list-fixture",
           version: "0.1.0",
-          packRoot: expect.stringMatching(/[\\/]packs[\\/]p-local-list-fixture[\\/]/),
+          packRoot: join(storageRoot.rootPath, "packs", "local-list-fixture", "current"),
           practiceCount: 2,
         },
       ],
@@ -128,7 +128,7 @@ test("ListService reads the Pack catalog and a selected Pack through LocalStore"
       pack: {
         name: "local-list-fixture",
         version: "0.1.0",
-        packRoot: expect.stringMatching(/[\\/]packs[\\/]p-local-list-fixture[\\/]/),
+        packRoot: join(storageRoot.rootPath, "packs", "local-list-fixture", "current"),
       },
       practices: [
         {
@@ -156,7 +156,7 @@ test("ListService reads the Pack catalog and a selected Pack through LocalStore"
         {
           name: "local-list-fixture",
           version: "0.1.0",
-          packRoot: expect.stringMatching(/[\\/]packs[\\/]p-local-list-fixture[\\/]/),
+          packRoot: join(storageRoot.rootPath, "packs", "local-list-fixture", "current"),
           description: "Local list service fixture.",
           applies_to: ["react", "typescript"],
         },
