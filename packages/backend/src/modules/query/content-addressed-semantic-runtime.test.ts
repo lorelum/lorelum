@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { createTraceId, MemoryLogSink, SinkLogEmitter, TraceDetailLogEmitter } from "@lorelum/log";
 
 import {
+  contentKeywordIndexPaths,
+  indexCorpusDigest,
   createVectorExecution,
   resolveVectorRetrievalMethod,
   type EffectivePractice,
@@ -97,7 +99,7 @@ test.each(["query", "build", "rebuild", "query-join"] as const)(
       } as const;
       if (entry === "query-join") {
         const query = { text: "debug preparation" };
-        const policy = { maxWaitMs: 0, minCoveragePercent: 0 };
+        const policy = { maxWaitMs: 0, minCoveragePercent: 0, ranking: "rrf60" } as const;
         await runtime.query(root, target, query, policy);
         await preparing;
         await runtime.query(root, target, query, policy, context);
@@ -111,6 +113,7 @@ test.each(["query", "build", "rebuild", "query-join"] as const)(
             {
               maxWaitMs: 1_000,
               minCoveragePercent: 0,
+              ranking: "rrf60",
             },
             context,
           ),
@@ -176,6 +179,10 @@ test("project query starts indexing and reads the completed semantic artifact", 
       join(pack, "practices", "query.md"),
       "---\nid: platform.query\ntitle: Project query\nstage: implementation\ntech_stack:\n  - typescript\napplies_when: When querying a project-local Pack.\n---\nUse an incrementally published semantic cache.\n",
     );
+    await writeFile(
+      join(pack, "practices", "other.md"),
+      "---\nid: platform.other\ntitle: Other task\nstage: implementation\ntech_stack:\n  - typescript\napplies_when: When shipping releases.\n---\nPublish the release notes.\n",
+    );
     const encoding = { encodingId, dimensions: 2 };
     let releaseEmbedding!: () => void;
     const embeddingGate = new Promise<void>((resolve) => {
@@ -229,26 +236,35 @@ test("project query starts indexing and reads the completed semantic artifact", 
 
     const storageRoot = { rootPath: join(root, "store") };
     const target = { kind: "project" as const, projectRoot: root, cacheRoot: cache };
-    const query = { text: "incrementally published cache" };
-    const policy = { maxWaitMs: 0, minCoveragePercent: 0 };
+    const query = { text: "incrementally published cache", limit: 1 };
+    const policy = { maxWaitMs: 0, minCoveragePercent: 0, ranking: "rrf60" } as const;
     try {
       // Hold publication explicitly; runner speed must not decide the query state.
       const pending = await runtime.query(storageRoot, target, query, policy);
       expect(pending).toMatchObject({
         state: "indexing",
         indexedPracticeCount: 0,
-        totalPracticeCount: 1,
+        totalPracticeCount: 2,
       });
       expect(pending).not.toHaveProperty("emptyReason");
+      expect(pending).not.toHaveProperty("ranking");
       releaseEmbedding();
       await runtime.waitForIdle();
       const ready = await runtime.query(storageRoot, target, query, policy);
       expect(ready).toMatchObject({
         mode: "semantic",
         coverage: "complete",
+        ranking: "rrf60",
         results: [{ practiceId: "platform.query" }],
       });
       expect(ready).not.toHaveProperty("emptyReason");
+      await expect(
+        runtime.query(storageRoot, target, query, { ...policy, ranking: "vector" }),
+      ).resolves.toMatchObject({
+        coverage: "complete",
+        ranking: "vector",
+        results: [{ practiceId: "platform.other" }],
+      });
     } finally {
       releaseEmbedding();
       await runtime.waitForIdle();
@@ -318,11 +334,12 @@ test("ready semantic Store and Project queries report only proven empty corpora"
         root,
         storeTarget,
         { text: "empty Store" },
-        { maxWaitMs: 0, minCoveragePercent: 0 },
+        { maxWaitMs: 0, minCoveragePercent: 0, ranking: "rrf60" },
       ),
     ).resolves.toMatchObject({
       mode: "semantic",
       coverage: "complete",
+      ranking: "rrf60",
       results: [],
       emptyReason: "corpus-empty",
     });
@@ -344,11 +361,13 @@ test("ready semantic Store and Project queries report only proven empty corpora"
         {
           maxWaitMs: 0,
           minCoveragePercent: 0,
+          ranking: "rrf60",
         },
       ),
     ).resolves.toMatchObject({
       mode: "semantic",
       coverage: "complete",
+      ranking: "rrf60",
       results: [],
       emptyReason: "corpus-empty",
     });
@@ -448,7 +467,7 @@ test("uses the Store target when automatic semantic discovery reaches the select
       { rootPath: storeRoot },
       request,
       { text: "canonical Store guidance" },
-      { maxWaitMs: 1_000, minCoveragePercent: 0 },
+      { maxWaitMs: 1_000, minCoveragePercent: 0, ranking: "vector" },
     );
     expect(result).toMatchObject({
       mode: "semantic",
@@ -558,7 +577,7 @@ test("coalesces rapid edits for one directory to the latest semantic target", as
         { rootPath: join(root, "store") },
         request,
         { text: "coalesce" },
-        { maxWaitMs: 0, minCoveragePercent: 100 },
+        { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" },
       ),
     ).resolves.toMatchObject({ state: "indexing" });
     await firstDocumentStarted;
@@ -572,7 +591,7 @@ test("coalesces rapid edits for one directory to the latest semantic target", as
         { rootPath: join(root, "store") },
         request,
         { text: "coalesce" },
-        { maxWaitMs: 0, minCoveragePercent: 100 },
+        { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" },
       ),
     ).resolves.toMatchObject({ state: "indexing" });
     releaseFirst();
@@ -681,7 +700,7 @@ ${id}
       { rootPath: join(root, "store") },
       { kind: "project", projectRoot: root, cacheRoot: cache },
       { text: "persisted progress" },
-      { maxWaitMs: 0, minCoveragePercent: 100 },
+      { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" },
     );
     if (!("operationId" in result)) throw new Error("Expected an accepted index operation");
     await secondDocumentStarted;
@@ -701,8 +720,12 @@ ${id}
   }
 });
 
-test("queries only the 50 current Store Practices published by incremental progress", async () => {
+test("returns usable Store progress but waits for publication when complete coverage is required", async () => {
   const cache = await mkdtemp(join(tmpdir(), "lorelum-backend-store-progress-cache-"));
+  const secondBatch = Promise.withResolvers<void>();
+  const beforePublish = Promise.withResolvers<void>();
+  const publish = Promise.withResolvers<void>();
+  let runtime: ContentAddressedSemanticRuntime | undefined;
   try {
     const practices = Object.freeze(
       Array.from({ length: 100 }, (_value, index) =>
@@ -710,12 +733,18 @@ test("queries only the 50 current Store Practices published by incremental progr
       ),
     );
     const encoding = { encodingId, dimensions: 2 };
-    let releaseSecond!: () => void;
-    const second = new Promise<void>((resolve) => {
-      releaseSecond = resolve;
-    });
+    const journal = new (class extends SemanticOperationJournal {
+      override async upsert(record: Parameters<SemanticOperationJournal["upsert"]>[0]) {
+        await super.upsert(record);
+        // The last batch is readable while the builder is still recording progress.
+        if (record.state === "building" && record.indexedPracticeCount === practices.length) {
+          beforePublish.resolve();
+          await publish.promise;
+        }
+      }
+    })(join(cache, "journal"));
     let queryEmbeddings = 0;
-    const runtime = new ContentAddressedSemanticRuntime(
+    runtime = new ContentAddressedSemanticRuntime(
       {
         async readSnapshotIdentity() {
           return {
@@ -741,7 +770,7 @@ test("queries only the 50 current Store Practices published by incremental progr
       {
         maxBatchSize: 50,
         async embed(inputs) {
-          if (inputs.some((text) => /platform\.0[5-9]\d/.test(text))) await second;
+          if (inputs.some((text) => /platform\.0[5-9]\d/.test(text))) await secondBatch.promise;
           return { encodingId, vectors: inputs.map(() => [1, 0]) };
         },
       },
@@ -760,16 +789,21 @@ test("queries only the 50 current Store Practices published by incremental progr
           throw new Error("model preparation should not be needed");
         },
       },
+      journal,
     );
-    const result = await runtime.query(
-      { rootPath: "/isolated/store-progress" },
-      { kind: "store", cacheRoot: cache },
-      { text: "Store Practice", limit: 50 },
-      { maxWaitMs: 1_000, minCoveragePercent: 0 },
-    );
+    const root = { rootPath: "/isolated/store-progress" };
+    const target = { kind: "store", cacheRoot: cache } as const;
+    const request = { text: "Store Practice", limit: 50 };
+    const strict = { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" } as const;
+    const result = await runtime.query(root, target, request, {
+      maxWaitMs: 1_000,
+      minCoveragePercent: 0,
+      ranking: "rrf60",
+    });
     expect(result).toMatchObject({
       mode: "semantic",
       coverage: "partial",
+      ranking: "vector",
       indexedPracticeCount: 50,
       totalPracticeCount: 100,
     });
@@ -777,18 +811,30 @@ test("queries only the 50 current Store Practices published by incremental progr
     expect(result.results).toHaveLength(50);
     expect(result.results.every((item) => Number(item.practiceId.slice(-3)) < 50)).toBe(true);
     expect(queryEmbeddings).toBe(1);
-    await expect(
-      runtime.query(
-        { rootPath: "/isolated/store-progress" },
-        { kind: "store", cacheRoot: cache },
-        { text: "Store Practice", limit: 50 },
-        { maxWaitMs: 0, minCoveragePercent: 100 },
-      ),
-    ).resolves.toMatchObject({ state: "indexing", indexedPracticeCount: 50 });
+    await expect(runtime.query(root, target, request, strict)).resolves.toMatchObject({
+      state: "indexing",
+      indexedPracticeCount: 50,
+    });
     expect(queryEmbeddings).toBe(1);
-    releaseSecond();
+    secondBatch.resolve();
+    await beforePublish.promise;
+
+    await expect(runtime.query(root, target, request, strict)).resolves.toMatchObject({
+      state: "indexing",
+      indexedPracticeCount: 100,
+      totalPracticeCount: 100,
+    });
+    expect(queryEmbeddings).toBe(1);
+    publish.resolve();
     await runtime.waitForIdle();
+    await expect(runtime.query(root, target, request, strict)).resolves.toMatchObject({
+      coverage: "complete",
+      ranking: "rrf60",
+    });
   } finally {
+    secondBatch.resolve();
+    publish.resolve();
+    await runtime?.waitForIdle();
     await rm(cache, { recursive: true, force: true });
   }
 });
@@ -881,7 +927,7 @@ test("uses retained Store revision deltas and safely falls back when later histo
       cacheRoot: cache,
       retrievalMethod: "multi-view-vector" as const,
     };
-    const policy = { maxWaitMs: 0, minCoveragePercent: 100 };
+    const policy = { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" } as const;
     // Observe accepted work explicitly; this is not a one-second latency test.
     const queryComplete = async (text: string) => {
       await runtime.query(root, target, { text }, policy);
@@ -1013,7 +1059,7 @@ test("joins one content-addressed operation for equivalent ordinary directories"
         },
       },
     );
-    const policy = { maxWaitMs: 0, minCoveragePercent: 100 };
+    const policy = { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" } as const;
     const firstResult = await runtime.query(
       { rootPath: join(first, "store") },
       { kind: "project", projectRoot: first, cacheRoot: cache },
@@ -1025,7 +1071,7 @@ test("joins one content-addressed operation for equivalent ordinary directories"
       { rootPath: join(second, "store") },
       { kind: "project", projectRoot: second, cacheRoot: cache },
       { text: "shared" },
-      policy,
+      { ...policy, ranking: "vector" },
     );
     if (!("operationId" in firstResult) || !("operationId" in secondResult)) {
       release();
@@ -1119,10 +1165,11 @@ test("surfaces a persisted model preparation failure until explicit recovery mak
     const root = { rootPath: "/isolated/terminal-failure-store" };
     const target = { kind: "store" as const, cacheRoot: cache };
     const query = { text: "terminal failure" };
+    const policy = { maxWaitMs: 1_000, minCoveragePercent: 100, ranking: "rrf60" } as const;
 
-    await expect(
-      runtime.query(root, target, query, { maxWaitMs: 1_000, minCoveragePercent: 100 }),
-    ).rejects.toMatchObject({ code: "embedding.download-failed" });
+    await expect(runtime.query(root, target, query, policy)).rejects.toMatchObject({
+      code: "embedding.download-failed",
+    });
     const persisted = (await journal.recover()).find((record) => record.state === "failed");
     expect(persisted).toMatchObject({ error: "embedding.download-failed" });
     if (persisted === undefined) throw new Error("Expected a persisted failed operation");
@@ -1133,14 +1180,15 @@ test("surfaces a persisted model preparation failure until explicit recovery mak
     });
 
     await expect(
-      runtime.query(root, target, query, { maxWaitMs: 0, minCoveragePercent: 100 }),
+      runtime.query(root, target, query, { ...policy, maxWaitMs: 0 }),
     ).rejects.toMatchObject({ code: "embedding.download-failed" });
     expect(preparations).toBe(1);
 
     modelReady = true;
-    await expect(
-      runtime.query(root, target, query, { maxWaitMs: 1_000, minCoveragePercent: 100 }),
-    ).resolves.toMatchObject({ mode: "semantic", coverage: "complete" });
+    await expect(runtime.query(root, target, query, policy)).resolves.toMatchObject({
+      mode: "semantic",
+      coverage: "complete",
+    });
   } finally {
     await Promise.all([
       rm(cache, { recursive: true, force: true }),
@@ -1230,7 +1278,7 @@ test("one runtime isolates method artifacts and preserves accepted operation tar
   const defaultTarget = { kind: "store" as const, cacheRoot };
   const singleTarget = { ...defaultTarget, retrievalMethod: "single-vector" as const };
   const multiTarget = { ...defaultTarget, retrievalMethod: "multi-view-vector" as const };
-  const policy = { maxWaitMs: 0, minCoveragePercent: 100 };
+  const policy = { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" } as const;
   const secret = "method-runtime-test-secret";
   const instance = createBackendApp({
     backend: createBackendService({
@@ -1317,6 +1365,7 @@ test("one runtime isolates method artifacts and preserves accepted operation tar
     await expect(runtime.query(root, singleTarget, query, policy)).resolves.toMatchObject({
       mode: "semantic",
       coverage: "complete",
+      ranking: "vector",
       profileId: single.profile.profileId,
       results: [{ practiceId: "platform.method" }],
     });
@@ -1333,19 +1382,44 @@ test("one runtime isolates method artifacts and preserves accepted operation tar
     const httpQuery = await instance.handle(
       request("query", {
         storageRoot: root.rootPath,
-        query: { ...query, cacheRoot, ...policy },
+        query: { ...query, cacheRoot, maxWaitMs: 0, minCoveragePercent: 100 },
       }),
     );
     expect(httpQuery.status).toBe(200);
     expect(await httpQuery.json()).toMatchObject({
       mode: "semantic",
       coverage: "complete",
+      ranking: "rrf60",
       profileId: multi.profile.profileId,
       results: [{ practiceId: "platform.method" }],
+    });
+    const keywordPaths = contentKeywordIndexPaths(cacheRoot, {
+      indexCorpusDigest: indexCorpusDigest(practices),
+    });
+    await rm(keywordPaths.directory, { recursive: true });
+    await writeFile(keywordPaths.directory, "a file prevents recreating this cache directory");
+    const failed = await instance.handle(
+      request("query", { storageRoot: root.rootPath, query: { ...query, cacheRoot } }),
+    );
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({
+      error: { code: "query.failed", message: expect.stringContaining("--mode multi-view-vector") },
     });
     expect(queryInputs.at(-1)).toEqual(
       multi.method.projectQuery(query.text).map((input) => input.text),
     );
+    const pure = await instance.handle(
+      request("query", {
+        storageRoot: root.rootPath,
+        query: { ...query, cacheRoot, retrievalMethod: "multi-view-vector" },
+      }),
+    );
+    expect(pure.status).toBe(200);
+    expect(await pure.json()).toMatchObject({
+      ranking: "vector",
+      profileId: multi.profile.profileId,
+      results: [{ practiceId: "platform.method" }],
+    });
     await expect(runtime.query(root, singleTarget, query, policy)).resolves.toMatchObject({
       mode: "semantic",
       profileId: single.profile.profileId,
@@ -1450,7 +1524,11 @@ test.each(
     );
     const root = { rootPath: "/isolated/store-freshness" };
     const target = { kind: "store" as const, cacheRoot, retrievalMethod: method };
-    const policy = { maxWaitMs: 0, minCoveragePercent: 100 };
+    const policy = {
+      maxWaitMs: 0,
+      minCoveragePercent: 100,
+      ranking: method === "multi-view-vector" ? ("rrf60" as const) : ("vector" as const),
+    };
     try {
       await runtime.build(root, target);
       await runtime.waitForIdle();

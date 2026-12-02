@@ -10,7 +10,7 @@ import {
   type QueryResult,
 } from "@lorelum/engine";
 import type { BackendClient } from "@lorelum/backend/client";
-import { EmbeddingError } from "@lorelum/backend/protocol";
+import { BackendRemoteError, EmbeddingError } from "@lorelum/backend/protocol";
 
 import { run as runCli } from "../main.js";
 import {
@@ -48,6 +48,7 @@ async function invoke(
     ({
       query: async () => ({
         mode: "semantic",
+        ranking: "rrf60",
         profileId: "p".repeat(64),
         coverage: "complete",
         results: [],
@@ -104,6 +105,9 @@ test("passes the exact text, parsed top-k, and selected Store root to keyword Qu
   expect(result.exitCode).toBe(0);
   expect(result.response.data).toEqual(queryResult);
   expect(validateJsonSchema(result.response.data, result.definition.resultSchema)).toEqual([]);
+  expect(
+    validateJsonSchema({ ...queryResult, ranking: "vector" }, result.definition.resultSchema),
+  ).not.toEqual([]);
 });
 
 test("query verbose restores complete text and JSON ignores the text view", async () => {
@@ -158,13 +162,14 @@ test("resolves an explicit Store root and omits the optional limit by default", 
   expect(result.exitCode).toBe(0);
 });
 
-test("uses semantic Backend query by default and preserves semantic metadata", async () => {
+test("a default fused request reports the Backend's actual partial vector ranking", async () => {
   let calls = 0;
   let received: unknown;
   const semantic = {
     mode: "semantic" as const,
     profileId: "p".repeat(64),
     coverage: "partial" as const,
+    ranking: "vector" as const,
     indexedPracticeCount: 2,
     totalPracticeCount: 3,
     operationId: "0f8fad5b-d9cb-469f-a165-70867728950e",
@@ -194,6 +199,7 @@ test("uses semantic Backend query by default and preserves semantic metadata", a
       limit: 7,
       mode: "semantic",
       retrievalMethod: "multi-view-vector",
+      ranking: "rrf60",
       maxWaitMs: 3_000,
       minCoveragePercent: 0,
       projectContext: {
@@ -212,6 +218,12 @@ test("uses semantic Backend query by default and preserves semantic metadata", a
     },
   });
   expect(validateJsonSchema(result.response.data, result.definition.resultSchema)).toEqual([]);
+  expect(
+    validateJsonSchema(
+      { ...result.response.data, ranking: "rrf60" },
+      result.definition.resultSchema,
+    ),
+  ).not.toEqual([]);
 });
 
 test("passes a one-invocation debug override with the CLI trace to the semantic client", async () => {
@@ -228,6 +240,7 @@ test("passes a one-invocation debug override with the CLI trace to the semantic 
       return {
         query: async () => ({
           mode: "semantic" as const,
+          ranking: "rrf60" as const,
           profileId: "p".repeat(64),
           coverage: "complete" as const,
           results: [],
@@ -257,6 +270,7 @@ test("returns preparing as a successful exit-1 result", async () => {
   expect(result.exitCode).toBe(1);
   expect(result.response).toMatchObject({ ok: true, data: preparation });
   expect(result.response.data).not.toHaveProperty("empty");
+  expect(result.response.data).not.toHaveProperty("ranking");
   expect(validateJsonSchema(result.response.data, result.definition.resultSchema)).toEqual([]);
 });
 
@@ -324,6 +338,7 @@ test("requires complete coverage without cancelling the accepted semantic operat
     indexedPracticeCount: 50,
     totalPracticeCount: 100,
   });
+  expect(result.response.data).not.toHaveProperty("ranking");
   expect(validateJsonSchema(result.response.data, result.definition.resultSchema)).toEqual([]);
 });
 
@@ -428,6 +443,31 @@ test("maps Engine query validation and retrieval failures to public CLI codes", 
   }
 });
 
+test.each(["query.unavailable", "query.failed"] as const)(
+  "%s offers an explicit vector query when fused keyword retrieval fails",
+  async (code) => {
+    const result = await invoke(
+      ["query", "release process"],
+      {
+        async query() {
+          throw new Error("must not fall back to keyword");
+        },
+      },
+      async () => ({
+        async query() {
+          throw new BackendRemoteError(code);
+        },
+      }),
+    );
+    expect(result.exitCode).toBe(2);
+    expect(result.response.error).toMatchObject({
+      code,
+      message: expect.stringContaining("--mode multi-view-vector"),
+    });
+    expect(result.response).not.toHaveProperty("data");
+  },
+);
+
 test("maps undeclared query failures without exposing details", async () => {
   const result = await invoke(["query", "text", "--mode", "keyword"], {
     async query() {
@@ -450,6 +490,7 @@ test("publishes query arguments, schema, error allowlist, and exit codes through
       ({
         query: async () => ({
           mode: "semantic",
+          ranking: "rrf60",
           profileId: "p".repeat(64),
           coverage: "complete",
           results: [],
@@ -486,7 +527,7 @@ test("publishes query arguments, schema, error allowlist, and exit codes through
   );
 });
 
-test("semantic calls select the current method without recreating the client", async () => {
+test("ordinary and semantic modes select the ranking for the current configured method", async () => {
   let retrievalMethod: "single-vector" | "multi-view-vector" = "multi-view-vector";
   const requests: unknown[] = [];
   const definition = createQueryCommand({
@@ -500,18 +541,49 @@ test("semantic calls select the current method without recreating the client", a
     createClient: async () => ({
       query: async (_root, request) => {
         requests.push(request);
-        return { mode: "semantic", profileId: "p".repeat(64), coverage: "complete", results: [] };
+        return {
+          mode: "semantic",
+          profileId: "p".repeat(64),
+          coverage: "complete",
+          ranking: retrievalMethod === "multi-view-vector" ? "rrf60" : "vector",
+          results: [],
+        };
       },
     }),
   });
   const registry = snapshotCommandDefinitions([definition]);
-  const stdout = { write: () => undefined };
+  let output = "";
+  const stdout = {
+    write(value: string) {
+      output += value;
+    },
+  };
   expect(await run(["query", "first"], { registry, stdout })).toBe(0);
+  const fused = JSON.parse(output).data;
+  expect(fused.ranking).toBe("rrf60");
+  expect(validateJsonSchema(fused, definition.resultSchema)).toEqual([]);
+  delete fused.ranking;
+  expect(validateJsonSchema(fused, definition.resultSchema)).not.toEqual([]);
+  output = "";
+  expect(
+    await runCli(["query", "first", "--mode", "semantic", "--verbose"], { registry, stdout }),
+  ).toBe(0);
+  expect(output).toContain("ranking: rrf60");
+  output = "";
   retrievalMethod = "single-vector";
   expect(await run(["query", "second"], { registry, stdout })).toBe(0);
+  const single = JSON.parse(output).data;
+  expect(single.ranking).toBe("vector");
+  expect(validateJsonSchema(single, definition.resultSchema)).toEqual([]);
   expect(requests).toMatchObject([
-    { retrievalMethod: "multi-view-vector", maxWaitMs: 3000, minCoveragePercent: 0 },
-    { retrievalMethod: "single-vector", maxWaitMs: 3000, minCoveragePercent: 0 },
+    {
+      retrievalMethod: "multi-view-vector",
+      ranking: "rrf60",
+      maxWaitMs: 3000,
+      minCoveragePercent: 0,
+    },
+    { retrievalMethod: "multi-view-vector", ranking: "rrf60" },
+    { retrievalMethod: "single-vector", ranking: "vector", maxWaitMs: 3000, minCoveragePercent: 0 },
   ]);
 });
 
@@ -567,7 +639,13 @@ test.each(["single-vector", "multi-view-vector"] as const)(
     const createClient: QueryCommandServices["createClient"] = async () => ({
       query: async (_root, request) => {
         requests.push(request);
-        return { mode: "semantic", profileId: "p".repeat(64), coverage: "complete", results: [] };
+        return {
+          mode: "semantic",
+          profileId: "p".repeat(64),
+          coverage: "complete",
+          ranking: "vector",
+          results: [],
+        };
       },
     });
     const temporary = await invoke(
@@ -577,8 +655,14 @@ test.each(["single-vector", "multi-view-vector"] as const)(
       loadSemanticSettings,
     );
     expect(temporary.exitCode).toBe(0);
-    expect(requests).toMatchObject([{ mode: "semantic", retrievalMethod: mode }]);
-    expect(temporary.response.data).toMatchObject({ mode: "semantic", retrievalMethod: mode });
+    expect(requests).toMatchObject([
+      { mode: "semantic", retrievalMethod: mode, ranking: "vector" },
+    ]);
+    expect(temporary.response.data).toMatchObject({
+      mode: "semantic",
+      retrievalMethod: mode,
+      ranking: "vector",
+    });
 
     const ordinary = await invoke(
       ["query", "valid text"],
@@ -689,6 +773,7 @@ test("semantic empty results retain corpus proof and degraded context without le
           mode: "semantic",
           profileId: "a".repeat(64),
           coverage: "complete",
+          ranking: "rrf60",
           results: [],
           emptyReason: "corpus-empty",
           context,
@@ -699,6 +784,7 @@ test("semantic empty results retain corpus proof and degraded context without le
   expect(result.response.data).toMatchObject({
     mode: "semantic",
     coverage: "complete",
+    ranking: "rrf60",
     results: [],
     context,
     empty: { reason: "corpus-empty", nextAction: "finish-lookup" },

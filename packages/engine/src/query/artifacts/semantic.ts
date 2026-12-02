@@ -1,6 +1,5 @@
 import {
   StoreSnapshotChangedError,
-  type EffectivePractice,
   type StorageRoot,
   type StoreSnapshotIdentity,
 } from "../../local-store";
@@ -19,6 +18,8 @@ import {
   createSemanticCandidateTraceService,
   type SemanticQueryDependencies,
 } from "../semantic/query-service";
+import { readContentAddressedKeywordCandidates } from "../keyword/content-addressed-query";
+import { InvalidQueryRequestError } from "../errors";
 
 function identityFor(snapshot: ContentAddressedCorpus): StoreSnapshotIdentity {
   return Object.freeze({
@@ -36,16 +37,6 @@ function sameIdentity(left: StoreSnapshotIdentity, right: StoreSnapshotIdentity)
     left.effectiveRevision === right.effectiveRevision &&
     left.manifestDigest === right.manifestDigest
   );
-}
-
-function practicesAtSnapshot(
-  snapshot: ContentAddressedCorpus,
-  expected: StoreSnapshotIdentity,
-  ids: readonly string[],
-): readonly EffectivePractice[] {
-  if (!sameIdentity(identityFor(snapshot), expected)) throw new StoreSnapshotChangedError();
-  const requested = new Set(ids);
-  return Object.freeze(snapshot.practices.filter((practice) => requested.has(practice.practiceId)));
 }
 
 export interface ContentAddressedSemanticServices {
@@ -75,8 +66,10 @@ function queryDependencies(
       async readEffectivePracticeChanges() {
         return undefined;
       },
-      async readEffectivePracticesAtSnapshot(_root, expected, ids) {
-        return practicesAtSnapshot(snapshot, expected, ids);
+      async readEffectivePracticesAtSnapshot(_root, expected) {
+        if (!sameIdentity(identity, expected)) throw new StoreSnapshotChangedError();
+        // Both branches resolve against these same immutable winners.
+        return snapshot.practices;
       },
     },
   };
@@ -92,7 +85,12 @@ export function createContentAddressedSemanticServices(
   cacheRoot: string,
   execution: VectorExecution,
   embedding: EmbeddingPort,
+  ranking: "vector" | "rrf60" = "vector",
+  sourceSlotId?: string,
 ): ContentAddressedSemanticServices {
+  if (ranking === "rrf60" && execution.profile.methodId !== "multi-view-vector") {
+    throw new InvalidQueryRequestError("RRF60 requires multi-view-vector retrieval");
+  }
   const identity = identityFor(snapshot);
   const root = Object.freeze({ rootPath: "content-addressed-artifact" });
   const paths = (_root: StorageRoot, profileId: string) =>
@@ -120,6 +118,10 @@ export function createContentAddressedSemanticServices(
   });
   const query = createSemanticQueryService(
     queryDependencies(snapshot, identity, paths, execution, embedding),
+    ranking === "rrf60"
+      ? (request, byId) =>
+          readContentAddressedKeywordCandidates(snapshot, cacheRoot, request, byId, sourceSlotId)
+      : undefined,
   );
   return Object.freeze({ root, index, query });
 }

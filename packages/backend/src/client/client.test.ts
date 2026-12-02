@@ -453,6 +453,7 @@ describe("createBackendClient", () => {
           mode: "semantic",
           profileId: "a".repeat(64),
           coverage: "complete",
+          ranking: "rrf60",
           results: [],
           emptyReason: "corpus-empty",
         };
@@ -490,6 +491,7 @@ describe("createBackendClient", () => {
       mode: "semantic",
       profileId: "a".repeat(64),
       coverage: "complete",
+      ranking: "rrf60",
       results: [],
       emptyReason: "corpus-empty",
     });
@@ -1042,14 +1044,14 @@ test("rejects a mismatched protocol before sending control or model requests", a
   });
 });
 
-test("recognizes a v3 identity before reading its legacy status response", async () => {
-  const legacyIdentity = { ...identity, protocolVersion: PROTOCOL_VERSION - 1 };
-  let statusRequests = 0;
+test("refuses v4 status and query requests until the guarded protocol handoff", async () => {
+  const legacyIdentity = { ...identity, protocolVersion: 4 };
+  let businessRequests = 0;
   await withLoopbackServer(
     (request) => {
       if (new URL(request.url).pathname === BACKEND_ROUTES.identity)
         return identityResponse(request, legacyIdentity);
-      statusRequests++;
+      businessRequests++;
       return Response.json({ state: "ready", model: "unloaded" });
     },
     async (url) => {
@@ -1060,7 +1062,13 @@ test("recognizes a v3 identity before reading its legacy status response", async
           `Backend: version unknown, build ${legacyIdentity.buildIdentity}, Backend protocol ${legacyIdentity.protocolVersion}.`,
         ),
       });
-      expect(statusRequests).toBe(0);
+      await expect(
+        client.query({ rootPath: "/tmp/lorelum-client-test" }, { text: "meaning" }),
+      ).rejects.toMatchObject({
+        code: "backend.protocol-mismatch",
+        message: expect.stringContaining("lore backend stop --if-idle"),
+      });
+      expect(businessRequests).toBe(0);
     },
   );
 });
@@ -1072,12 +1080,13 @@ test("round-trips semantic query metadata", async () => {
     identity,
     undefined,
     createContentAddressedSemanticRuntimeStub({
-      async query(_root: StorageRoot, _target, request: QueryRequest) {
+      async query(_root: StorageRoot, _target, request: QueryRequest, policy) {
         calls.push(request);
         return {
           mode: "semantic",
           profileId: "b".repeat(64),
           coverage: "complete" as const,
+          ranking: policy.ranking,
           results: [],
         };
       },
@@ -1095,6 +1104,7 @@ test("round-trips semantic query metadata", async () => {
     mode: "semantic",
     profileId: "b".repeat(64),
     coverage: "complete",
+    ranking: "rrf60",
     results: [],
   });
   expect(calls).toEqual([{ text: "meaning" }]);
@@ -1129,9 +1139,15 @@ test("round-trips per-request retrieval methods for queries and every index targ
     identity,
     undefined,
     createContentAddressedSemanticRuntimeStub({
-      async query(_root, target) {
+      async query(_root, target, _query, policy) {
         calls.push(["query", target.retrievalMethod]);
-        return { mode: "semantic", coverage: "complete", profileId: "b".repeat(64), results: [] };
+        return {
+          mode: "semantic",
+          coverage: "complete",
+          ranking: policy.ranking,
+          profileId: "b".repeat(64),
+          results: [],
+        };
       },
       async indexStatus(_root, target) {
         calls.push(["status", target.retrievalMethod]);
@@ -1154,7 +1170,9 @@ test("round-trips per-request retrieval methods for queries and every index targ
   });
   const root = { rootPath: "/tmp/lorelum-client-methods" };
   for (const retrievalMethod of ["single-vector", "multi-view-vector"] as const) {
-    await client.query(root, { text: "Method selection", retrievalMethod });
+    await expect(
+      client.query(root, { text: "Method selection", retrievalMethod }),
+    ).resolves.toMatchObject({ ranking: "vector" });
     await client.indexStatus(root, { retrievalMethod });
     await client.buildIndex(root, { retrievalMethod });
     await client.rebuildIndex(root, {
@@ -1170,4 +1188,18 @@ test("round-trips per-request retrieval methods for queries and every index targ
       ["query", "status", "build", "rebuild"].map((route) => [route, method]),
     ),
   );
+  await expect(
+    client.query(root, {
+      text: "Method selection",
+      retrievalMethod: "multi-view-vector",
+      ranking: "rrf60",
+    }),
+  ).resolves.toMatchObject({ ranking: "rrf60" });
+  await expect(
+    client.query(root, {
+      text: "Method selection",
+      retrievalMethod: "single-vector",
+      ranking: "rrf60",
+    }),
+  ).rejects.toMatchObject({ code: "usage.invalid" });
 });

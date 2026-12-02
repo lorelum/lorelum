@@ -603,7 +603,7 @@ test("query keeps its method snapshot until the next run when config changes bet
             queryService: { async query() { throw new Error("semantic query must use Backend"); } },
             createClient: async () => ({
               query: async () => ({
-                mode: "semantic", profileId: "a".repeat(64), coverage: "complete", results: [],
+                mode: "semantic", profileId: "a".repeat(64), coverage: "complete", ranking: "rrf60", results: [],
               }),
             }),
             loadSettings: async (readConfig) => {
@@ -642,7 +642,10 @@ test("query keeps its method snapshot until the next run when config changes bet
     const [first, second] = JSON.parse(stdout);
     expect(first).toMatchObject({
       exitCode: 0,
-      response: { ok: true, data: { mode: "semantic", retrievalMethod: "multi-view-vector" } },
+      response: {
+        ok: true,
+        data: { mode: "semantic", retrievalMethod: "multi-view-vector", ranking: "rrf60" },
+      },
     });
     expect(second).toMatchObject({
       exitCode: 2,

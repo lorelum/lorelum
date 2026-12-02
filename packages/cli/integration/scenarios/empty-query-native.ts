@@ -19,6 +19,7 @@ export async function verifyEmptyQueryNativeScenario(environment: NativeSmokeEnv
   );
   assert.equal(store.mode, "semantic");
   assert.equal(store.coverage, "complete");
+  assert.equal(store.ranking, "rrf60");
   assert.deepEqual(store.results, []);
   assert(isRecord(store.empty));
   assert.equal(store.empty.reason, "corpus-empty");
@@ -37,6 +38,7 @@ export async function verifyEmptyQueryNativeScenario(environment: NativeSmokeEnv
     await session.invoke(["--project-root", projectRoot, ...args]),
   );
   assert.equal(project.coverage, "complete");
+  assert.equal(project.ranking, "rrf60");
   assert.deepEqual(project.results, []);
   assert(isRecord(project.empty));
   assert.equal(project.empty.reason, "corpus-empty");

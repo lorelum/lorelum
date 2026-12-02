@@ -1,3 +1,4 @@
+import type { QueryRanking } from "@lorelum/backend/client";
 import { VECTOR_RETRIEVAL_METHOD_IDS } from "@lorelum/engine";
 import { SeverityEnum } from "@lorelum/format";
 
@@ -65,6 +66,27 @@ const contextSchema: JsonSchema = {
   },
 };
 
+function semanticResultSchema(ranking: QueryRanking): JsonSchema {
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["mode", "retrievalMethod", "ranking", "profileId", "coverage", "results"],
+    properties: {
+      mode: { const: "semantic" },
+      ranking: { const: ranking },
+      retrievalMethod: ranking === "rrf60" ? { const: "multi-view-vector" } : retrievalMethodSchema,
+      coverage: ranking === "rrf60" ? { const: "complete" } : { enum: ["complete", "partial"] },
+      profileId: stringSchema,
+      indexedPracticeCount: { type: "integer" },
+      totalPracticeCount: { type: "integer" },
+      operationId: stringSchema,
+      results: resultsSchema,
+      empty: emptySchema,
+      context: contextSchema,
+    },
+  };
+}
+
 export const queryResultSchema: JsonSchema = {
   oneOf: [
     {
@@ -111,22 +133,7 @@ export const queryResultSchema: JsonSchema = {
         context: contextSchema,
       },
     },
-    {
-      type: "object",
-      additionalProperties: false,
-      required: ["mode", "retrievalMethod", "profileId", "coverage", "results"],
-      properties: {
-        mode: { const: "semantic" },
-        retrievalMethod: retrievalMethodSchema,
-        profileId: stringSchema,
-        coverage: { enum: ["complete", "partial"] },
-        indexedPracticeCount: { type: "integer" },
-        totalPracticeCount: { type: "integer" },
-        operationId: stringSchema,
-        results: resultsSchema,
-        empty: emptySchema,
-        context: contextSchema,
-      },
-    },
+    semanticResultSchema("rrf60"),
+    semanticResultSchema("vector"),
   ],
 };

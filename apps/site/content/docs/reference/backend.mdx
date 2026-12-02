@@ -3,7 +3,7 @@ title: Backend commands
 description: Start, inspect, and stop Lorelum's local service.
 ---
 
-The Backend is the long-lived local host for embedding and semantic index operations. It is shared at the user level; start, status, and stop are independent of Store selection. CLI envelope protocol `2` and Backend internal protocol `4` are separate versions.
+The Backend is the long-lived local host for embedding and semantic index operations. It is shared at the user level. Start, status, and stop are independent of Store selection. CLI envelope protocol `2` and Backend internal protocol `5` are separate versions.
 
 ```sh
 lore backend start
@@ -20,7 +20,7 @@ lore backend stop --if-idle
 
 `status` is read-only and never starts a process. For a Backend with a compatible protocol it reports `state`, `model`, remote `buildIdentity` and provenance, plus the local CLI build, `sameBuild`, and `protocolCompatible`. `sameBuild: false` with protocol compatibility is informational, not an error; an incompatible protocol returns `backend.protocol-mismatch`. A stopped result contains local CLI information only; it does not invent remote build fields. `lore --version` shows the CLI envelope protocol, Backend protocol, and readable build provenance without connecting to a Backend.
 
-Explicit `stop` requests shutdown and waits for the owned service to exit; it is safe when already stopped. `stop --if-idle` is the guarded recovery action. Under Backend protocol 4, an already admitted business request defers with `active-long-task`; if none are in flight, the Backend closes admission and checks model preparation, index operations, and valid task leases before writing its handoff marker. A lease is valid only while `expiresAt > now`. A model that is merely loaded, or another Agent/chat that is working, does not count as Backend activity. Corrupt or unowned activity remains `unknown-activity` and is not treated as idle.
+Explicit `stop` requests shutdown and waits for the owned service to exit. It is safe when already stopped. `stop --if-idle` is the guarded recovery action. Under Backend protocols 4 and 5, an already admitted business request defers the stop with `active-long-task`. If none are in flight, the Backend checks model preparation, index operations, and valid task leases before writing its handoff marker. A lease is valid only while `expiresAt > now`. A model that is merely loaded, or another Agent/chat that is working, does not count as Backend activity. Corrupt or unowned activity remains `unknown-activity` and defers shutdown.
 
 Protocol 3 lacks v4's in-flight request admission guard and retains the older activity/lease check; an expired lease may still be treated as unknown. Do not claim the v4 request-safety guarantee for a protocol 3 handoff. For either stop mode, follow a complete error message; if a guarded stop is deferred, leave the instance and task running, do not retry in the background, and do not replace it with ordinary stop without explicit user consent.
 
