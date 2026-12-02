@@ -103,6 +103,8 @@ Use the platform-specific commands and support guidance in [Installation](https:
 lore pack install agentic-coding
 ```
 
+To choose a different Pack or check available versions, browse the [official Knowledge Pack catalog](https://github.com/lorelum/lorelum-packs).
+
 Installation saves the Pack and starts the required semantic index work. The response's `data.indexSync` indicates whether that work is ready, pending, or failed. Pack installation is preserved if indexing fails.
 
 ### 3. Retrieve and read
@@ -139,12 +141,7 @@ See [Agent integration and the host capability comparison](https://lorelum.com/e
 
 ## Choose or create a Knowledge Pack
 
-| Official Pack | Version | Focus |
-| --- | --- | --- |
-| `agentic-coding` | `0.5.1` | 34 step-style decision procedures for planning, implementation, evidence, recovery, and delivery |
-| `pack-creator` | `0.2.0` | 27 Practices for project-local Packs, authoring, evaluation, and Registry releases |
-| `react-web-craft` | `0.1.0` | React web application design and performance: component state, async data flow, loading, rendering, and composition |
-| `issue-pr-etiquette` | `0.1.0` | Evidence-grounded single-problem Issues, single-scope PRs, review communication, and honest AI-assistance disclosure |
+Browse the [official Knowledge Pack catalog](https://github.com/lorelum/lorelum-packs) to see available Packs, what they cover, and their published versions.
 
 Browse what you have installed:
 
@@ -172,7 +169,7 @@ severity: warn
 Match verification to the change and risk. For copy-only edits, keep unrelated API and storage behavior outside the verification scope.
 ```
 
-Keep each Practice independently understandable: an agent may retrieve it without reading the rest of the Pack. Follow [Create a Pack](https://lorelum.com/en/docs/create-pack) for a complete, valid example, or explore the [official Pack repository](https://github.com/lorelum/lorelum-packs).
+Keep each Practice independently understandable: an agent may retrieve it without reading the rest of the Pack. Follow [Create a Pack](https://lorelum.com/en/docs/create-pack) for a complete, valid example.
 
 ## Responsibilities and limits
 
