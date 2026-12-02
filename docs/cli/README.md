@@ -22,7 +22,7 @@ Lorelum CLI 的普通命令默认在 stdout 输出可读 text。`lore pack list`
 
 ## Protocol versions
 
-普通 CLI envelope 当前为 version 2；backend 内部协议当前为 version 3。内部协议对所有请求使用一致的实例身份和 build 校验。
+普通 CLI envelope 当前为 version 2，Backend 内部协议为 version 5。普通命令验证实例身份并检查协议兼容性。握手与 build 归属见 [Backend 控制 API](../api/backend.md#identity)。
 
 ## Output formats
 

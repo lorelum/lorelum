@@ -63,6 +63,7 @@ export async function verifyInstallNativeScenario(environment: NativeSmokeEnviro
   );
   assert.equal(query.coverage, "complete");
   assert.equal(query.retrievalMethod, "multi-view-vector");
+  assert.equal(query.ranking, "rrf60");
   assert.equal(query.profileId, ready.profileId);
   assert.equal(environment.encodingStats().documentCount, after.documentCount);
   return {

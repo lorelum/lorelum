@@ -21,7 +21,6 @@ import {
   type QueryHit,
   type QueryResult,
   type QueryService,
-  type SemanticQueryResult,
   type ProjectContextSnapshot,
   type StorageRoot,
   type VectorRetrievalMethodId,
@@ -54,14 +53,6 @@ import { renderQueryDecisionText, renderQueryVerboseText } from "./text.js";
 import { createEmptyQueryExplanation } from "./empty-result.js";
 import type { TraceId } from "@lorelum/log";
 
-interface QueryIndexingResult {
-  readonly state: "indexing";
-  readonly operationId: string;
-  readonly indexedPracticeCount: number;
-  readonly totalPracticeCount: number;
-  readonly context?: QueryContextData;
-}
-
 export interface QueryContextData {
   readonly state: "ready" | "degraded";
   readonly warnings: readonly {
@@ -70,13 +61,6 @@ export interface QueryContextData {
     readonly packName?: string | undefined;
     readonly practiceId?: string | undefined;
   }[];
-}
-
-interface AnnotatedSemanticQueryResult extends SemanticQueryResult {
-  readonly indexedPracticeCount?: number;
-  readonly totalPracticeCount?: number;
-  readonly operationId?: string;
-  readonly context?: QueryContextData;
 }
 
 export interface QueryCommandServices {
@@ -141,7 +125,7 @@ function integerOptionError(option: string, min: number, max: number): CliError 
 }
 
 function toQueryResult(
-  result: QueryResult | SemanticQueryResult | SemanticRuntimeResult | QueryIndexingResult,
+  result: QueryResult | SemanticRuntimeResult,
   project: ProjectContextSnapshot | undefined,
   retrievalMethod: VectorRetrievalMethodId | undefined,
 ): JsonValue {
@@ -153,18 +137,18 @@ function toQueryResult(
         : {};
   // The Backend serves exactly the method the CLI sent; keyword has none.
   const method = retrievalMethod === undefined ? {} : { retrievalMethod };
-  if ("state" in result && result.state === "preparing") {
-    return {
-      state: result.state,
-      ...method,
-      preparationId: result.preparationId,
-      message:
-        ("message" in result ? result.message : undefined) ??
-        "The local model is preparing in the background. Check lore model status, then retry this query.",
-      ...context,
-    };
-  }
-  if ("state" in result && result.state === "indexing") {
+  if ("state" in result) {
+    if (result.state === "preparing") {
+      return {
+        state: result.state,
+        ...method,
+        preparationId: result.preparationId,
+        message:
+          ("message" in result ? result.message : undefined) ??
+          "The local model is preparing in the background. Check lore model status, then retry this query.",
+        ...context,
+      };
+    }
     return {
       state: result.state,
       ...method,
@@ -175,28 +159,24 @@ function toQueryResult(
       ...context,
     };
   }
-  const queryResult = result as QueryResult | AnnotatedSemanticQueryResult;
   return {
-    mode: queryResult.mode,
-    ...(queryResult.mode === "semantic"
+    mode: result.mode,
+    ...(result.mode === "semantic"
       ? {
           ...method,
-          profileId: queryResult.profileId,
-          coverage: queryResult.coverage,
-          ...("indexedPracticeCount" in queryResult &&
-          queryResult.indexedPracticeCount !== undefined &&
-          queryResult.totalPracticeCount !== undefined
+          ranking: result.ranking,
+          profileId: result.profileId,
+          coverage: result.coverage,
+          ...(result.indexedPracticeCount !== undefined && result.totalPracticeCount !== undefined
             ? {
-                indexedPracticeCount: queryResult.indexedPracticeCount,
-                totalPracticeCount: queryResult.totalPracticeCount,
-                ...(queryResult.operationId === undefined
-                  ? {}
-                  : { operationId: queryResult.operationId }),
+                indexedPracticeCount: result.indexedPracticeCount,
+                totalPracticeCount: result.totalPracticeCount,
+                ...(result.operationId === undefined ? {} : { operationId: result.operationId }),
               }
             : {}),
         }
       : {}),
-    results: queryResult.results.map((hit: QueryHit) => ({
+    results: result.results.map((hit: QueryHit) => ({
       practiceId: hit.practiceId,
       title: hit.title,
       stage: hit.stage,
@@ -205,18 +185,18 @@ function toQueryResult(
       severity: hit.severity,
       contentDigest: hit.contentDigest,
     })),
-    ...(queryResult.results.length === 0
+    ...(result.results.length === 0
       ? {
           empty: createEmptyQueryExplanation({
-            mode: queryResult.mode,
-            ...(queryResult.mode === "semantic"
+            mode: result.mode,
+            ...(result.mode === "semantic"
               ? {
-                  coverage: queryResult.coverage,
-                  indexedPracticeCount: queryResult.indexedPracticeCount,
-                  totalPracticeCount: queryResult.totalPracticeCount,
+                  coverage: result.coverage,
+                  indexedPracticeCount: result.indexedPracticeCount,
+                  totalPracticeCount: result.totalPracticeCount,
                 }
               : {}),
-            emptyReason: queryResult.emptyReason,
+            emptyReason: result.emptyReason,
             context: project ?? ("context" in result ? result.context : undefined),
           }),
         }
@@ -274,9 +254,9 @@ function queryRemoteErrorMessage(code: (typeof backendRemoteErrorCodes)[number])
     case "usage.invalid":
       return "The command invocation is invalid.";
     case "query.unavailable":
-      return "Keyword query is unavailable.";
+      return "The keyword index for the combined ranking is unavailable. Retry with --mode multi-view-vector for pure vector results.";
     case "query.failed":
-      return "Keyword query failed.";
+      return "The keyword search for the combined ranking failed. Retry with --mode multi-view-vector for pure vector results.";
     case "semantic.index-not-ready":
       return "Build the semantic index before running a semantic query.";
     case "semantic.index-incompatible":
@@ -301,7 +281,7 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
       {
         longFlag: "--mode",
         description:
-          "Choose semantic relevance with the configured method (default), offline keyword, or single-vector / multi-view-vector for this query only.",
+          "Use the configured semantic method (default), keyword for offline search, or single-vector / multi-view-vector for pure vector search. Complete semantic multi-view results combine vector and keyword rankings.",
         value: { name: "mode", required: true },
         optionRequired: false,
         defaultValue: "semantic",
@@ -412,6 +392,10 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
                 ...request,
                 mode: "semantic",
                 retrievalMethod,
+                ranking:
+                  mode === "semantic" && retrievalMethod === "multi-view-vector"
+                    ? "rrf60"
+                    : "vector",
                 maxWaitMs,
                 minCoveragePercent,
                 ...backendProjectTargetOptions(projectOptions),

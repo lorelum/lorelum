@@ -35,6 +35,7 @@ import { EmbeddingError, embeddingErrorCodes } from "../embedding/errors";
 import type { PreparationDiagnosticContext } from "../embedding/service";
 import type { ModelPreparation, ModelStatus } from "../embedding/dto";
 import type { IndexOperation, IndexOperationErrorCode, IndexStatus } from "../index/model";
+import type { QueryRanking } from "./model";
 import {
   SemanticOperationJournal,
   type SemanticOperationRecord,
@@ -78,13 +79,17 @@ export interface ContentAddressedSemanticPreparingResult {
   readonly context?: QueryContextSummary;
 }
 export interface ContentAddressedSemanticPartialResult extends SemanticQueryResult {
+  readonly ranking: "vector";
   readonly indexedPracticeCount: number;
   readonly totalPracticeCount: number;
   readonly operationId: string;
   readonly context?: QueryContextSummary;
 }
 export type ContentAddressedSemanticQueryResult =
-  | (SemanticQueryResult & { readonly context?: QueryContextSummary })
+  | (SemanticQueryResult & {
+      readonly ranking: QueryRanking;
+      readonly context?: QueryContextSummary;
+    })
   | ContentAddressedSemanticPartialResult
   | ContentAddressedSemanticIndexingResult
   | ContentAddressedSemanticPreparingResult;
@@ -119,6 +124,7 @@ export interface ContentAddressedSemanticModelPreparation {
 }
 
 interface QueryPolicy {
+  readonly ranking: QueryRanking;
   readonly maxWaitMs: number;
   readonly minCoveragePercent: number;
 }
@@ -710,7 +716,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     diagnosticContext?: PreparationDiagnosticContext,
   ): Promise<ContentAddressedSemanticQueryResult> {
     const progress = this.progress(target);
-    const complete = async (): Promise<SemanticQueryResult> => {
+    const complete = async () => {
       const paths = contentSemanticIndexPaths(
         target.cacheRoot,
         target.corpus,
@@ -722,11 +728,15 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
           target.cacheRoot,
           target.execution,
           this.queryEmbedding,
+          policy.ranking,
+          target.targetSlotId,
         );
         const result = await services.query.query(services.root, query);
-        return target.corpus.practices.length === 0
-          ? Object.freeze({ ...result, emptyReason: "corpus-empty" as const })
-          : result;
+        return Object.freeze({
+          ...result,
+          ranking: policy.ranking,
+          ...(target.corpus.practices.length === 0 ? { emptyReason: "corpus-empty" as const } : {}),
+        });
       });
     };
     if ((await progress.status()).state === "ready")
@@ -788,6 +798,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     ) {
       return this.withContext(target, {
         ...partial.result,
+        ranking: "vector",
         indexedPracticeCount: partial.indexedPracticeCount,
         totalPracticeCount: partial.totalPracticeCount,
         operationId: operation.operationId,

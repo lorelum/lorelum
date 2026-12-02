@@ -1,9 +1,11 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 
-/** Wire shape only; controllers validate the method and Engine validates text/limit. */
+/** Wire shape only; controllers validate method/strategy and Engine validates text/limit. */
 export const queryModeSchema = z.enum(["semantic", "keyword"]);
 export type QueryMode = z.infer<typeof queryModeSchema>;
+const queryRankingSchema = z.enum(["rrf60", "vector"]);
+export type QueryRanking = z.infer<typeof queryRankingSchema>;
 const absolutePath = z.string().min(1).refine(isAbsolute, "path must be absolute");
 export const projectSemanticRequestSchema = z
   .strictObject({
@@ -33,6 +35,7 @@ export const queryRequestSchema = z
         ...queryRequestFields,
         mode: z.literal("semantic").optional(),
         retrievalMethod: z.unknown().optional(),
+        ranking: z.unknown().optional(),
       }),
       z.strictObject({
         ...queryRequestFields,
@@ -66,6 +69,7 @@ export const semanticQueryResultSchema = z.strictObject({
   mode: z.literal("semantic"),
   profileId: z.string().regex(/^[a-f0-9]{64}$/),
   coverage: z.enum(["complete", "partial"]),
+  ranking: queryRankingSchema,
   emptyReason: z.literal("corpus-empty").optional(),
   indexedPracticeCount: z.int().nonnegative().optional(),
   totalPracticeCount: z.int().nonnegative().optional(),
