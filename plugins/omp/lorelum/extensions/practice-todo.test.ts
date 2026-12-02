@@ -11,7 +11,7 @@ afterEach(() => {
   for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function harness() {
+function harness(readOnlySession?: string) {
   type Result = { content: { text?: string }[] } | undefined;
   type ResultHandler = (event: ToolResultEvent, ctx: ExtensionContext) => Promise<Result>;
   type RestoreHandler = (event: unknown, ctx: ExtensionContext) => Promise<void>;
@@ -61,6 +61,8 @@ function harness() {
     async ({ request }) => {
       if (request.event !== "reminder-directory" && request.event !== "read-reminder-directory")
         throw new Error("Unexpected bridge request");
+      if (request.event === "reminder-directory" && request.sessionId === readOnlySession)
+        throw new Error("Cannot prepare this session's directory for writing");
       return {
         code: 0,
         stdout: JSON.stringify({ directory: directoryFor(request.sessionId) }),
@@ -333,6 +335,17 @@ test("overlapping appends retain distinct IDs and register a shared marker only 
   await host.restore(host.branch());
   expect(await host.todo({ op: "init" }, "init", ["Continue"])).toBe(
     "Pending Lorelum reminders:\nP1: [get: first]\nP2: [get: shared]\nP3: [get: second]",
+  );
+});
+
+test("rebuilding inherited markers succeeds without a writable fork directory", async () => {
+  const host = harness("fork");
+  const tasks = ["Review [get: first]", "Verify [get: second]"];
+  await host.todo({ op: "init" }, "init", tasks);
+  await host.cancel("P2");
+  await host.restore(host.branch(), "fork");
+  expect(await host.todo({ op: "init" }, "init", tasks)).toBe(
+    "Pending Lorelum reminders:\nP1: [get: first]",
   );
 });
 

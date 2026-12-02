@@ -25,6 +25,23 @@ interface TodoDetails {
   phases: { tasks: { content: string }[] }[];
 }
 
+function alreadyRegistered(
+  reminders: Map<string, Reminder>,
+  action: "query" | "get",
+  question: string,
+  includeClosed: boolean,
+): boolean {
+  for (const item of reminders.values()) {
+    if (
+      (includeClosed || !item.closed) &&
+      (item.action ?? "query") === action &&
+      item.question === question
+    )
+      return true;
+  }
+  return false;
+}
+
 interface RunningLookup {
   id: string;
   directory: string;
@@ -287,23 +304,19 @@ export default function practiceTodo(
         for (const { tasks } of phases) {
           for (const { content } of tasks) {
             if (appended && !appended.has(content)) continue;
-            markers: for (const [, kind, value] of content.matchAll(
-              /\[(query|get):\s*([^\]\r\n]+)\]/g,
-            )) {
+            for (const [, kind, value] of content.matchAll(/\[(query|get):\s*([^\]\r\n]+)\]/g)) {
               const action = kind === "get" ? "get" : "query";
               const question = value.trim();
               if (!question) continue;
-              // Resolve once before assigning IDs so overlapping results see the latest additions.
+              if (alreadyRegistered(reminders, action, question, op === "init")) continue;
               if (!directory) {
                 directory = await locate(ctx, ctx.sessionManager.getSessionId());
                 if (epoch !== generation) return;
+                // Another todo result can register this marker during the directory lookup.
+                if (alreadyRegistered(reminders, action, question, op === "init")) continue;
               }
-              const same = (item: Reminder) =>
-                (item.action ?? "query") === action &&
-                item.question === question &&
-                (op === "init" || !item.closed);
-              for (const item of reminders.values()) if (same(item)) continue markers;
-              if (added.some(([, item]) => same(item))) continue;
+              if (added.some(([, item]) => item.action === action && item.question === question))
+                continue;
               added.push([
                 `P${reminders.size + added.length + 1}`,
                 { action, question, closed: false },
