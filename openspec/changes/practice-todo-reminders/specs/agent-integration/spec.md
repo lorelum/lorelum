@@ -28,6 +28,10 @@ omp 插件 SHALL 从成功的 `todo init` 和 `append` 实际提交的任务登�
 - **WHEN** Agent 关闭一个提醒，切换到另一会话，再切回
 - **THEN** 另一会话 MUST NOT 收到原会话的提醒，原会话的后续更新 SHALL 只附加其仍未关闭的提醒
 
+#### Scenario: 临时会话登记提醒
+- **WHEN** 用户通过 `omp --no-session` 启动临时会话并在原生 todo 中登记查阅
+- **THEN** 插件 SHALL 在本次内存会话内支持重建、绑定查阅和原生审批撤销，MUST NOT 将登记的问题文本写入持久提醒存储
+
 ### Requirement: omp 一次调用执行并消费待查动作
 
 在 omp Bash 工具中，独立的 `lore query <问题> --todo <编号>` 和 `lore get <ID> --todo <编号>` SHALL 在原生审批下执行和消费待查动作，无需第二次模型工具调用。插件 SHALL 在执行前核对当前分支、编号、动作与目标；对终态、未知、执行中或不匹配的编号 MUST NOT 发起检索。未带 `--todo` 的原命令 SHALL 保持现有行为。

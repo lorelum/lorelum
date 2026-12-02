@@ -158,7 +158,8 @@ export function registerLorelum(
     try {
       const sessionId = ctx.sessionManager.getSessionId();
       if (!sessionId) return lookup;
-      const requestedSyntax = requestShellSyntax(input, ctx, api, getShellPath);
+      // Bound calls use omp's embedded shell on both its PTY and headless paths.
+      const requestedSyntax = lookup ? "posix" : requestShellSyntax(input, ctx, api, getShellPath);
       const syntax = typeof requestedSyntax === "string" ? requestedSyntax : await requestedSyntax;
       if (generation !== requestGeneration || shellController.signal.aborted) {
         return (

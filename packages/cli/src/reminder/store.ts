@@ -30,12 +30,17 @@ function missing(error: unknown): boolean {
 export function dismissReminder(
   directory: string,
   record: string,
-  binding: { callId: string; id: string },
+  binding: { callId: string; id: string; sessionId?: string },
 ): "dismissed" | "inactive" {
   const pending = join(directory, `${record}.pending`);
   try {
     const entry = JSON.parse(readFileSync(pending, "utf8"));
-    if (entry.callId !== binding.callId || entry.id !== binding.id) return "inactive";
+    if (
+      entry.callId !== binding.callId ||
+      entry.id !== binding.id ||
+      entry.sessionId !== binding.sessionId
+    )
+      return "inactive";
     renameSync(pending, join(directory, `${record}.json`));
     return "dismissed";
   } catch (error) {

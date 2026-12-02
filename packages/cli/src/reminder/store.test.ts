@@ -30,6 +30,10 @@ test("a dismissal consumes only the prepared record in the selected session", as
     expect(dismissReminder(directory, token, binding)).toBe("inactive");
     expect(JSON.parse(readFileSync(join(directory, `${token}.json`), "utf8"))).toEqual(binding);
     expect(dismissReminder(directory, sibling, binding)).toBe("dismissed");
+    const transient = { ...binding, sessionId: "a" };
+    writeFileSync(join(directory, `${token}.pending`), JSON.stringify(transient));
+    expect(dismissReminder(directory, token, { ...transient, sessionId: "b" })).toBe("inactive");
+    expect(dismissReminder(directory, token, transient)).toBe("dismissed");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

@@ -15,7 +15,7 @@ Lorelum 帮助编码 Agent 在工作过程中找到相关的工程指导。请�
 | ZCode                  | 安装 [Lorelum Plugin](./zcode)。      |
 | Claude Code            | 安装 [Lorelum Plugin](./claude)。     |
 | Cursor                 | 安装 [Lorelum Plugin](./cursor)。     |
-| omp                    | 安装 [Lorelum Plugin](./omp)。       |
+| omp                    | 安装 [Lorelum Plugin](./omp)。如需 todo 提醒，请[检查 CLI](#omp-todo-提醒所需的-cli)。 |
 | 其他能执行命令的 Agent | 使用宿主支持的 Skill 机制或项目指令。 |
 
 ## 宿主功能对比
@@ -81,3 +81,30 @@ Claude Code、Codex、WorkBuddy 和 omp 还会在 compact 后刷新 Main 候选�
 ## 更新
 
 文件安装的 Skill 直接用最新版 `SKILL.md` 替换即可。Plugin 通过宿主的插件机制更新，具体步骤见各自的安装页。
+
+### omp todo 提醒所需的 CLI
+
+marketplace 单独更新 Plugin。omp 使用的 `lore` 可执行文件由它继承的 `PATH` 决定。已发布的 CLI `0.1.0-alpha.7` 支持普通 `query` 和 `get`，但缺少提醒命令。使用该版本时，标记的任务拿不到 P1 等待查编号。[版本说明](https://github.com/lorelum/lorelum/releases/tag/v0.1.0-alpha.7)
+
+在启动 omp 的终端里运行以下两条命令。第一条应显示 `Usage: reminder dismiss <id>`，第二条应返回含 `directory` 字段的 JSON 对象。两项检查都不会改动提醒。
+
+```sh
+lore reminder dismiss --help
+printf '%s\n' '{"event":"read-reminder-directory","sessionId":"lorelum-capability-check"}' | lore hook omp
+```
+
+如果 CLI 由官方安装器安装在默认位置，运行 `lore update --channel prerelease` 检查新版本。发布说明列出 omp 提醒后，运行 `lore update --channel prerelease --apply` 安装，重新执行上面的检查，再启动新的 omp 会话。手动安装的用户请替换整套发行包。[CLI 安装与更新](./installation)
+
+配套版本发布前，可以继续使用普通 `query` 和 `get`。要提前使用提醒，可从**同一份包含该功能的源码**构建 CLI 并安装 Plugin。在 macOS arm64 上安装 Bun 后，从源码根目录运行以下命令。如果该 omp 配置已经使用远程 `lorelum-plugins` marketplace，请先按照 [omp 移除步骤](./omp#移除)卸载原 Plugin 并移除远程 marketplace。
+
+```sh
+bun install --frozen-lockfile
+bun run build:cli
+omp plugin marketplace add "$PWD"
+omp plugin install lorelum@lorelum-plugins
+PATH="$PWD/dist/release/darwin-arm64:$PATH" omp
+```
+
+最后一条命令使本次启动的 omp 使用刚构建的 CLI 及其相邻的原生库。
+
+使用 `omp --no-session` 启动临时会话时，仍可登记提醒、按编号查完，或通过 Bash 审批撤销。Plugin 只在内存中保存提醒的问题文本，会话结束即丢弃。

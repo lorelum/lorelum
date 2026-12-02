@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type {
@@ -19,6 +19,7 @@ import { createBridgeExecutor } from "./subprocess";
 
 const LEGACY_ENTRY = "lorelum.practice-todo";
 const RECORD = "lorelum.reminder-record";
+const MEMORY_CHANGE = "lorelum.reminder-memory-change";
 
 interface TodoDetails {
   op: string;
@@ -44,7 +45,7 @@ function alreadyRegistered(
 
 interface RunningLookup {
   id: string;
-  directory: string;
+  directory: string | undefined;
   reminder: Reminder;
   capture: { directory: string; output: string };
 }
@@ -53,11 +54,25 @@ function removeCapture(directory: string): void {
   rmSync(directory, { recursive: true, force: true });
 }
 
-// Use a literal operand without shell expansion or command chaining.
+// Identify one shell word without evaluating it. Only the registered literal is
+// ever copied into the approved command.
 const lookupPrefix =
-  /^(lore(?:\.cmd)?)[ \t]+(query|get)[ \t]+("([^"“”„‟\r\n\\`$%!]+)"|([a-zA-Z0-9_][\w.-]*))(?=[ \t]|$)/;
+  /^(lore(?:\.cmd)?)[ \t]+(query|get)[ \t]+((?:'[^'\r\n]*'|"(?:\\[^\r\n]|[^"\\\r\n])*"|\\[^\r\n]|[^'"\s\\])+)(?=[ \t]|$)/;
 const reminderSuffix = /^[ \t]+--todo[ \t]+(P[1-9]\d*)$/;
 const dismissCommand = /^lore(?:\.cmd)?[ \t]+reminder[ \t]+dismiss[ \t]+(P[1-9]\d*)$/;
+
+function quoteLiteral(value: string): string {
+  return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function matchesLiteral(word: string, value: string): boolean {
+  if (/^[\w.-]+$/.test(word)) return word === value;
+  if (word.startsWith('"') && word.endsWith('"')) {
+    const text = word.slice(1, -1);
+    return text === value || text.replace(/\\(["\\$`])/g, "$1") === value;
+  }
+  return word === quoteLiteral(value) || word === `'${value.replaceAll("'", `'"'"'`)}'`;
+}
 
 function hasDismissalReceipt(
   result: { isError: boolean; content: readonly { type: string; text?: string }[] },
@@ -69,7 +84,9 @@ function hasDismissalReceipt(
     result.content.some((part) => {
       if (part.type !== "text" || !part.text) return false;
       try {
-        const receipt = JSON.parse(part.text);
+        // CLI JSON is one line. Headless omp can append its PTY notice to the same text block.
+        const end = part.text.indexOf("\n");
+        const receipt = JSON.parse(end < 0 ? part.text : part.text.slice(0, end));
         return (
           receipt?.ok === true &&
           receipt.command === "reminder.dismiss" &&
@@ -119,6 +136,7 @@ export default function practiceTodo(
   let ready = Promise.resolve();
   const directories = new Map<string, Promise<string>>();
   const dismissals = new Map<string, { id: string; directory: string; record: ReminderRecord }>();
+  const temporaryDismissals = new Map<string, string>();
   const running = new Map<string, RunningLookup>();
 
   function locate(
@@ -150,14 +168,22 @@ export default function practiceTodo(
       for (const [id, reminder] of change.added) target.set(id, reminder);
     } else {
       const reminder = target.get(change.id);
-      if (reminder) reminder.closed = true;
+      if (reminder) target.set(change.id, { ...reminder, closed: true });
     }
   }
 
-  function save(ctx: ExtensionContext, directory: string, change: ReminderChange): void {
-    const record = { sessionId: ctx.sessionManager.getSessionId(), key: crypto.randomUUID() };
-    writeReminderFile(directory, `${record.key}.json`, change);
-    api.appendEntry(RECORD, record);
+  function save(
+    ctx: ExtensionContext,
+    directory: string | undefined,
+    change: ReminderChange,
+  ): void {
+    if (directory) {
+      const record = { sessionId: ctx.sessionManager.getSessionId(), key: crypto.randomUUID() };
+      writeReminderFile(directory, `${record.key}.json`, change);
+      api.appendEntry(RECORD, record);
+    } else {
+      api.appendEntry(MEMORY_CHANGE, change);
+    }
     apply(reminders, change);
   }
 
@@ -184,7 +210,9 @@ export default function practiceTodo(
     const inherited = new Map<string, Reminder>();
     const unconfirmed = new Map<string, ReminderRecord>();
     async function replay(record: ReminderRecord): Promise<void> {
-      const directory = await locate(ctx, record.sessionId, "read-reminder-directory");
+      const directory =
+        temporaryDismissals.get(record.key) ??
+        (await locate(ctx, record.sessionId, "read-reminder-directory"));
       if (epoch !== generation) return;
       const change = readReminderRecord(directory, record);
       if (change) apply(inherited, change);
@@ -206,7 +234,9 @@ export default function practiceTodo(
           }
         }
         if (entry.type !== "custom") continue;
-        if (entry.customType === LEGACY_ENTRY && Array.isArray(entry.data)) {
+        if (entry.customType === MEMORY_CHANGE) {
+          apply(inherited, entry.data as ReminderChange);
+        } else if (entry.customType === LEGACY_ENTRY && Array.isArray(entry.data)) {
           inherited.clear();
           for (const [id, reminder] of entry.data as [string, Reminder][]) {
             inherited.set(id, { ...reminder });
@@ -238,6 +268,8 @@ export default function practiceTodo(
   api.on("session_shutdown", () => {
     generation++;
     clearRunning(true);
+    for (const directory of temporaryDismissals.values()) removeCapture(directory);
+    temporaryDismissals.clear();
   });
 
   api.on("tool_result", async (event, ctx) => {
@@ -309,7 +341,7 @@ export default function practiceTodo(
               const question = value.trim();
               if (!question) continue;
               if (alreadyRegistered(reminders, action, question, op === "init")) continue;
-              if (!directory) {
+              if (!directory && ctx.sessionManager.getSessionFile()) {
                 directory = await locate(ctx, ctx.sessionManager.getSessionId());
                 if (epoch !== generation) return;
                 // Another todo result can register this marker during the directory lookup.
@@ -324,7 +356,7 @@ export default function practiceTodo(
             }
           }
         }
-        if (directory && added.length) save(ctx, directory, { added });
+        if (added.length) save(ctx, directory, { added });
       } else if (op !== "start" && op !== "done") {
         return;
       }
@@ -349,7 +381,14 @@ export default function practiceTodo(
     const command = event.input.command.trim();
     const dismiss = dismissCommand.exec(command);
     const match = lookupPrefix.exec(command);
-    if (!dismiss && !match) return;
+    if (!dismiss && !match) {
+      if (
+        /^lore(?:\.cmd)?[ \t]+(?:query|get)[ \t]/.test(command) &&
+        /[ \t]--todo[ \t]+P[1-9]\d*$/.test(command)
+      )
+        return { block: true, reason: "Quote the entire literal target before --todo ID." };
+      return;
+    }
     const suffix = match ? command.slice(match[0].length) : "";
     if (!dismiss && !/(?:^|[ \t])--todo(?:[ \t=]|$)/.test(suffix)) return;
     const id = dismiss?.[1] ?? reminderSuffix.exec(suffix)?.[1];
@@ -370,12 +409,10 @@ export default function practiceTodo(
           };
         }
         if (match) {
-          const [, , action, , quoted, bare] = match;
-          const target = quoted ?? bare;
+          const [, , action, word] = match;
           if (
             action !== (reminder.action ?? "query") ||
-            target !== reminder.question ||
-            target.startsWith("-")
+            !matchesLiteral(word!, reminder.question)
           ) {
             return {
               block: true,
@@ -385,16 +422,17 @@ export default function practiceTodo(
         }
         if (
           event.input.async === true ||
-          event.input.pty === true ||
           event.input.name ||
           event.input.ready != null ||
           event.input.notify != null
         ) {
           return { block: true, reason: `Run Lorelum reminder ${id} as a foreground Bash call.` };
         }
-        const directory = await locate(ctx, ctx.sessionManager.getSessionId());
+        let directory = ctx.sessionManager.getSessionFile()
+          ? await locate(ctx, ctx.sessionManager.getSessionId())
+          : undefined;
         if (epoch !== generation) return { block: true, reason: "The reminder branch changed." };
-        if (reminder.closed) {
+        if (reminders.get(id)?.closed) {
           return {
             block: true,
             reason: `Lorelum reminder ${id} is settled in this branch. No lookup ran.`,
@@ -418,12 +456,18 @@ export default function practiceTodo(
         if (!match) {
           const sessionId = ctx.sessionManager.getSessionId();
           const callId = event.toolCallId;
+          const temporary = !directory;
           const record = {
             sessionId,
             key: crypto.randomUUID(),
             dismissal: true as const,
             binding: { id, callId },
           };
+          if (!directory) {
+            directory = join(tmpdir(), `lore-dismiss-${record.key}`);
+            mkdirSync(directory, { mode: 0o700 });
+            temporaryDismissals.set(record.key, directory);
+          }
           dismissals.set(callId, { id, directory, record });
           try {
             // Persist the reference before permitting the CLI to commit its outcome.
@@ -432,7 +476,10 @@ export default function practiceTodo(
             if (epoch !== generation || !dismissals.has(callId)) {
               return { block: true, reason: "The reminder branch changed." };
             }
-            writeReminderFile(directory, `${record.key}.pending`, record.binding);
+            writeReminderFile(directory, `${record.key}.pending`, {
+              ...record.binding,
+              ...(temporary && { sessionId }),
+            });
           } catch {
             dismissals.delete(callId);
             return {
@@ -443,16 +490,19 @@ export default function practiceTodo(
           return {
             input: {
               ...event.input,
-              command: `LORELUM_REMINDER_RECORD=${record.key} ${command} --json`,
+              pty: true,
+              command: `LORELUM_REMINDER_RECORD=${temporary ? "temp-" : ""}${record.key} ${command} --json`,
             },
           };
         }
-        const [, executable, action, literal] = match;
+        const [, executable, action] = match;
         const capture = mkdtempSync(join(tmpdir(), "lore-lookup-"));
         const output = join(capture, "result.json");
-        // Foreground omp Bash uses its POSIX shell, including on Windows.
         const path = process.platform === "win32" ? output.replaceAll("\\", "/") : output;
-        const quotedPath = `'${path.replaceAll("'", "'\\''")}'`;
+        // Omp 19.1 auto-backgrounds even async:false. PTY mode waits for exit
+        // in the embedded POSIX shell, including its headless fallback.
+        // Keep question text out of Windows .cmd argv (which cmd reparses).
+        const target = quoteLiteral(reminder.question);
         running.set(event.toolCallId, {
           id,
           reminder,
@@ -462,7 +512,8 @@ export default function practiceTodo(
         return {
           input: {
             ...event.input,
-            command: `${executable} ${action} ${literal} --json > ${quotedPath}`,
+            pty: true,
+            command: `printf '%s' ${target} | ${executable} ${action} --json --omp-reminder-stdin > ${quoteLiteral(path)}`,
           },
         };
       })

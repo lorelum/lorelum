@@ -11,7 +11,7 @@ afterEach(() => {
   for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-function harness(readOnlySession?: string) {
+function harness(readOnlySession?: string, persistent = true) {
   type Result = { content: { text?: string }[] } | undefined;
   type ResultHandler = (event: ToolResultEvent, ctx: ExtensionContext) => Promise<Result>;
   type RestoreHandler = (event: unknown, ctx: ExtensionContext) => Promise<void>;
@@ -38,6 +38,7 @@ function harness(readOnlySession?: string) {
     cwd: process.cwd(),
     sessionManager: {
       getSessionId: () => sessionId,
+      getSessionFile: () => (persistent ? `${sessionId}.jsonl` : undefined),
       getBranch: () => branch,
       ensureOnDisk: async () => {},
     },
@@ -120,11 +121,11 @@ function harness(readOnlySession?: string) {
           type: "text" as const,
           text: isError
             ? "Denied"
-            : JSON.stringify({
+            : `${JSON.stringify({
                 ok: true,
                 command: "reminder.dismiss",
                 data: { id, state: "dismissed" },
-              }),
+              })}\n\npty requested but unavailable in this environment; ran without a terminal`,
         },
       ];
       await onResult({
@@ -161,6 +162,29 @@ function harness(readOnlySession?: string) {
     },
   };
 }
+
+test("in-memory sessions register, rebuild and settle without a Lorelum session directory", async () => {
+  const host = harness("test-session", false);
+  const tasks = ["Design [get: first.practice]", "Review [get: second.practice]"];
+  const pending =
+    "Pending Lorelum reminders:\nP1: [get: first.practice]\nP2: [get: second.practice]";
+  expect(await host.todo({ op: "init" }, "init", tasks)).toBe(pending);
+  const common = host.branch();
+  const command = (await host.lookup("lore get first.practice --todo P1"))?.input
+    ?.command as string;
+  const result = {
+    command: "get",
+    ok: true,
+    data: { practice: { id: "first.practice", body: "Read." } },
+  };
+  expect((await host.finishLookup(command, result))?.at(-1)).toBe("Lorelum reminder P1 completed.");
+  await host.restore(host.branch());
+  expect(await host.todo({ op: "init" }, "init", ["Continue"])).toBe(
+    "Pending Lorelum reminders:\nP2: [get: second.practice]",
+  );
+  await host.restore(common);
+  expect(await host.todo({ op: "init" }, "init", ["Continue"])).toBe(pending);
+});
 
 test("a flat init survives replacement even with an empty phased list", async () => {
   const { todo } = harness();
@@ -411,4 +435,29 @@ test("a commit without a host receipt still closes the ID on the prepared branch
   expect(await host.todo({ op: "init" }, "init", ["Continue"])).toBe(
     "Pending Lorelum reminders:\nP1: [get: first]",
   );
+});
+
+test("bound lookups quote the registered literal and require an exit in the same Bash call", async () => {
+  const host = harness();
+  const question = 'At 90% or %PATH%, what about O\'Brien, "$HOME", C:\\tmp, `x` and $(x)?';
+  await host.todo({ op: "init" }, "init", [`Check [query: ${question}]`]);
+  const word = `"${question.replaceAll('"', '\\"')}"`;
+  expect(await host.lookup(`lore query ${word}`)).toBeUndefined();
+  expect(await host.lookup('lore query "What does --todo P1 do?"')).toBeUndefined();
+  expect(await host.lookup(`lore query ${word} --todo P1 && echo other`)).toMatchObject({
+    block: true,
+  });
+  expect(await host.lookup('lore query "At 91%" --todo P1')).toMatchObject({ block: true });
+  const prepared = await host.lookup(`lore.cmd query ${word} --todo P1`);
+  expect(prepared?.input?.pty).toBe(true);
+  const command = prepared?.input?.command as string;
+  expect(command).toStartWith(
+    `printf '%s' '${question.replaceAll("'", "'\\''")}' | lore.cmd query --json --omp-reminder-stdin > `,
+  );
+  const result = await host.finishLookup(command, {
+    command: "query",
+    ok: true,
+    data: { results: [{}] },
+  });
+  expect(result?.at(-1)).toBe("Lorelum reminder P1 completed.");
 });

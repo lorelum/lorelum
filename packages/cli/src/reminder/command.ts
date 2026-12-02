@@ -1,4 +1,6 @@
 import { sessionRefSchema } from "@lorelum/backend/client";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type { CommandDefinition } from "../registry.js";
 import { CliError, frameworkErrorCodes, invalidInvocationError } from "../runtime/errors.js";
 import { dismissReminder, ompReminderDirectory, reminderId, reminderRecordId } from "./store.js";
@@ -20,7 +22,9 @@ export function createDismissReminderCommand(): CommandDefinition {
     async handler({ positionals: [id] }) {
       if (!id || !reminderId.test(id))
         throw invalidInvocationError("Expected a reminder ID such as P1.");
-      const record = process.env.LORELUM_REMINDER_RECORD;
+      const scope = process.env.LORELUM_REMINDER_RECORD ?? "";
+      const temporary = scope.startsWith("temp-");
+      const record = temporary ? scope.slice(5) : scope;
       const session = sessionRefSchema.safeParse({
         hostKey: "omp",
         sessionId: process.env.PI_SESSION_ID,
@@ -34,8 +38,14 @@ export function createDismissReminderCommand(): CommandDefinition {
       }
       let state: ReturnType<typeof dismissReminder>;
       try {
-        const directory = await ompReminderDirectory(session.data, "read");
-        state = dismissReminder(directory, record, { callId, id });
+        const directory = temporary
+          ? join(tmpdir(), `lore-dismiss-${record}`)
+          : await ompReminderDirectory(session.data, "read");
+        state = dismissReminder(directory, record, {
+          callId,
+          id,
+          ...(temporary && { sessionId: session.data.sessionId }),
+        });
       } catch (cause) {
         throw new CliError(
           "reminder.write-failed",
