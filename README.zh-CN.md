@@ -142,7 +142,7 @@ lore get <practice-id>
 
 ## 选择或创建 Knowledge Pack
 
-查看官方 Registry 现在提供哪些 Pack，以及每个 Pack 的最新版本：
+在[官方 Knowledge Pack 目录](https://github.com/lorelum/lorelum-packs)查看各个 Pack 适用的场景。若只想在终端列出包名和各自的最新版本，运行：
 
 ```sh
 lore registry packs official

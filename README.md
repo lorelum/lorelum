@@ -146,7 +146,7 @@ See [Agent integration and the host capability comparison](https://lorelum.com/e
 
 ## Choose or create a Knowledge Pack
 
-Browse the official Registry for its current Pack names and latest versions:
+Use the [official Knowledge Pack catalog](https://github.com/lorelum/lorelum-packs) to see what each Pack covers. To list just the Pack names and their latest versions in the terminal:
 
 ```sh
 lore registry packs official
