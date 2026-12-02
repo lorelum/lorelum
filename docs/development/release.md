@@ -6,6 +6,15 @@ Silicon, Linux x64, and Windows x64 archives before it creates a **draft** GitHu
 Publishing, checksums, and the supported installer smoke are separate gates; do not describe a
 queued run, an Actions artifact, or an unpublished draft as released or installable.
 
+## Pack Store beta cutover
+
+> [!IMPORTANT]
+> The last transition alpha is the offline migration tool for anyone upgrading directly from v1. Do not remove v1 support from that alpha or tell users to run `pack migrate` with the beta.
+
+- **Transition alpha release notes:** tell v1 users that ordinary updates still work, that `pack migrate` is optional until beta, and that migration changes saved `packRoot` paths. Include the command for a non-default Store.
+- **Last transition alpha:** record the actual installable CLI tag and archive link in the release notes. Exercise that artifact on a populated v1 Store: run `lore --store-root <path> pack migrate --json`, check `data.layoutVersion == 2`, then open a resource using the `packRoot` returned by `lore pack list <name>`. Keep the artifact available.
+- **First beta:** remove v1 layout/name decoding, `p-` key generation, the migration/recovery code specific to that layout, and `pack migrate` from CLI registration and help. Keep ordinary transaction recovery and support for Pack names that _literally_ start with `p-`. Exercise a migrated Store and a new Store; opening an unsupported layout must not rewrite it. Link the last transition alpha from both README notices and the beta release notes so users who skipped it can still convert their Store.
+
 ## Version preparation and review
 
 Select only the artifacts in the candidate, using independent SemVer values without a leading `v`.

@@ -54,7 +54,7 @@ export async function verifyGetAndQueryScenario(
   // the comparison; a non-locator value fails realpath outright.
   assert.equal(
     await realpath(String(source.packRoot)),
-    await realpath(join(fixture.storageRoot, "packs", "p-integration-pack", "current")),
+    await realpath(join(fixture.storageRoot, "packs", "integration-pack", "current")),
   );
 
   const keyword = await runQuery(compiledBinary, "retrieval OR", fixture.storageRoot, 3);

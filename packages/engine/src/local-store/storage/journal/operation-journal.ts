@@ -1,5 +1,6 @@
 import { mkdir, readFile, readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { ManifestError } from "../errors";
 import {
@@ -10,7 +11,7 @@ import {
 
 export const OPERATIONS_DIRECTORY_NAME = "operations";
 
-export type OperationType = "install" | "upgrade" | "uninstall" | "reindex";
+export type OperationType = "install" | "upgrade" | "uninstall" | "reindex" | "migrate-layout";
 
 /**
  * One manifest-mutating operation's recovery record (ADR 0007 §8). The two
@@ -46,7 +47,13 @@ function isNonNegativeInteger(value: unknown): value is number {
 }
 
 const OPERATION_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const OPERATION_TYPES: readonly OperationType[] = ["install", "upgrade", "uninstall", "reindex"];
+const OPERATION_TYPES: readonly OperationType[] = [
+  "install",
+  "upgrade",
+  "uninstall",
+  "reindex",
+  "migrate-layout",
+];
 
 /** Validate and freeze a journal record read from disk before anyone trusts it. */
 export function parseOperationJournalRecord(text: string, path: string): OperationJournalRecord {
@@ -75,8 +82,35 @@ export function parseOperationJournalRecord(text: string, path: string): Operati
   }
   // The recovery payloads must be valid manifests; a corrupt preimage or
   // target image is an unrecoverable journal, not a recoverable one.
-  parseManifest(value.oldManifest, path);
-  parseManifest(value.targetManifest, path);
+  const before = parseManifest(value.oldManifest, path);
+  const after = parseManifest(value.targetManifest, path);
+  if (
+    before.generation !== value.oldGeneration ||
+    before.effectiveRevision !== value.oldEffectiveRevision ||
+    after.generation !== value.targetGeneration ||
+    after.effectiveRevision !== value.targetEffectiveRevision
+  ) {
+    throw new ManifestError(path, "journal tuples differ from their manifests");
+  }
+  if (value.operationType === "migrate-layout") {
+    // Both images have already proved their version-specific name/key mapping.
+    // Nothing besides layout, keys, and generation may change in this operation.
+    if (
+      before.schemaVersion !== 1 ||
+      after.schemaVersion !== 2 ||
+      after.generation !== before.generation + 1 ||
+      before.effectiveRevision !== after.effectiveRevision ||
+      before.packs.length !== after.packs.length ||
+      !before.packs.every((entry, i) => {
+        const target = after.packs[i]!;
+        return isDeepStrictEqual({ ...entry, storageKey: target.storageKey }, target);
+      })
+    ) {
+      throw new ManifestError(path, "invalid layout migration images");
+    }
+  } else if (before.schemaVersion !== after.schemaVersion) {
+    throw new ManifestError(path, "ordinary journal cannot change Store layout");
+  }
   return Object.freeze({
     operationId: value.operationId,
     operationType: value.operationType as OperationType,
@@ -138,7 +172,11 @@ export async function readOperationJournal(
   } catch (error) {
     throw new ManifestError(path, "journal record cannot be read", error);
   }
-  return parseOperationJournalRecord(text, path);
+  const record = parseOperationJournalRecord(text, path);
+  if (record.operationId !== operationId) {
+    throw new ManifestError(path, "journal identity differs from its filename");
+  }
+  return record;
 }
 
 /** List persisted journal operation ids, oldest first. */
@@ -158,6 +196,33 @@ export async function listOperationJournals(rootPath: string): Promise<readonly 
     .filter((operationId) => OPERATION_ID_PATTERN.test(operationId))
     .sort();
   return operationIds;
+}
+
+/**
+ * The manual SQLite baseline predates the current journal protocol and its
+ * reset historically discards uninterpretable legacy records. A recognizable
+ * layout/future operation, however, may own the only copy of a Pack in a slot.
+ */
+export async function assertLegacyJournalsReplaceable(rootPath: string): Promise<void> {
+  for (const id of await listOperationJournals(rootPath)) {
+    const path = operationJournalPath(rootPath, id);
+    // eslint-disable-next-line no-await-in-loop -- check each record before destructive reset
+    const text = await readFile(path, "utf8");
+    let header: unknown;
+    try {
+      header = JSON.parse(text);
+    } catch {
+      continue;
+    }
+    if (!isRecord(header) || !("operationType" in header)) continue;
+    const record = parseOperationJournalRecord(text, path);
+    if (record.operationType === "migrate-layout") {
+      throw new ManifestError(
+        path,
+        `cannot reset ${rootPath}: pending Pack layout migration ${id}`,
+      );
+    }
+  }
 }
 
 /** Remove a journal record once the operation has converged (or rolled back). */

@@ -18,6 +18,11 @@
 
 > **Public alpha.** Prebuilt archives are available for macOS on Apple Silicon, Linux x64, and Windows x64. macOS is Lorelum's priority platform and the most thoroughly validated release target. Linux and Windows are best-effort: compatibility and performance across all distributions, system builds, hardware, and local security policies are not guaranteed. CLI contracts, Pack formats, and indexes may change between releases; automatic migration is not guaranteed.
 
+> [!IMPORTANT]
+> **Before upgrading to the first beta: migrate each alpha v1 Pack Store.** The beta removes the `p-<name>` directory layout and the alpha-only `pack migrate` command. With an alpha CLI that provides the command, run `lore pack migrate` (or `lore --store-root <path> pack migrate` for another Store). Read `packRoot` again with `lore pack list <name>` before using saved resource paths. Ordinary Pack updates on alpha do **not** require migration.
+>
+> **Preparing a release?** Follow the [Pack Store beta cutover checklist](./docs/development/release.md#pack-store-beta-cutover) before publishing the last transition alpha or first beta.
+
 > **Give your Agent this prompt.**
 >
 > ```text
@@ -103,6 +108,8 @@ Use the platform-specific commands and support guidance in [Installation](https:
 lore pack install agentic-coding
 ```
 
+To choose a different Pack or check available versions, browse the [official Knowledge Pack catalog](https://github.com/lorelum/lorelum-packs).
+
 Installation saves the Pack and starts the required semantic index work. The response's `data.indexSync` indicates whether that work is ready, pending, or failed. Pack installation is preserved if indexing fails.
 
 ### 3. Retrieve and read
@@ -139,14 +146,13 @@ See [Agent integration and the host capability comparison](https://lorelum.com/e
 
 ## Choose or create a Knowledge Pack
 
-| Official Pack | Version | Focus |
-| --- | --- | --- |
-| `agentic-coding` | `0.5.1` | 34 step-style decision procedures for planning, implementation, evidence, recovery, and delivery |
-| `pack-creator` | `0.2.0` | 27 Practices for project-local Packs, authoring, evaluation, and Registry releases |
-| `react-web-craft` | `0.1.0` | React web application design and performance: component state, async data flow, loading, rendering, and composition |
-| `issue-pr-etiquette` | `0.1.0` | Evidence-grounded single-problem Issues, single-scope PRs, review communication, and honest AI-assistance disclosure |
+Use the [official Knowledge Pack catalog](https://github.com/lorelum/lorelum-packs) to see what each Pack covers. To list just the Pack names and their latest versions in the terminal:
 
-Browse what you have installed:
+```sh
+lore registry packs official
+```
+
+To inspect a different Registry, replace `official` with its alias or remote locator. To see what is installed locally instead:
 
 ```sh
 lore pack list --details
@@ -172,7 +178,7 @@ severity: warn
 Match verification to the change and risk. For copy-only edits, keep unrelated API and storage behavior outside the verification scope.
 ```
 
-Keep each Practice independently understandable: an agent may retrieve it without reading the rest of the Pack. Follow [Create a Pack](https://lorelum.com/en/docs/create-pack) for a complete, valid example, or explore the [official Pack repository](https://github.com/lorelum/lorelum-packs).
+Keep each Practice independently understandable: an agent may retrieve it without reading the rest of the Pack. Follow [Create a Pack](https://lorelum.com/en/docs/create-pack) for a complete, valid example.
 
 ## Responsibilities and limits
 

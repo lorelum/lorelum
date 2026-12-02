@@ -48,7 +48,7 @@ When omitted, the Store remains `~/.lorelum`. A relative path is resolved from t
 
 ### Normal development workflow
 
-All commands in this section start in the **target worktree**. The normal source path is the current worktree's TypeScript entrypoint, `bun packages/cli/src/main.ts ...`. `lore-dev` is an optional human shortcut for that same command; it is not a requirement for Agents or automation. The globally installed `lore` remains a stable command for the primary checkout and is not a worktree-validation tool. `lore --version` reports the CLI envelope protocol (`2`), Backend protocol (`4`), and this entrypoint's build provenance without connecting to the Backend.
+All commands in this section start in the **target worktree**. The normal source path is the current worktree's TypeScript entrypoint, `bun packages/cli/src/main.ts ...`. `lore-dev` is an optional human shortcut for that same command. The globally installed `lore` remains a stable command for the primary checkout. `lore --version` reports the CLI envelope protocol (`2`), Backend protocol (`5`), and this entrypoint's build provenance without connecting to the Backend.
 
 If you need a **compiled CLI that can load the model or run semantic operations**, use `bun run build:cli`. Its output is the entire `dist/release/<target>/` directory: the CLI and its matching `native/<target>/` runtime must stay together, including when a dev build is copied into a version-store. `build:cli-only` creates only `dist/lore` for checks that do not need embedding. `build:release-staging` remains a compatibility alias for the complete local build; it neither creates a release archive nor publishes anything.
 
@@ -75,7 +75,7 @@ bun packages/cli/src/main.ts --store-root "$(git rev-parse --path-format=absolut
 
 The query's separate cache may still need indexing even if Pack installation reported `indexSync: ready`. If the first query reports preparation/indexing or `embedding.busy` while that work is running, follow its operation or trace, wait for the accepted work to finish, and retry the same query. Do not treat Backend ready or an accepted indexing operation as completed retrieval, switch to keyword, or reload the model merely to bypass a busy encoder.
 
-The Backend and model are user-level resources. Ordinary start and query reuse any running Backend with a compatible internal protocol, even when another build started it; they do not switch or restart it. `backend start --current-build` is the explicit worktree-validation path: it uses guarded handoff before switching to this build. If it returns `state: deferred`, the command exits `1`; leave active work alone and retry manually after it completes. Deferred reasons reflect admitted requests, background model/index work, valid task leases, or unknown activity—not a loaded model or another Agent merely being present. Protocol 4 guards in-flight requests; protocol 3 retains its older activity/lease-only guard. The explicit Store root selects Pack base data, while `--cache-root` selects derived query artifacts. Stop a test Backend with `bun packages/cli/src/main.ts backend stop` when the check is complete.
+The Backend and model are user-level resources. Ordinary start and query reuse any running Backend with a compatible internal protocol, even when another build started it. `backend start --current-build` is the explicit worktree-validation path. It uses guarded handoff before switching to this build. If it returns `state: deferred`, the command exits `1`. Leave active work alone and retry manually after it completes. Deferred reasons reflect admitted requests, background model/index work, valid task leases, or unknown activity. Protocols 4 and 5 guard in-flight requests. Protocol 3 uses the older activity/lease check. The explicit Store root selects Pack base data, while `--cache-root` selects derived query artifacts. Stop a test Backend with `bun packages/cli/src/main.ts backend stop` when the check is complete.
 
 ### Source entrypoint and human helper
 
@@ -113,7 +113,7 @@ The function anchors the source entrypoint to the current worktree while leaving
 ```zsh
 lore-dev query "responsibility boundary" --top-k 2
 lore-dev --store-root "$(git rev-parse --path-format=absolute --git-path lorelum/store)" \
-  pack install pack-creator@0.2.0
+  pack install pack-creator
 ```
 
 The `ld` alias above is optional and specific to the zsh example.
@@ -141,7 +141,7 @@ bun run build:cli &&
 ./dist/release/darwin-arm64/lore model load
 ```
 
-The example path is for macOS arm64; use `dist/release/linux-x64/lore` on Linux x64 or `dist/release/win32-x64/lore.exe` on Windows x64. These commands use the user-level Backend and model. Ordinary `backend start` may reuse another build when protocol 4 matches; use `--current-build` to ensure the compiled CLI is running its own Backend code. A deferred result exits `1` and leaves the existing instance running. A successful `model load` proves the compiled CLI can reach its matching native runtime; then run the relevant semantic query or index command against an isolated Store to verify the behavior under test.
+The example path is for macOS arm64. Use `dist/release/linux-x64/lore` on Linux x64 or `dist/release/win32-x64/lore.exe` on Windows x64. These commands use the user-level Backend and model. Ordinary `backend start` may reuse another build when protocol 5 matches. Use `--current-build` to ensure the compiled CLI is running its own Backend code. A deferred result exits `1` and leaves the existing instance running. A successful `model load` proves the compiled CLI can reach its matching native runtime. Then run the relevant semantic query or index command against an isolated Store to verify the behavior under test.
 
 `build:cli` and the compatibility alias `build:release-staging` invoke the same build: native candidate, compiled CLI, and verified adjacent native artifact in an unpacked directory. Neither publishes or creates a release archive; `build:release` is for archive/package validation. If a separate dev version-store is used, copy the **whole target directory**; any link to its executable must resolve inside that directory, with `native/<target>/` still adjacent. Copying only `dist/lore` or only the staged executable cannot support embedding; clearing or re-downloading the model does not supply the missing native runtime. Do not use a global `lore` or a binary built from a different worktree to validate current source changes.
 

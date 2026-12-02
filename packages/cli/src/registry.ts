@@ -17,7 +17,10 @@ import {
 } from "@lorelum/engine";
 import { frameworkErrorCodes, invalidInvocationError } from "./runtime/errors.js";
 import { logLevels } from "./runtime/logger.js";
-import { createInstallCommand, createUpdateCommand } from "./install/install-command.js";
+import { createInstallCommand } from "./install/install-command.js";
+import { createOutdatedCommand } from "./install/outdated-command.js";
+import { createUpdateCommand } from "./install/update-command.js";
+import { createPackMigrateCommand } from "./install/migrate-command.js";
 import { createGetCommand } from "./get/get-command.js";
 import { defaultPracticeHints } from "./practice-hints/backend.js";
 import { createQueryCommand } from "./query/query-command.js";
@@ -79,6 +82,7 @@ export interface CommandOption {
 export interface PositionalArgument {
   readonly name: string;
   readonly required: boolean;
+  readonly variadic?: true;
   readonly values?: readonly string[];
 }
 
@@ -256,6 +260,7 @@ const positionalDescriptionSchema: JsonSchema = {
   properties: {
     name: stringSchema,
     required: { type: "boolean" },
+    variadic: { const: true },
     values: { type: "array", items: stringSchema },
   },
 };
@@ -381,6 +386,8 @@ export const commandRegistry = snapshotCommandDefinitions([
   discoveryCommandDefinition,
   createInstallCommand(sharedInstallServices),
   createUpdateCommand(sharedInstallServices),
+  createOutdatedCommand(sharedInstallServices),
+  createPackMigrateCommand(sharedInstallServices),
   createCliUpdateCommand(),
   ...createRegistryCommands(),
   createDismissReminderCommand(),
@@ -612,6 +619,13 @@ function assertFrameworkMetadata(definition: CommandDefinition): void {
   ) {
     throw new Error(`Command "${definition.name}" declares duplicate positional names.`);
   }
+  if (
+    definition.positionals.some(
+      (arg, index) => arg.variadic && index !== definition.positionals.length - 1,
+    )
+  ) {
+    throw new Error(`Command "${definition.name}" may only repeat its final positional.`);
+  }
   for (const option of definition.options) {
     if (!/^--[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(option.longFlag)) {
       throw new Error(`Command "${definition.name}" declares invalid long option flag.`);
@@ -738,10 +752,14 @@ function deepFreeze<T>(value: T): T {
   return Object.freeze(value);
 }
 
+export function positionalDeclaration(positional: PositionalArgument): string {
+  const name = positional.name + (positional.variadic ? "..." : "");
+  return positional.required ? `<${name}>` : `[${name}]`;
+}
+
 function commandUsage(definition: CommandDefinition): string {
-  const command = definition.name.replaceAll(".", " ");
-  const positionals = definition.positionals.map((positional) =>
-    positional.required ? `<${positional.name}>` : `[${positional.name}]`,
-  );
-  return [command, ...positionals].join(" ");
+  return [
+    definition.name.replaceAll(".", " "),
+    ...definition.positionals.map(positionalDeclaration),
+  ].join(" ");
 }

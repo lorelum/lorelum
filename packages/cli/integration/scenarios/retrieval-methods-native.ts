@@ -25,6 +25,7 @@ export async function verifyRetrievalMethodsNativeScenario(environment: NativeSm
   );
   assert.equal(multiQuery.coverage, "complete");
   assert.equal(multiQuery.retrievalMethod, "multi-view-vector");
+  assert.equal(multiQuery.ranking, "rrf60");
   assert.equal(typeof multiQuery.profileId, "string");
   const multiStatus = expectOk(
     "default multi-view-vector index",
@@ -54,6 +55,7 @@ export async function verifyRetrievalMethodsNativeScenario(environment: NativeSm
   );
   assert.equal(temporaryQuery.mode, "semantic");
   assert.equal(temporaryQuery.retrievalMethod, "single-vector");
+  assert.equal(temporaryQuery.ranking, "vector");
   assert.equal(temporaryQuery.coverage, "complete");
   assert.notEqual(temporaryQuery.profileId, multiStatus.profileId);
   assert.equal(
@@ -120,6 +122,7 @@ export async function verifyRetrievalMethodsNativeScenario(environment: NativeSm
   assert.equal(restoredStatus.profileId, temporaryQuery.profileId);
   const restoredQuery = expectOk("single-vector restored query", await invoke(readyQueryArgs));
   assert.equal(restoredQuery.retrievalMethod, "single-vector");
+  assert.equal(restoredQuery.ranking, "vector");
   assert.equal(restoredQuery.profileId, temporaryQuery.profileId);
   const previousOperation = expectOk(
     "multi-view-vector operation survives selection change",
@@ -150,6 +153,7 @@ export async function verifyRetrievalMethodsNativeScenario(environment: NativeSm
     await invoke([...readyQueryArgs, "--mode", "multi-view-vector"]),
   );
   assert.equal(explicitWithInvalidConfig.mode, "semantic");
+  assert.equal(explicitWithInvalidConfig.ranking, "vector");
   assert.equal(explicitWithInvalidConfig.profileId, multiStatus.profileId);
   assert.equal(await readFile(session.configFile, "utf8"), invalidConfig);
   expectOk(

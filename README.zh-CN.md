@@ -18,6 +18,11 @@
 
 > **Public alpha。** 提供 macOS Apple Silicon、Linux x64 和 Windows x64 的预编译发行包。macOS 是 Lorelum 优先适配、验证更充分的发布平台；Linux 和 Windows 提供尽力支持，不保证在所有发行版、系统构建、硬件和本地安全策略下的兼容性与性能。CLI 合同、Pack 格式和索引可能随版本变化，暂不保证自动迁移。
 
+> [!IMPORTANT]
+> **升到首个 beta 前，请用过渡 alpha 迁移每个 v1 Pack Store。** beta 会删除 `p-<name>` 目录布局和 alpha 专用的 `pack migrate` 命令。请用提供该命令的 alpha CLI 运行 `lore pack migrate`；其他 Store 使用 `lore --store-root <路径> pack migrate`。迁移后用 `lore pack list <名称>` 重新获取 `packRoot`，不要沿用旧资源路径。仅在 alpha 上更新 Pack **不需要迁移**。
+>
+> **准备发版？** 发布最后一个过渡 alpha 或首个 beta 前，请核对 [Pack Store 切换清单](./docs/development/release.md#pack-store-beta-cutover)。
+
 > **将下面提示交给 Agent。**
 >
 > ```text
@@ -102,6 +107,8 @@ Agent 判断何时查询、哪些 Practice 适用。Lorelum 提供检索到的�
 lore pack install agentic-coding
 ```
 
+想选其他 Pack 或查看可用版本，请浏览[官方 Knowledge Pack 目录](https://github.com/lorelum/lorelum-packs)。
+
 安装保存 Pack，并启动所需的 semantic index 工作。响应中的 `data.indexSync` 表示索引已就绪、尚未完成或失败。索引失败不会撤销 Pack 安装。
 
 ### 3. 检索并阅读
@@ -135,14 +142,13 @@ lore get <practice-id>
 
 ## 选择或创建 Knowledge Pack
 
-| 官方 Pack | 版本 | 重点 |
-| --- | --- | --- |
-| `agentic-coding` | `0.5.1` | 34 条带明确停止点的步骤式决策 Practice，覆盖规划、实现、证据、恢复和交付 |
-| `pack-creator` | `0.2.0` | 27 条关于项目本地 Pack、编写、评审与 Registry 发布的 Practice |
-| `react-web-craft` | `0.1.0` | React Web 应用设计与性能：组件状态、异步数据流、代码加载、渲染与组合 |
-| `issue-pr-etiquette` | `0.1.0` | 可验证的单问题 Issue、单范围 PR、审查沟通与诚实披露 AI 协助 |
+在[官方 Knowledge Pack 目录](https://github.com/lorelum/lorelum-packs)查看各个 Pack 适用的场景。若只想在终端列出包名和各自的最新版本，运行：
 
-浏览已经安装的内容：
+```sh
+lore registry packs official
+```
+
+把 `official` 换成 alias 或远端地址可浏览其他 Registry。若想看本机已安装的内容，使用：
 
 ```sh
 lore pack list --details
@@ -168,7 +174,7 @@ severity: warn
 验证规模应与实际改动和风险相称。仅修改文案时，无需重新验证无关的 API 或存储行为。
 ```
 
-每条 Practice 都应能独立理解：Agent 可能只检索到其中一条，并没有阅读整个 Pack。[创建 Pack](https://lorelum.com/zh/docs/create-pack)提供完整、可验证的示例，也可以浏览[官方 Pack 仓库](https://github.com/lorelum/lorelum-packs)。
+每条 Practice 都应能独立理解：Agent 可能只检索到其中一条，并没有阅读整个 Pack。[创建 Pack](https://lorelum.com/zh/docs/create-pack)提供完整、可验证的示例。
 
 ## 职责与边界
 

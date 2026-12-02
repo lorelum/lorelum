@@ -12,7 +12,8 @@ The `lore` CLI defaults to readable text on stdout, including Help and version. 
 | --- | --- |
 | [query](./reference/query) | Retrieve Practice summaries by task and moment. |
 | [get](./reference/get) | Read an installed Practice in full. |
-| [pack](./reference/packs) | Install, list, update, and remove Packs. |
+| [pack](./reference/packs) | Browse installed Packs, check and apply updates, install, remove, or migrate the selected Store's Pack layout. |
+| [registry](./packs) | Manage Registry sources; `registry packs [source]` lists available Packs at one source, not local installations. |
 | [index](./reference/indexing) | Inspect, build, and rebuild the semantic index. |
 | [model](./reference/model) | Inspect, load, and unload the embedding model. |
 | [backend](./reference/backend) | Start, inspect, and stop the local service. |
@@ -46,7 +47,7 @@ Use the installed schema when automating against a particular release. Alpha ver
 | `--help`, `-h` | Show readable Help; add `--json` for capability data. |
 | `--version`, `-V` | Show tool version, both protocol versions, and build provenance; add `--json` for the complete envelope. |
 
-`lore --version` does not connect to a Backend or open a Store. Its text separates the CLI envelope protocol (`2`) from the Backend internal protocol (`4`) and shows a short build ID, source/compiled kind, revision, and clean/dirty/unknown state. `lore --version --json` includes the full `buildIdentity` and revision; unavailable Git values are `null`, not inferred as clean. For explicit Backend build selection, `--current-build` is an option of `lore backend start` only; see the [Backend command reference](./reference/backend).
+`lore --version` does not connect to a Backend or open a Store. Its text separates the CLI envelope protocol (`2`) from the Backend internal protocol (`5`) and shows a short build ID, source/compiled kind, revision, and clean/dirty/unknown state. `lore --version --json` includes the full `buildIdentity` and revision. Unavailable Git values appear as `null`. For explicit Backend build selection, `--current-build` is an option of `lore backend start` only. See the [Backend command reference](./reference/backend).
 
 Relative Store paths resolve from the current working directory. Use the same root across related commands:
 

@@ -56,7 +56,7 @@ test("discovers the supported Pack lifecycle and catalog commands", () => {
     errorCodes: readonly string[];
   };
   expect(update.name).toBe("pack.update");
-  expect(update.usage).toBe("pack update [pack[@version]]");
+  expect(update.usage).toBe("pack update [pack[@version]...]");
   expect(update.options.map((option) => option.name)).toEqual([
     "-h, --help",
     "--json",
@@ -65,8 +65,15 @@ test("discovers the supported Pack lifecycle and catalog commands", () => {
     "--store-root <path>",
     "--registry <source>",
     "--path <directory>",
+    "-i, --interactive",
   ]);
   expect(update.errorCodes).toContain("pack.not-installed");
+  expect(update).toMatchObject({ exitCodes: [0, 1, 2] });
+  expect(describeCommand("pack.outdated")).toMatchObject({
+    usage: "pack outdated [pack...]",
+    positionals: [{ name: "pack", required: false, variadic: true }],
+    exitCodes: [0, 1, 2],
+  });
 
   const remove = describeCommand("pack.remove") as {
     name: string;
@@ -317,11 +324,14 @@ test("describes registered commands from a single registry", () => {
               "describe",
               "pack.install",
               "pack.update",
+              "pack.outdated",
+              "pack.migrate",
               "update",
               "registry.add",
               "registry.list",
               "registry.remove",
               "registry.set-default",
+              "registry.packs",
               "reminder.dismiss",
               "pack.remove",
               "get",
@@ -357,7 +367,12 @@ test("describes registered commands from a single registry", () => {
         name: "pack.install",
         positionals: [{ name: "pack[@version]", required: false }],
       },
-      { name: "pack.update", positionals: [{ name: "pack[@version]", required: false }] },
+      {
+        name: "pack.update",
+        positionals: [{ name: "pack[@version]", required: false, variadic: true }],
+      },
+      { name: "pack.outdated", positionals: [{ name: "pack", required: false, variadic: true }] },
+      { name: "pack.migrate", positionals: [] },
       { name: "update", positionals: [] },
       {
         name: "registry.add",
@@ -372,6 +387,7 @@ test("describes registered commands from a single registry", () => {
         name: "registry.set-default",
         positionals: [{ name: "alias|official", required: true }],
       },
+      { name: "registry.packs", positionals: [{ name: "source", required: false }] },
       { name: "reminder.dismiss", positionals: [{ name: "id", required: true }] },
       { name: "pack.remove", positionals: [{ name: "pack", required: true }] },
       { name: "get", positionals: [{ name: "practice-id", required: true }] },
@@ -464,11 +480,14 @@ test("derives parser options and describe metadata from registered commands", as
           "describe",
           "pack.install",
           "pack.update",
+          "pack.outdated",
+          "pack.migrate",
           "update",
           "registry.add",
           "registry.list",
           "registry.remove",
           "registry.set-default",
+          "registry.packs",
           "reminder.dismiss",
           "pack.remove",
           "get",

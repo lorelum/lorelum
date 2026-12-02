@@ -13,7 +13,12 @@ import { createBackendSupervisor } from "./supervisor";
 import { readRecord, writeRecord } from "./runtime-state";
 import { isSameProcess, processIdentity } from "./process-identity";
 import { PROTOCOL_VERSION } from "../protocol/constants";
-import { removeActivityRecord, setRuntimeActivity, withActivityLock } from "./activity-state";
+import {
+  grantTaskLease,
+  removeActivityRecord,
+  setRuntimeActivity,
+  withActivityLock,
+} from "./activity-state";
 
 const execute = promisify(execFile);
 
@@ -242,7 +247,7 @@ test.concurrent(
 );
 
 test.concurrent(
-  "default and current-build starts serialize a protocol handoff",
+  "default and current-build starts serialize a v4 handoff with an expired lease",
   async () =>
     fixture(async (directory, port, command) => {
       const options = { runtimeDirectory: directory, baseUrl: `http://127.0.0.1:${port}` };
@@ -250,9 +255,19 @@ test.concurrent(
         ...options,
         command,
         buildIdentity: "integration-build",
-        protocolVersion: PROTOCOL_VERSION - 1,
+        protocolVersion: 4,
       }).start();
       const old = (await readRecord(directory))!;
+      await withActivityLock(directory, 1_000, () =>
+        grantTaskLease(
+          directory,
+          old.instanceId,
+          { pid: old.pid, startedAt: old.startedAt },
+          1_000,
+          Date.now() - 2_000,
+          4,
+        ),
+      );
       const current = createBackendSupervisor({
         ...options,
         command: [...command, "current-build"],

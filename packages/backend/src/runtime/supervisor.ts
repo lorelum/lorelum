@@ -103,7 +103,11 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
   const settings = resolveBackendSettings(options.config?.settings);
   const embedding = resolveEmbeddingConfig(options.config?.embedding);
   const timeoutMs = options.timeoutMs ?? settings.startupTimeoutMs;
-  const client = (record: RuntimeRecord, deadline?: number) =>
+  const client = (
+    record: RuntimeRecord,
+    deadline?: number,
+    protocolVersion = options.protocolVersion ?? PROTOCOL_VERSION,
+  ) =>
     options.createClient?.(record, deadline) ??
     createBackendClient({
       identity: record,
@@ -116,9 +120,7 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
           deadline === undefined ? settings.requestTimeoutMs : deadline - Date.now(),
         ),
       ),
-      ...(options.protocolVersion === undefined
-        ? {}
-        : { protocolVersion: options.protocolVersion }),
+      protocolVersion,
     });
 
   async function status(): Promise<BackendStatus> {
@@ -246,10 +248,12 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
       await removeActivityRecord(directory, record.instanceId);
       return { state: "stopped" };
     }
-    if (record.protocolVersion === PROTOCOL_VERSION) {
+    // Protocol 4 introduced guarded stop. Its authenticated control contract still applies
+    // during a v4→v5 handoff, including protection for in-flight requests.
+    if (record.protocolVersion === 4 || record.protocolVersion === PROTOCOL_VERSION) {
       const lifecycle = await verifiedLifecycle(record);
       const deadline = shutdownDeadline(record);
-      const result = await client(record).stopIfIdle();
+      const result = await client(record, undefined, record.protocolVersion).stopIfIdle();
       if (result.state === "deferred") return result;
       if (!(await waitForExit(lifecycle.targets, deadline)))
         throw new BackendError("backend.deadline-exceeded");

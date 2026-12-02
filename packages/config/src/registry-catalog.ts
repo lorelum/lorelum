@@ -99,7 +99,7 @@ function catalogFile(options: RegistryCatalogOptions): string {
   return resolve(resolveLorelumPaths(options.homeDirectory).registryCatalogFile);
 }
 
-function validateAlias(alias: string): void {
+export function validateAlias(alias: string): void {
   if (!ALIAS_PATTERN.test(alias) || alias === "official") throw new RegistryCatalogError();
 }
 
@@ -138,8 +138,10 @@ function validateRemoteRepositoryPath(pathname: string): void {
  * hand-edited values before `registry list` can ever echo them. The CLI still
  * owns full remote normalization and the final transport validation.
  */
-function validateRemoteLocator(locator: string): void {
-  if (locator === "" || hasForbiddenLocatorCharacters(locator)) throw new RegistryCatalogError();
+export function validateRemoteLocator(locator: string): void {
+  if (!locator || hasForbiddenLocatorCharacters(locator) || /[?#]/u.test(locator)) {
+    throw new RegistryCatalogError();
+  }
 
   if (locator.startsWith("https://") || locator.startsWith("ssh://")) {
     const rawPathStart = locator.indexOf("/", locator.indexOf("://") + 3);
@@ -168,7 +170,14 @@ function validateRemoteLocator(locator: string): void {
   }
 
   const separator = locator.indexOf(":");
-  if (!SCP_LOCATOR_PATTERN.test(locator) || separator === -1) throw new RegistryCatalogError();
+  if (
+    !SCP_LOCATOR_PATTERN.test(locator) ||
+    /^(?:file|[a-z]):/iu.test(locator) ||
+    locator.startsWith("-") ||
+    locator.includes("::")
+  ) {
+    throw new RegistryCatalogError();
+  }
   const pathname = locator.slice(separator + 1);
   if (pathname.startsWith("/")) throw new RegistryCatalogError();
   validateRemoteRepositoryPath(`/${pathname}`);

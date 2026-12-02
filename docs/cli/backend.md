@@ -15,14 +15,14 @@ lore backend start --current-build
 
 `--current-build` 只属于 `backend start`，不适用于 `status` 或其他命令。它要求运行本次 CLI 对应的精确 Backend build：没有实例时直接启动；已是当前 build 时复用；其他已验证实例只有在可安全 handoff 时才停止并启动当前 build。活动或无法确认时返回 `state: deferred` 和 `reason`，退出码为 `1`；成功 ready 退出 `0`，真正失败退出 `2`。这不是普通 `start` 的默认行为。
 
-`lore --version` 可在不连接 Backend 的情况下显示 CLI 版本、CLI envelope protocol、Backend protocol 与 build provenance。两个协议号各有用途：CLI envelope 为 `2`，Backend 内部协议为 `4`。文本使用短 ID/revision；`--version --json` 保留完整 `buildIdentity`、`revision`、`dirty` 和 `buildKind`。Git 信息不可用时，revision/dirty 显示为 unknown，而不是推断为 clean。
+`lore --version` 可在不连接 Backend 的情况下显示 CLI 版本、CLI envelope protocol、Backend protocol 与 build provenance。CLI envelope 为 `2`，Backend 内部协议为 `5`。文本使用短 ID/revision。`--version --json` 保留完整 `buildIdentity`、`revision`、`dirty` 和 `buildKind`。Git 信息不可用时，revision/dirty 显示为 unknown，而不是推断为 clean。
 
 运行中的 Backend status 输出也会显示双方 build。文本示意：
 
 ```text
 Backend: ready; model: ready
-Backend build: <版本> <source|compiled> <revision>; id <短 ID>; protocol 4
-CLI build:     <版本> <source|compiled> <revision>; id <短 ID>; protocol 4
+Backend build: <版本> <source|compiled> <revision>; id <短 ID>; protocol 5
+CLI build:     <版本> <source|compiled> <revision>; id <短 ID>; protocol 5
 Same build: no; protocol compatible: yes
 ```
 
@@ -46,7 +46,7 @@ lore backend stop --if-idle
 
 不带参数的 `backend stop` 是明确运维动作：它请求经过身份验证的实例停止，取消下载或卸载模型并等待 daemon 退出。对于 protocol-compatible 的旧 build，它继续使用 authenticated stop；对于 protocol 不兼容但 ownership 仍可由私有 runtime record、PID 和启动时间精确验证的旧 daemon，当前 CLI 会先发本地 graceful termination，超时后只终止同一已验证 lifecycle。它不依赖已经被升级删除的旧 CLI，也绝不按端口或名称终止陌生进程。
 
-`backend stop --if-idle` 是按错误消息使用的受限安全恢复动作。Backend protocol 4 会先同步关闭新业务请求准入；已有已准入请求会返回 `deferred` / `active-long-task`，不会在请求后再写 handoff marker。没有在途请求时，它在 activity lock 内检查模型准备、index operation 和有效 task lease，再原子写入 handoff marker。Lease 仅在 `expiresAt > now` 时有效；过期 lease 不再阻止停止，也不需要扫描持有人进程。模型仅仅已加载、另一个 Agent/聊天正在工作，都不算 Backend 活动。损坏或归属不明的 activity 仍返回 `deferred` / `unknown-activity`。
+`backend stop --if-idle` 是按错误消息使用的受限安全恢复动作。Backend protocol 4 和 5 都先同步关闭新业务请求准入。已有已准入请求会返回 `deferred` / `active-long-task`，不会在请求后再写 handoff marker。没有在途请求时，它在 activity lock 内检查模型准备、index operation 和有效 task lease，再原子写入 handoff marker。Lease 仅在 `expiresAt > now` 时有效。过期 lease 不再阻止停止，也不需要扫描持有人进程。模型仅仅已加载、另一个 Agent/聊天正在工作，都不算 Backend 活动。损坏或归属不明的 activity 仍返回 `deferred` / `unknown-activity`。
 
 Backend protocol 3 没有在途业务请求 admission 保护，仍按旧 activity/lease 规则判断；旧规则下过期 lease 可能被视为 unknown 并 defer，因此不要把 v3 handoff 描述成覆盖所有普通请求的原子保护。无论版本，若返回 `deferred`，都不打断现有任务、不后台重试；只有成功停止后才继续启动或重试原命令。
 
