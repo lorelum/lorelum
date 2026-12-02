@@ -4,7 +4,6 @@ import { dirname, join } from "node:path";
 import { isPortablePackName, PACK_NAME_REGEX, SEMVER_REGEX } from "@lorelum/format";
 
 import { ManifestError } from "../errors";
-import { parsePackUpdateSource, type PackUpdateSource } from "./update-source";
 
 export const MANIFEST_FILE_NAME = "installed-packs.json";
 export const MANIFEST_SCHEMA_VERSION = 2;
@@ -21,7 +20,8 @@ export interface InstalledPackManifestEntry {
   artifactDigest: string;
   storageKey: string;
   installedAt: string;
-  updateSource?: PackUpdateSource;
+  /** Opaque JSON from disk. Preserve it across commits; project it only for source consumers. */
+  updateSource?: unknown;
 }
 
 export interface InstalledPacksManifest {
@@ -113,9 +113,7 @@ export function parseManifest(text: string, path: string): InstalledPacksManifes
       artifactDigest: entry.artifactDigest,
       storageKey: entry.storageKey,
       installedAt: entry.installedAt,
-      ...(entry.updateSource === undefined
-        ? {}
-        : { updateSource: parsePackUpdateSource(entry.updateSource, path) }),
+      ...(entry.updateSource === undefined ? {} : { updateSource: entry.updateSource }),
     });
   });
   if (

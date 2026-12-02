@@ -135,6 +135,8 @@ To update just one Pack, `lore pack update team-pack` selects its Registry's hig
 
 Check `lore pack list --details` offline. Older installations may have no recorded source; their next check or update uses today's default, or `official`. That is not a claim about where they came from. To choose a different Registry, run `lore pack update team-pack --registry team`. A successful content change remembers its source. This explicit single-Pack command can also correct a source when it verifies the same artifact; simply checking a version or repeating an install cannot. An explicit supported remote locator, `official`, or `--path` works without reading the user catalog.
 
+If details show `updateSource: unavailable` (`null` in JSON), the Pack has a recorded source this CLI cannot use. Its installed content remains readable. Only this Pack's implicit check or update fails, without trying the default Registry. Use `lore pack update team-pack --registry team` to select a usable source, or use `--path` with your Pack directory. No reinstall or Store file edits are needed.
+
 If one source is unavailable, its installed Pack remains usable and the batch continues. A shared Store failure can leave later items unattempted. Inspect the per-Pack results, fix the source or Store problem, and rerun; ordinary batch updates skip releases already applied.
 
 Use `lore pack remove <pack-name>` to remove a Pack from the selected Store. Other installed Packs remain available. See [Pack commands](./reference/packs) for response fields and error handling.

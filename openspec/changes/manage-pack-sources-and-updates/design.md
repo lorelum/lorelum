@@ -40,7 +40,9 @@ type PackUpdateSource =
   | { kind: "directory" };
 ```
 
-CLI 从**本次实际解析的** `RegistrySelection` 生成入口，不从命令行显示字段或 `repository.slug` 反推。远端 alias 解析成不依赖该 alias 的地址，保留 HTTPS/raw 与 SSH/SCP Git 的既有传输语义（同一个 GitHub slug 不代表传输相同）；内置 official 仍调用无 locator 的内置 loader。复用 Config/CLI 现有远端输入解析中的纯校验，抽出可由 manifest parser 与 CLI 共用的持久化 locator 校验：编码前与读取时都拒绝凭据、URL query/fragment、文件/本地路径等不安全输入；合法 SSH 用户不是密码。失败公开描述不回显未校验原值。本地 Git 只存 alias，复用时它必须仍指向本地 Git：重绑到另一个本地 worktree 可用，删除、失效或改绑远端则报该项来源错误，不改走 default。目录只存类别，绝不保存路径或扫描旧目录。
+CLI 从本次解析的 `RegistrySelection` 生成新记录，不从展示名反推地址。远端 alias 保存可重用的 locator，保留 HTTPS/raw 与 SSH/SCP Git 的既有传输语义；内置 official 仍使用内置 loader。本地 Git 只存 alias，复用时必须仍为本地 Git；目录只存类别，不保存路径。
+
+新来源写入前校验结构和安全规则，不接受凭据或不受支持的地址。读取已有 manifest 时，来源作为可选 JSON 原样保留：本地读取、无关提交及 journal 恢复不依赖当前 CLI 的选源规则。更新或展示详情时才将记录转换成可安全使用的来源；不能使用时返回 `null`，不回显原值。只有字段缺失才走默认源；已有记录不可用则报告单项错误，允许显式选源修复。锁内比较原记录与选源依据，不能让另一项更新覆盖后来修改的来源。
 
 `install/pack-updates.ts` 实现一次选源：显式 `--registry` > 已保存入口 > 既有 `selectRegistry(undefined)`（当前 catalog default，否则 official）。已知 directory 未覆盖时不进入 Registry pipeline。旧记录没有字段并不表示出错：仍可升级，检查/报告可说 `official (default)`，离线 `pack list --details` 只能说未记录，不把 default 当历史。显式 `--path` 完全绕过 Registry。
 

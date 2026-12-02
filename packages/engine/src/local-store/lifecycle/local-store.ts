@@ -4,6 +4,7 @@ import type { ValidationIssue } from "@lorelum/format";
 
 import type { EffectivePractice, PackCandidate, RevisionDelta } from "../model";
 import { toInstalledPackDetails, type InstalledPackDetails } from "../model/pack-details";
+import { usablePackUpdateSource } from "../storage/manifest/update-source";
 
 import { installOrUpgrade } from "./install";
 import { migratePackLayout } from "./pack-layout-migration";
@@ -205,7 +206,9 @@ export function createLocalStore(
         toInstalledPackDetails({
           ...pack,
           packRoot,
-          ...(updateSource === undefined ? {} : { updateSource }),
+          ...(updateSource === undefined
+            ? {}
+            : { updateSource: usablePackUpdateSource(updateSource) }),
         }),
       );
       return Object.freeze({

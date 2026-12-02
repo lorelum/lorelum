@@ -74,10 +74,18 @@ export async function checkUpdate(
     };
   }
   const saved = installed.updateSource;
+  if (selector === undefined && saved === null) {
+    return {
+      kind: "failed",
+      error: new CliError(
+        cliErrorCodes.sourceUnavailable,
+        `Cannot use the saved update source for "${target.name}". Run lore pack update ${target.name} --registry <source> or lore pack update --path <directory>.`,
+      ),
+    };
+  }
   if (selector === undefined && saved?.kind === "directory")
     return { kind: "directory", installed };
-  // An explicit unvalidated selector could contain credentials or a path. Only report a
-  // selector after validation, or use the previously validated source from the manifest.
+  // Only label explicit selectors after validation; an invalid input could contain credentials.
   let source =
     selector !== undefined
       ? undefined
@@ -87,7 +95,7 @@ export async function checkUpdate(
           ? saved.alias
           : undefined;
   try {
-    const selection = await releases.select(selector, saved);
+    const selection = await releases.select(selector, saved ?? undefined);
     source = selection.label;
     const selected = await releases.resolve(selection, installed.name, target.requestedVersion);
     return {

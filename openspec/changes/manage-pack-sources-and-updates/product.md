@@ -65,6 +65,8 @@ Skipped draft-pack — directory snapshot; use lore pack update --path <director
 
 单项失败不撤销已成功的 Pack，也不拦住后续可独立执行的项。只有 Store 本身无法继续写时才停止，并说明哪些没做。不要求为批次停服务、重建索引或改 Store 目录。
 
+若 CLI 已不能识别某个保存的入口，`pack list --details` 显示 `unavailable`，不会打印可能含凭据的原地址。即使这样，仍能读取该 Pack 和同库其他内容。只需在下次更新这一个 Pack 时用 `--registry` 或 `--path` 指定可用入口，不需要手工改清单或全库恢复。
+
 ## 脚本：原单项结果不换形状
 
 `lore pack update <name> --json`、`lore pack update <name>@<version> --json` 和 `lore pack update --path <directory> --json` 保留单 Pack `data`，例如脚本仍可直接访问 `data.pack.version`。无参数或多名称更新，以及 `outdated`，才使用逐项报告。例如多名称更新的 `data`：

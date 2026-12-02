@@ -130,6 +130,8 @@ lore pack update -i                     # 在终端选择更新项
 
 用 `lore pack list --details` 离线查看。旧安装可能没有来源记录；检查或更新时使用**当前** default，未设置则用 `official`，并不表示当初从这里安装。要改用其他 Registry，运行 `lore pack update team-pack --registry team`。成功替换内容时会记住实际来源；这条显式单包命令即使取得并核实了同一份内容，也能纠正来源。仅检查版本或重复安装不能改源。显式远程 locator、`official` 和 `--path` 都不依赖用户 catalog。
 
+如果详情显示 `updateSource: unavailable`（JSON 中为 `null`），表示有来源记录，但当前 CLI 无法使用它。已安装的内容照常可读；检查和更新只对这个 Pack 报错，不会改用默认 Registry。用 `lore pack update team-pack --registry team` 指定可用来源，或用 `--path` 指向你的 Pack 目录；不必重装或编辑 Store 文件。
+
 某个来源不可用时，原 Pack 仍可用，其余项继续更新。只有 Store 本身无法继续写入时，后续项才会标记为未尝试。查看逐项结果，解决来源或 Store 问题后重跑即可；普通批次会跳过已完成的版本。
 
 使用 `lore pack remove <pack-name>` 从所选 Store 中移除 Pack，其他已安装 Pack 仍然可用。响应字段和错误处理见 [Pack 命令](./reference/packs)。

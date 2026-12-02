@@ -5,7 +5,7 @@ import type { PackSnapshot } from "./types";
 export type InstalledPackDetails = Readonly<
   Pick<PackSnapshot, "name" | "version" | "description" | "applies_to"> & {
     packRoot: string;
-    updateSource?: PackUpdateSource;
+    updateSource?: PackUpdateSource | null;
   }
 >;
 

@@ -36,7 +36,7 @@ import {
   tryReadManifest,
   type InstalledPacksManifest,
 } from "../storage/manifest/manifest-store";
-import type { PackUpdateSource } from "../storage/manifest/update-source";
+import { usablePackUpdateSource } from "../storage/manifest/update-source";
 import type { InstalledPackVersion } from "./types";
 import {
   acquireMutationLock,
@@ -68,7 +68,7 @@ export interface ColdOpenResult {
 interface VerifiedPackArtifact {
   readonly pack: PackSnapshot;
   readonly packRoot: string;
-  readonly updateSource?: PackUpdateSource;
+  readonly updateSource?: unknown;
 }
 
 /** A source locator bound to the same committed Store snapshot as its Practice. */
@@ -517,7 +517,9 @@ export function readInstalledPackVersions(
         Object.freeze({
           name: packName,
           version: packVersion,
-          ...(updateSource === undefined ? {} : { updateSource }),
+          ...(updateSource === undefined
+            ? {}
+            : { updateSource: usablePackUpdateSource(updateSource) }),
         }),
       ),
     );

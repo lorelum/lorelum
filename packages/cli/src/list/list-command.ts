@@ -64,6 +64,7 @@ const richPackSchema: JsonSchema = {
     appliesTo: stringArraySchema,
     updateSource: {
       oneOf: [
+        { const: null },
         {
           type: "object",
           additionalProperties: false,

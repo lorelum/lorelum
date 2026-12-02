@@ -1,5 +1,6 @@
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 import { buildReport, isPortablePackName, issue, type ValidationIssue } from "@lorelum/format";
 
@@ -33,11 +34,7 @@ import {
   type InstalledPackManifestEntry,
   type InstalledPacksManifest,
 } from "../storage/manifest/manifest-store";
-import {
-  parsePackUpdateSource,
-  updateSourcesEqual,
-  type PackUpdateSource,
-} from "../storage/manifest/update-source";
+import { parsePackUpdateSource } from "../storage/manifest/update-source";
 
 import {
   UpgradeRequiredError,
@@ -63,7 +60,7 @@ function entryForCandidate(
   candidate: PackCandidate,
   artifactDigest: string,
   storageKey: string,
-  updateSource: PackUpdateSource | undefined,
+  updateSource: InstalledPackManifestEntry["updateSource"],
 ): InstalledPackManifestEntry {
   return Object.freeze({
     packName: candidate.pack.name,
@@ -155,7 +152,7 @@ export async function installOrUpgrade(
         }
         if (
           options?.selectedFrom !== undefined &&
-          !updateSourcesEqual(existingEntry.updateSource, options.selectedFrom ?? undefined)
+          !isDeepStrictEqual(existingEntry.updateSource, options.selectedFrom ?? undefined)
         ) {
           throw new PackUpdateSourceChangedError(candidate.pack.name);
         }
@@ -183,7 +180,7 @@ export async function installOrUpgrade(
             mode === "upgrade" &&
             options?.mode === "explicit" &&
             source !== undefined &&
-            !updateSourcesEqual(existingEntry.updateSource, source);
+            !isDeepStrictEqual(existingEntry.updateSource, source);
           let generation = active.generation;
           let cleanupPending = false;
           if (correctSource) {

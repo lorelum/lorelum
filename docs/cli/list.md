@@ -54,6 +54,8 @@ data: {
 
 `description` is omitted when undeclared. `appliesTo` is always an array; `[]` means no declared technology-stack restriction. Rich metadata omits `practiceCount`. The optional update source comes from the same committed installation snapshot, not a catalog or network lookup. For old records without a source, do not present today's default as a historical fact. Neither the local path of a directory snapshot nor a local Git worktree is exposed.
 
+A recorded preference that cannot be safely used is `updateSource: null` in JSON (`unavailable` in the compact text view). An absent field still means no preference was recorded; only that case uses the default Registry.
+
 In default text, `--details` shows the recorded source alongside the Pack's name, version, declared description, and non-empty applicable scope. Use `--verbose` for complete text or `--json` for protocol data (including `packRoot`). Update preferences are specific to details and not part of the host Catalog.
 
 ## Practice catalog

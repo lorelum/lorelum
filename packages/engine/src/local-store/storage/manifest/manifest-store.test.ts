@@ -68,7 +68,7 @@ test("the manifest layout, not a p- prefix, defines each Pack's key", () => {
   expect(() => parse(3, "tools", "tools")).toThrow("unsupported");
 });
 
-test.each([1, 2] as const)("v%s manifests reject unsafe or malformed source records", (layout) => {
+test.each([1, 2] as const)("v%s manifest reads preserve opaque source preferences", (layout) => {
   for (const updateSource of [
     { kind: "remote", locator: "https://token:secret@example.org/team/catalog.git" },
     { kind: "directory", path: "/private/author" },
@@ -90,7 +90,7 @@ test.each([1, 2] as const)("v%s manifests reject unsafe or malformed source reco
         },
       ],
     });
-    expect(() => parseManifest(text, "manifest")).toThrow("invalid Pack update source");
+    expect(parseManifest(text, "manifest").packs[0]?.updateSource).toEqual(updateSource);
   }
 });
 

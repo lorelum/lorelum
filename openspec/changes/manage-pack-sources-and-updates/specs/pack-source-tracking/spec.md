@@ -46,6 +46,10 @@
 - **WHEN** 已记录的本地 Git alias `team` 被删除，随后注册成同名远端 alias
 - **THEN** 未显式选源的检查和更新 MUST 对该项报错，不联系远端或 default；`pack update <name> --registry team` 则明确允许用当前远端配置，成功后按远端 locator 记录
 
+#### Scenario: 单个来源记录异常不阻塞 Store
+- **WHEN** 某个 Pack 的可选更新入口无法识别、不再受支持，或含不可公开的值
+- **THEN** 本地读取与其他 Pack 的更新 MUST 正常进行；依赖该入口的检查或更新 MUST 只对该项返回 `source.unavailable`，不得访问默认源或回显原值。详情 JSON MUST 用 `updateSource: null` 区分“不可用”和“无记录”。未操作该项时不得抹掉原记录；显式指定可用来源并验证内容后可正常更换。Pack 身份、digest、布局及提交一致性的校验不变。
+
 ### Requirement: Source details are available offline
 
 `pack list --details` SHALL 从同一已提交 Store 快照显示可公开的来源；对无记录的安装可说明更新会用 default，但 MUST NOT 将其显示为历史来源。读取不依赖 Registry catalog，不访问 Registry 或启动 Backend，不改变普通 list、query/get 或宿主 Catalog 的字段。

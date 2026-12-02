@@ -7,9 +7,9 @@ export type PackUpdateSource =
   | Readonly<{ kind: "local-registry"; alias: string }>
   | Readonly<{ kind: "directory" }>;
 
-export function parsePackUpdateSource(value: unknown, path: string): PackUpdateSource {
-  const invalid = () => new ManifestError(path, "contains an invalid Pack update source");
-  if (typeof value !== "object" || value === null || !("kind" in value)) throw invalid();
+/** Project a stored preference for use or display. Never return an unvalidated raw value. */
+export function usablePackUpdateSource(value: unknown): PackUpdateSource | null {
+  if (typeof value !== "object" || value === null || !("kind" in value)) return null;
   const fields = Object.keys(value).length;
   switch (value.kind) {
     case "directory":
@@ -20,7 +20,7 @@ export function parsePackUpdateSource(value: unknown, path: string): PackUpdateS
       try {
         validateRegistryAlias(value.alias);
       } catch {
-        throw invalid();
+        return null;
       }
       return Object.freeze({ kind: "local-registry", alias: value.alias });
     case "remote":
@@ -28,24 +28,16 @@ export function parsePackUpdateSource(value: unknown, path: string): PackUpdateS
       try {
         if (value.locator !== "official") validateRemoteLocator(value.locator);
       } catch {
-        throw invalid();
+        return null;
       }
       return Object.freeze({ kind: "remote", locator: value.locator });
   }
-  throw invalid();
+  return null;
 }
 
-export function updateSourcesEqual(
-  left: PackUpdateSource | undefined,
-  right: PackUpdateSource | undefined,
-): boolean {
-  if (left === undefined || right === undefined) return left === right;
-  switch (left.kind) {
-    case "directory":
-      return right.kind === "directory";
-    case "remote":
-      return right.kind === "remote" && left.locator === right.locator;
-    case "local-registry":
-      return right.kind === "local-registry" && left.alias === right.alias;
-  }
+/** New writes must supply a usable source; a rejected selector is never persisted. */
+export function parsePackUpdateSource(value: unknown, path: string): PackUpdateSource {
+  const source = usablePackUpdateSource(value);
+  if (source === null) throw new ManifestError(path, "contains an invalid Pack update source");
+  return source;
 }

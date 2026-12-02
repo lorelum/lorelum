@@ -281,6 +281,65 @@ test("raw target count selects the result shape; exact targets may downgrade and
   }
 });
 
+test("an unusable saved source affects only that Pack's implicit update", async () => {
+  const f = await fixture();
+  try {
+    const original = await f.seed("first");
+    await f.seed("middle");
+    const manifest = JSON.parse(await readFile(f.manifest, "utf8"));
+    const saved = { kind: "remote", locator: "https://git.example/packs?token=do-not-echo" };
+    manifest.packs[0].updateSource = saved;
+    const before = JSON.stringify(manifest);
+    await writeFile(f.manifest, before);
+
+    const details = await f.store.readInstalledPackDetails(f.root);
+    expect(details.packs[0]?.updateSource).toBeNull();
+    expect(details.packs[1]).not.toHaveProperty("updateSource");
+    expect(
+      (await f.store.getEffectivePractice(f.root, "first.testing.report"))?.sources[0]?.packName,
+    ).toBe("first");
+    expect(
+      (await f.store.getEffectivePractice(f.root, "middle.testing.report"))?.sources[0]?.packName,
+    ).toBe("middle");
+
+    const check = await f.invoke(["outdated", "first"]);
+    expect(check).toMatchObject({
+      code: 1,
+      data: { items: [{ name: "first", status: "failed", error: { code: "source.unavailable" } }] },
+    });
+    expect(check.text).not.toContain("do-not-echo");
+    expect(check.data.items[0]).not.toHaveProperty("source");
+    const single = await f.invoke(["update", "first"]);
+    expect(single).toMatchObject({ code: 2, envelope: { error: { code: "source.unavailable" } } });
+    expect(single.text).toContain("--registry");
+    expect(single.text).not.toContain("do-not-echo");
+    expect(f.selections).toBe(0);
+    expect(await readFile(f.manifest, "utf8")).toBe(before);
+
+    const batch = await f.invoke(["update"]);
+    expect(batch).toMatchObject({
+      code: 1,
+      data: {
+        items: [
+          { name: "first", status: "failed" },
+          { name: "middle", status: "updated" },
+        ],
+      },
+    });
+    expect(f.fetched).toEqual(["releases/middle/2.0.0"]);
+    expect(JSON.parse(await readFile(f.manifest, "utf8")).packs[0].updateSource).toEqual(saved);
+
+    const repaired = await f.invoke(["update", "first@1.0.0", "--registry", "team"]);
+    expect(repaired).toMatchObject({ code: 0, data: { artifactDigest: original.artifactDigest } });
+    expect((await f.invoke(["outdated", "first"])).data.items).toMatchObject([
+      { name: "first", status: "available", source: "team" },
+    ]);
+    expect(await readFile(f.manifest, "utf8")).not.toContain("do-not-echo");
+  } finally {
+    await f.close();
+  }
+});
+
 test("same content can explicitly change between a Registry and a directory, never storing paths", async () => {
   const f = await fixture();
   try {

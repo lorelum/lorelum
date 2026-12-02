@@ -19,7 +19,7 @@ export function renderPackDetailsText(result: ListPackDetailsResult): string {
       version,
       ...(description === undefined ? {} : { description }),
       ...(applies_to === undefined || applies_to.length === 0 ? {} : { appliesTo: applies_to }),
-      ...(updateSource === undefined ? {} : { updateSource }),
+      ...(updateSource === undefined ? {} : { updateSource: updateSource ?? "unavailable" }),
     })),
   });
 }

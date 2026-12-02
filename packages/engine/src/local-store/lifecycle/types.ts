@@ -26,7 +26,8 @@ export interface UnchangedPackVersion {
 export interface InstalledPackVersion {
   readonly name: string;
   readonly version: string;
-  readonly updateSource?: PackUpdateSource;
+  /** Absent: use the default. Null: recorded but unusable; require an explicit replacement. */
+  readonly updateSource?: PackUpdateSource | null;
 }
 
 export interface MigratePackLayoutResult {
