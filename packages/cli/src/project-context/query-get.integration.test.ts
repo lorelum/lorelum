@@ -252,7 +252,7 @@ test("query and get use project winners, retain valid neighbors, and keep --no-p
       sourcePath: "practices/only.md",
     });
     expect(await realpath(storeSource!.packRoot)).toBe(
-      await realpath(join(storeRoot, "packs", "p-stored", "current")),
+      await realpath(join(storeRoot, "packs", "stored", "current")),
     );
 
     const storeOnlyQuery = await invoke([

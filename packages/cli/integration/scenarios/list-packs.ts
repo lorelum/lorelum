@@ -22,13 +22,13 @@ export async function verifyListPacksScenario(
     {
       name: "integration-pack",
       version: "1.0.0",
-      packRoot: join(fixture.storageRoot, "packs", "p-integration-pack", "current"),
+      packRoot: join(fixture.storageRoot, "packs", "integration-pack", "current"),
       practiceCount: 2,
     },
     {
       name: "minimal-pack",
       version: "1.0.0",
-      packRoot: join(fixture.storageRoot, "packs", "p-minimal-pack", "current"),
+      packRoot: join(fixture.storageRoot, "packs", "minimal-pack", "current"),
       practiceCount: 1,
     },
   ]);
@@ -40,14 +40,14 @@ export async function verifyListPacksScenario(
     {
       name: "integration-pack",
       version: "1.0.0",
-      packRoot: join(fixture.storageRoot, "packs", "p-integration-pack", "current"),
+      packRoot: join(fixture.storageRoot, "packs", "integration-pack", "current"),
       description: "Process integration fixture.",
       appliesTo: ["bun", "typescript"],
     },
     {
       name: "minimal-pack",
       version: "1.0.0",
-      packRoot: join(fixture.storageRoot, "packs", "p-minimal-pack", "current"),
+      packRoot: join(fixture.storageRoot, "packs", "minimal-pack", "current"),
       appliesTo: [],
     },
   ]);
@@ -61,7 +61,7 @@ export async function verifyListPacksScenario(
   assert.deepEqual(catalogData.pack, {
     name: "integration-pack",
     version: "1.0.0",
-    packRoot: join(fixture.storageRoot, "packs", "p-integration-pack", "current"),
+    packRoot: join(fixture.storageRoot, "packs", "integration-pack", "current"),
   });
   assert(Array.isArray(catalogData.practices));
   assert(

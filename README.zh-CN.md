@@ -18,6 +18,11 @@
 
 > **Public alpha。** 提供 macOS Apple Silicon、Linux x64 和 Windows x64 的预编译发行包。macOS 是 Lorelum 优先适配、验证更充分的发布平台；Linux 和 Windows 提供尽力支持，不保证在所有发行版、系统构建、硬件和本地安全策略下的兼容性与性能。CLI 合同、Pack 格式和索引可能随版本变化，暂不保证自动迁移。
 
+> [!IMPORTANT]
+> **升到首个 beta 前，请用过渡 alpha 迁移每个 v1 Pack Store。** beta 会删除 `p-<name>` 目录布局和 alpha 专用的 `pack migrate` 命令。请用提供该命令的 alpha CLI 运行 `lore pack migrate`；其他 Store 使用 `lore --store-root <路径> pack migrate`。迁移后用 `lore pack list <名称>` 重新获取 `packRoot`，不要沿用旧资源路径。仅在 alpha 上更新 Pack **不需要迁移**。
+>
+> **准备发版？** 发布最后一个过渡 alpha 或首个 beta 前，请核对 [Pack Store 切换清单](./docs/development/release.md#pack-store-beta-cutover)。
+
 > **将下面提示交给 Agent。**
 >
 > ```text
@@ -137,9 +142,13 @@ lore get <practice-id>
 
 ## 选择或创建 Knowledge Pack
 
-在[官方 Knowledge Pack 目录](https://github.com/lorelum/lorelum-packs)查看有哪些 Pack、各自适用的场景和已发布版本。
+在[官方 Knowledge Pack 目录](https://github.com/lorelum/lorelum-packs)查看各个 Pack 适用的场景。若只想在终端列出包名和各自的最新版本，运行：
 
-浏览已经安装的内容：
+```sh
+lore registry packs official
+```
+
+把 `official` 换成 alias 或远端地址可浏览其他 Registry。若想看本机已安装的内容，使用：
 
 ```sh
 lore pack list --details

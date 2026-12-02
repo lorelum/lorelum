@@ -5,8 +5,11 @@ import { Database } from "bun:sqlite";
 import { diffEffectivePractices } from "../../model";
 import { rebuildEffectivePracticesFromManifest } from "../artifacts/rebuild";
 import {
+  assertLegacyJournalsReplaceable,
   clearOperationJournal,
   createOperationJournalRecord,
+  listOperationJournals,
+  readOperationJournal,
   writeOperationJournal,
 } from "../journal/operation-journal";
 import {
@@ -47,19 +50,39 @@ async function hasStoreDatabase(rootPath: string): Promise<boolean> {
   }
 }
 
+/** A new SQLite file cannot decide a migration that already staged or published Packs. */
+async function assertCanInitializeDatabase(rootPath: string): Promise<void> {
+  await tryReadManifest(rootPath);
+  for (const id of await listOperationJournals(rootPath)) {
+    // eslint-disable-next-line no-await-in-loop -- recognize future formats before initialization
+    const record = await readOperationJournal(rootPath, id);
+    if (record.operationType === "migrate-layout") {
+      throw new StoreRecoveryRequiredError(
+        `${rootPath}: layout migration ${id} requires the original SQLite database; cannot initialize a replacement`,
+      );
+    }
+  }
+}
+
 /** A manual LocalStore schema is legacy only when it has no Drizzle history. */
 async function isLegacyStore(rootPath: string): Promise<boolean> {
-  if (!(await hasStoreDatabase(rootPath))) return false;
+  if (!(await hasStoreDatabase(rootPath))) {
+    await assertCanInitializeDatabase(rootPath);
+    return false;
+  }
   let database: Database | undefined;
   try {
     database = new Database(sqlitePath(rootPath), { readonly: true });
     if (hasTable(database, DRIZZLE_MIGRATIONS_TABLE)) return false;
-    return hasTable(database, "local_store_metadata");
+    if (hasTable(database, "local_store_metadata")) return true;
   } catch (error) {
     throw new SqliteStateError("cannot inspect existing LocalStore database", error);
   } finally {
     database?.close(true);
   }
+  // An existing file without either baseline is also about to be initialized.
+  await assertCanInitializeDatabase(rootPath);
+  return false;
 }
 
 async function discardLegacyDerivedState(rootPath: string): Promise<void> {
@@ -92,13 +115,13 @@ async function publishRebuiltDatabase(rootPath: string, fullRefresh: boolean): P
   const path = sqlitePath(rootPath);
   const stagingPath = `${path}.next-${crypto.randomUUID()}`;
   let database: Database | undefined;
+  const manifest = await tryReadManifest(rootPath);
+  if (manifest === undefined) {
+    throw new StoreRecoveryRequiredError(
+      "Legacy LocalStore has no manifest from which to rebuild its SQLite projection",
+    );
+  }
   try {
-    const manifest = await tryReadManifest(rootPath);
-    if (manifest === undefined) {
-      throw new StoreRecoveryRequiredError(
-        "Legacy LocalStore has no manifest from which to rebuild its SQLite projection",
-      );
-    }
     const effectivePractices = await rebuildEffectivePracticesFromManifest(rootPath, manifest);
     const targetManifest = fullRefresh ? nextBaselineManifest(manifest) : manifest;
     const fullRefreshDelta = diffEffectivePractices([], effectivePractices);
@@ -159,6 +182,7 @@ export async function resetLegacyStoreUnderLock(
   options: { readonly fullRefresh?: boolean } = {},
 ): Promise<boolean> {
   if (!(await isLegacyStore(rootPath))) return false;
+  await assertLegacyJournalsReplaceable(rootPath);
   await publishRebuiltDatabase(rootPath, options.fullRefresh !== false);
   return true;
 }

@@ -1,0 +1,77 @@
+import type { CommandDefinition } from "../registry.js";
+import { invalidInvocationError } from "../runtime/errors.js";
+import { resolveInvocationStorageRoot } from "../store/storage-root.js";
+import {
+  optionString,
+  registryOption,
+  resolveInstallServices,
+  updateErrorCodes,
+  visiblePackError,
+  type InstallCommandServices,
+} from "./install-command.js";
+import { checkUpdate, directoryGuidance, installedTargets, parseTargets } from "./pack-updates.js";
+import { RegistryReleases } from "./registry-release.js";
+import { failedItem, packReport, reportSchema, type ReportItem } from "./update-report.js";
+
+export function createOutdatedCommand(services: InstallCommandServices): CommandDefinition {
+  const resolved = resolveInstallServices(services);
+  return {
+    name: "pack.outdated",
+    summary:
+      "Check installed Packs for higher stable releases without downloading. Use --registry only with named Packs.",
+    positionals: [{ name: "pack", required: false, variadic: true }],
+    options: [registryOption],
+    errorCodes: updateErrorCodes,
+    resultSchema: reportSchema("outdated"),
+    exitCodes: [0, 1, 2],
+    async handler({ options, positionals }) {
+      try {
+        const selector = optionString(options, "registry");
+        if (selector !== undefined && positionals.length === 0)
+          throw invalidInvocationError("Name at least one Pack when using --registry.");
+        const specs = parseTargets(positionals, true);
+        const root = resolveInvocationStorageRoot(options.storeRoot, resolved.storageRoot);
+        const targets = await installedTargets(resolved, root, specs);
+        const releases = new RegistryReleases(resolved);
+        const items: ReportItem[] = [];
+        for (const target of targets) {
+          const base = {
+            name: target.name,
+            ...(target.installed ? { installedVersion: target.installed.version } : {}),
+          };
+          // eslint-disable-next-line no-await-in-loop -- bound descriptor retrieval and preserve ordered results.
+          const check = await checkUpdate(releases, target, selector, "pack.outdated");
+          switch (check.kind) {
+            case "failed":
+              items.push(
+                failedItem(
+                  { ...base, ...(check.source === undefined ? {} : { source: check.source }) },
+                  check.error,
+                ),
+              );
+              break;
+            case "directory":
+              items.push({
+                ...base,
+                status: "manual",
+                source: "directory",
+                message: directoryGuidance,
+              });
+              break;
+            case "release":
+              items.push({
+                ...base,
+                status: check.higher ? "available" : "current",
+                latestVersion: check.selected.release.version,
+                source: check.selected.label,
+              });
+              break;
+          }
+        }
+        return packReport(items);
+      } catch (error) {
+        throw visiblePackError(error, "pack.outdated");
+      }
+    },
+  };
+}
