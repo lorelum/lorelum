@@ -42,6 +42,7 @@ function harness(
     cwd?: string;
     getShellPath?: () => Promise<unknown>;
     getShellConfig?: () => { shell?: unknown };
+    prepareLookup?: Parameters<typeof registerLorelum>[3];
   } = {},
 ) {
   const handlers = new Map<string, (event: unknown, ctx: ExtensionContext) => unknown>();
@@ -60,7 +61,7 @@ function harness(
     events: { on: persist, emit: persist },
     pi: { settings: { getShellConfig: options.getShellConfig ?? (() => ({})) } },
   } as unknown as ExtensionAPI;
-  registerLorelum(api, execute, options.getShellPath);
+  registerLorelum(api, execute, options.getShellPath, options.prepareLookup);
   let sessionId = options.sessionId ?? "actual-main-session";
   const ctx = {
     cwd: options.cwd ?? "/workspace/one",
@@ -504,6 +505,26 @@ describe("omp request-scoped Catalog", () => {
 });
 
 describe("omp shell syntax detection", () => {
+  test("bound foreground calls use the embedded POSIX PTY even with PowerShell configured", async () => {
+    const getShellPath = mock(async () => "pwsh.exe");
+    const command = "lore get --json --omp-reminder-stdin";
+    const execute = mock<BridgeExecutor>(async () => ({ stdout: "{}", code: 0 }));
+    const host = harness(execute, true, {
+      getShellPath,
+      prepareLookup: () => ({ input: { command, pty: true } }),
+    });
+    expect(await host.tool({ command: "lore get sample --todo P1" })).toEqual({
+      input: { command, pty: true },
+    });
+    expect(getShellPath).not.toHaveBeenCalled();
+    expect(execute.mock.calls[0]![0].request).toEqual({
+      event: "shell",
+      sessionId: "actual-main-session",
+      command,
+      syntax: "posix",
+    });
+  });
+
   test("ordinary embedded Bash stays POSIX without reading the configured PowerShell", async () => {
     const getShellPath = mock(
       async () => "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",

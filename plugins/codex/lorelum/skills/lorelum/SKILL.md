@@ -1,6 +1,6 @@
 ---
 name: lorelum
-description: Use Lorelum's injected Pack Catalog to discover and retrieve relevant engineering Practices for the current task or decision.
+description: When planning, note what to look up in Lorelum at the step that needs it; then read and apply the relevant Practice. Use the injected Pack Catalog to discover relevant guidance.
 ---
 <!-- Generated from scripts/skill-guidance/content/skill.md.tmpl and profiles.ts. Run bun run skills:generate to regenerate. -->
 
@@ -8,25 +8,29 @@ description: Use Lorelum's injected Pack Catalog to discover and retrieve releva
 
 ## Find and read guidance
 
-Use a Pack Catalog already available in the task context. Its descriptions and stack scopes help identify potentially relevant Packs, but do not rule out other Packs. If no usable Catalog is available and Pack discovery matters for this task, run `lore pack list --details` once. Do not run it just because the task started.
+Use a Pack Catalog already available in the task context. Its descriptions and stack scopes help identify potentially relevant Packs, but do not rule out other Packs. If no usable Catalog is available and the current decision needs new guidance discovery, run `lore pack list --details` once and reuse it. If you only need to read a known exact Practice ID, do not establish a Catalog solely for that read. Do not run the list just because the task started.
 
 For a material engineering decision, describe the observed situation, the decision you face, and the constraints or failure consequences that matter. For example:
 
 ```sh
-lore query "Our payment API can time out after a charge commits, and clients may retry. New clients could send an idempotency key, but existing clients cannot be required to change their requests. I need to decide how keys are assigned and persisted so concurrent retries cannot create a second charge. Which design and failure cases should guide this choice?"
+lore query "A payment may commit before a timeout; clients retry. How should we prevent duplicate charges and test recovery?"
 ```
 
-Read the full body of each candidate you intend to use with `lore get <practice-id>`; do not act on a query summary alone. Read default text directly, use `--verbose` for all result fields as text, and use `--json` when a program needs to parse the result.
+Read default text directly, use `--verbose` for all result fields as text, and use `--json` when a program needs to parse the result.
+
+Use `lore query` as needed and read the full Practice with `lore get <practice-id>` before applying it within the user's authorization; preserve existing tasks and statuses, and do not create or reset a plan just for Lorelum.
 
 ## Recover a query or diagnose a failure
 
 Run the default semantic query before checking Backend, model, or index status. If it returns a preparation state, follow [semantic query recovery](references/semantic-query-recovery.md) and retry the same query when ready. Do not silently switch to keyword; use `--mode keyword` only for an intentional offline lookup or semantic-runtime diagnosis.
 
-If a failure blocks the task or the user asks for diagnosis, inspect that invocation's `diagnostics.traceId` first, then follow the recovery reference and retry when the cause is resolved:
+If a Lorelum invocation fails and blocks the task or the user asks to diagnose that invocation, inspect its original `diagnostics.traceId` first when available, then follow the recovery reference. If a non-query failure has no trace, state that limit and follow its visible error instead; do not manufacture a trace. Retry the same Lorelum command when its cause is resolved:
 
 ```sh
 lore logs --trace-id <traceId>
 ```
+
+For a project test or other non-Lorelum failure, diagnose that failure in its own task context and assess the relevant guidance gap; do not assume it has a Lorelum trace.
 
 ## Use linked Pack resources
 

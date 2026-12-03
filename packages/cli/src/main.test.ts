@@ -60,6 +60,43 @@ test("recognizes only the exact private backend daemon invocation", () => {
   expect(isInternalBackendServeInvocation(["backend", "start"])).toBe(false);
 });
 
+test("only a bound omp lookup reads stdin as one literal positional", async () => {
+  const target = '--help 90% %PATH% "quoted" $HOME; $(echo sample)';
+  const received: string[][] = [];
+  const registry = commandRegistry.map((definition) =>
+    definition.name === "query" || definition.name === "get"
+      ? {
+          ...definition,
+          handler: async ({ positionals }: Parameters<typeof definition.handler>[0]) => {
+            received.push([...positionals]);
+            return { data: {} };
+          },
+        }
+      : definition,
+  );
+  let reads = 0;
+  const options = {
+    registry,
+    stdout: new MemoryWriter(),
+    environment: { PI_TOOL_CALL_ID: "lookup" },
+    stdin: {
+      async text() {
+        reads++;
+        return target;
+      },
+    },
+  };
+  for (const action of ["query", "get"]) {
+    expect(await run([action, "--json", "--omp-reminder-stdin"], options)).toBe(0);
+    expect(await run([action, "ordinary", "--json"], options)).toBe(0);
+  }
+  expect(
+    await run(["query", "--json", "--omp-reminder-stdin"], { ...options, environment: {} }),
+  ).toBe(2);
+  expect(reads).toBe(2);
+  expect(received).toEqual([[target], ["ordinary"], [target], ["ordinary"]]);
+});
+
 test("pack migrate reports the missing Store root instead of creating it", async () => {
   const home = await mkdtemp(join(tmpdir(), "lorelum-migrate-"));
   try {
@@ -219,6 +256,7 @@ test("returns machine-readable root capability discovery when explicitly request
         { name: "registry.remove" },
         { name: "registry.set-default" },
         { name: "registry.packs" },
+        { name: "reminder.dismiss" },
         { name: "pack.remove" },
         { name: "get" },
         { name: "init" },
