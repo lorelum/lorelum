@@ -1,6 +1,6 @@
 ---
 name: lorelum
-description: Retrieve relevant engineering Practices from installed Lorelum Packs when an engineering decision needs guidance.
+description: Find Practices before decisions. Read this Skill when recording lookup reminders in an omp todo.
 ---
 <!-- Generated from scripts/skill-guidance/content/skill.md.tmpl and profiles.ts. Run bun run skills:generate to regenerate. -->
 
@@ -8,27 +8,33 @@ description: Retrieve relevant engineering Practices from installed Lorelum Pack
 
 ## Find and read guidance
 
-Use a Pack Catalog already available in the task context. Its descriptions and stack scopes help identify potentially relevant Packs, but do not rule out other Packs. Main receives the Catalog; task/eval children do not by default (`agent.subagentPackCatalog: false`). Do not run `lore pack list --details` merely because a child has no Catalog or bootstrap a Catalog automatically. Independent Pack discovery is allowed when a material decision in the assigned task actually requires it; then list once and reuse the result.
+Use a Pack Catalog already available in the task context. Its descriptions and stack scopes help identify potentially relevant Packs, but do not rule out other Packs. Main receives the Catalog; task/eval children do not by default (`agent.subagentPackCatalog: false`). Do not run `lore pack list --details` merely because a child has no Catalog or bootstrap a Catalog automatically. If Main has no usable Catalog and needs new guidance discovery, run `lore pack list --details` once and reuse it. Independent Pack discovery is allowed when a material decision in a child's assigned task actually requires it; then list once and reuse the result. If you only need to read a known exact Practice ID, do not establish a Catalog solely for that read.
 
 For a material engineering decision, describe the observed situation, the decision you face, and the constraints or failure consequences that matter. For example:
 
 ```sh
-lore query "Our payment API can time out after a charge commits, and clients may retry. New clients could send an idempotency key, but existing clients cannot be required to change their requests. I need to decide how keys are assigned and persisted so concurrent retries cannot create a second charge. Which design and failure cases should guide this choice?"
+lore query "A payment may commit before a timeout; clients retry. How should we prevent duplicate charges and test recovery?"
 ```
 
-Read the full body of each candidate you intend to use with `lore get <practice-id>`; do not act on a query summary alone. Read default text directly, use `--verbose` for all result fields as text, and use `--json` when a program needs to parse the result.
+Read default text directly, use `--verbose` for all result fields as text, and use `--json` when a program needs to parse the result.
+
+Use `lore query` as needed and read the full Practice with `lore get <practice-id>` before applying it within the user's authorization; preserve existing tasks and statuses, and do not create or reset a plan just for Lorelum.
 
 Read-Practice hints in an omp child come from successful gets by the originating Main session, including in nested task/eval children. They are possibly relevant metadata, not the full guidance or proof of adoption. Read a candidate in full before using it; your own reads belong to your session and are not automatically added to Main's candidates. Enabling `agent.subagentPackCatalog: true` adds only Pack routing metadata, never complete Pack or Practice bodies.
+
+In omp, mark future lookups on the relevant todo step as `[query: specific question]` or `[get: exact.practice.id]`. Use the displayed ID in one Bash call: `lore query "specific question" --todo P1` or `lore get exact.practice.id --todo P2`. A completed query, including an empty result, or a successful full read ends the reminder. If a pending lookup no longer applies, use `lore reminder dismiss P2` without looking it up. Do not reissue a settled ID as an unbound lookup. Write verification as a normal todo step with an observable outcome.
 
 ## Recover a query or diagnose a failure
 
 Run the default semantic query before checking Backend, model, or index status. If it returns a preparation state, follow [semantic query recovery](references/semantic-query-recovery.md) and retry the same query when ready. Do not silently switch to keyword; use `--mode keyword` only for an intentional offline lookup or semantic-runtime diagnosis.
 
-If a failure blocks the task or the user asks for diagnosis, inspect that invocation's `diagnostics.traceId` first, then follow the recovery reference and retry when the cause is resolved:
+If a Lorelum invocation fails and blocks the task or the user asks to diagnose that invocation, inspect its original `diagnostics.traceId` first when available, then follow the recovery reference. If a non-query failure has no trace, state that limit and follow its visible error instead; do not manufacture a trace. Retry the same Lorelum command when its cause is resolved:
 
 ```sh
 lore logs --trace-id <traceId>
 ```
+
+For a project test or other non-Lorelum failure, diagnose that failure in its own task context and assess the relevant guidance gap; do not assume it has a Lorelum trace.
 
 ## Use linked Pack resources
 

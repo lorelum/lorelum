@@ -15,12 +15,16 @@ Lorelum helps your coding agent find relevant engineering guidance while it work
 | ZCode                         | Install the [Lorelum Plugin](./zcode).                     |
 | Claude Code                   | Install the [Lorelum Plugin](./claude).                    |
 | Cursor                        | Install the [Lorelum Plugin](./cursor).                    |
-| omp                           | Install the [Lorelum Plugin](./omp).                       |
+| omp                           | Install the [Lorelum Plugin](./omp). For todo reminders, [check the CLI](#cli-for-omp-todo-reminders). |
 | Another command-capable agent | Use its supported Skill mechanism or project instructions. |
 
 ## Host capabilities
 
 All official Plugins use the same Lorelum Skill, `lore query`, and `lore get`. Compare the individual features below; a Plugin installation does not imply that every host lifecycle feature is available.
+
+When the agent is already planning, Lorelum suggests noting what to look up at the step that needs it, then reading and applying the relevant Practice. It does not ask the agent to create or reset a plan for Lorelum. This is guidance, not a host-enforced guarantee.
+
+In omp, mark a future lookup with `[query: specific question]` or `[get: exact.practice.id]`. Pending reminders survive a todo rebuild. Run `lore query "specific question" --todo P1` or `lore get exact.practice.id --todo P2` as a standalone Bash command using the displayed ID. A completed query, including an empty result, or a successful full read ends the reminder in that call. Preparation, failure, and denied approval leave it pending. If a pending lookup no longer applies, run `lore reminder dismiss P2` in the owning agent branch. This does not look up guidance or change the plan.
 
 **Legend:** ✓ fully implemented · △ partial or opt-in support · ✗ not available · - unknown. Host links explain the limits and setup. These symbols describe functionality, not whether a particular host was included in an acceptance run.
 
@@ -37,7 +41,7 @@ All official Plugins use the same Lorelum Skill, `lore query`, and `lore get`. C
 
 </div>
 
-Cursor's Catalog arrives asynchronously and can miss the first turn; the Skill lists installed Packs once when it is absent. omp's child Catalog is opt-in with `agent.subagentPackCatalog: true`, independently of read hints. Its nested task/eval children retain the originating Main's candidates, while their own reads stay in their own sessions.
+Cursor's Catalog arrives asynchronously and can miss the first turn; when it is absent and the current decision needs new guidance discovery, the Skill asks the agent to list installed Packs once. Reading a known exact Practice ID alone does not require a Catalog. omp's child Catalog is opt-in with `agent.subagentPackCatalog: true`, independently of read hints. Its nested task/eval children retain the originating Main's candidates, while their own reads stay in their own sessions.
 
 Read association requires a successful `get`, an already-running Backend, and a usable session identity. The shared [shell setting](./configuration#agent-shell-session-identity) selects eligible commands; a missed record does not change `get`. Hints contain bounded historical metadata, never full Practice bodies or proof of adoption. Main compact recovery uses only the existing compact event, not an extra startup/resume delivery. See each host's guide for the available entry points and recovery behavior.
 
@@ -77,3 +81,9 @@ For hosts that can pass session identity to shell commands, the shared [Agent se
 ## Update
 
 For a file-based Skill, replace `SKILL.md` with the latest version. Update Plugins through the host's Plugin mechanism; each installation page explains the steps.
+
+### CLI for omp todo reminders
+
+Todo reminders require a Lorelum CLI release that includes **omp todo reminders**. Version `0.1.0-alpha.7` and earlier still support ordinary `lore query` and `lore get` without `--todo`, but cannot register or dismiss reminders.
+
+The marketplace updates the Plugin, not the CLI. If you used the official installer, run `lore update --channel prerelease` to check for a release that includes omp todo reminders. When it is available, run `lore update --channel prerelease --apply`, then restart omp. For manual installs, see [CLI installation and updates](./installation).

@@ -441,6 +441,7 @@ describe("omp shell and child hint consumers", () => {
     { event: "shell", sessionId: "parent" },
     { event: "shell", sessionId: "parent", command: "lore", syntax: null },
     { event: "read-hints", sessionId: "nested/session" },
+    { event: "read-reminder-directory", sessionId: "../outside" },
     { event: "read-hints", sessionId: "nested\\session" },
     { event: "read-hints", sessionId: "." },
     { event: "read-hints", sessionId: "\0" },
@@ -464,7 +465,7 @@ describe("omp shell and child hint consumers", () => {
     });
     expect(result.stdout).toBe("{}\n");
     expect(result.exitCode).toBe(0);
-    expect(result.stderr).toContain("valid catalog, shell, or read-hints request");
+    expect(result.stderr).toContain("lore hook omp degraded");
     expect(result.stderr).not.toContain("must not be called");
   });
 
@@ -665,7 +666,7 @@ describe("omp role-scoped Pack Catalog", () => {
       },
     });
     expect(result.stdout).toBe("{}\n");
-    expect(result.stderr).toContain("valid catalog, shell, or read-hints request");
+    expect(result.stderr).toContain("lore hook omp degraded");
     expect(touched).toBe(false);
   });
 });

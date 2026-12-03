@@ -39,7 +39,7 @@ export interface RunOptions {
   registry?: readonly CommandDefinition[];
   /** Prebuilt runtime override; omit to use the process stderr-backed runtime. */
   runtime?: CliRuntime;
-  /** Override the raw Hook input stream in source-level tests. */
+  /** Override input for Hooks and omp's literal lookup operand. */
   stdin?: TextInput;
   /** Override shared dependencies at the Hook composition boundary. */
   hookServices?: Partial<HookServiceOverrides>;
@@ -186,7 +186,19 @@ export async function run(arguments_: string[], options: RunOptions = {}): Promi
       outputFormat,
       traceId,
     );
-    await program.parseAsync(arguments_, { from: "user" });
+    // Omp pipes its approved literal through stdin so the Windows .cmd shim
+    // sees only fixed arguments. Parse the text as one positional, even when
+    // it begins with a CLI option. Ordinary query/get never consume stdin.
+    const boundLookup =
+      (command === "query" || command === "get") &&
+      arguments_.at(-3) === command &&
+      arguments_.at(-2) === "--json" &&
+      arguments_.at(-1) === "--omp-reminder-stdin" &&
+      !!(options.environment ?? process.env).PI_TOOL_CALL_ID;
+    const argv = boundLookup
+      ? [...arguments_.slice(0, -1), "--", await (options.stdin ?? standardInput).text()]
+      : arguments_;
+    await program.parseAsync(argv, { from: "user" });
     diagnostics.emit({
       time: new Date().toISOString(),
       level: "info",

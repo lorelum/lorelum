@@ -169,7 +169,7 @@ Plugin Hooks are enabled automatically when the Plugin is installed. Plugins are
 
 ## omp checkout install
 
-Add the checkout as an omp marketplace. Build the complete local CLI bundle for semantic retrieval, as described in [the development guide](./README.md#normal-development-workflow).
+To verify todo reminders before release, use the Plugin and CLI built from the same checkout. Add the checkout as an omp marketplace and build the complete local CLI bundle for semantic retrieval, as described in [the development guide](./README.md#normal-development-workflow).
 
 ```sh
 bun run build:cli
@@ -179,6 +179,16 @@ PATH="$PWD/dist/release/darwin-arm64:$PATH" omp
 ```
 
 The final command selects this worktree's complete compiled CLI for this omp invocation only. Do not repoint the global `lore` or modify shell configuration. Use the complete directory for your target, keeping its native runtime adjacent. Do not enable both checkout and remote sources with the same marketplace name.
+
+To diagnose a CLI mismatch, probe the CLI selected from that bundle in a separate shell. Set `candidate` to the absolute path of its `lore` executable (`lore.exe` on Windows):
+
+```sh
+"$candidate" reminder dismiss --help
+printf '%s\n' '{"event":"read-reminder-directory","sessionId":"lorelum-capability-check"}' \
+  | "$candidate" hook omp --store-root /absolute/path/to/isolated-store
+```
+
+The first command should show `Usage: reminder dismiss <id>`; the second should return JSON with a `directory` field without creating the session directory. These probes check the command and directory bridge, not bound lookup completion. In the same checkout installation, register a todo marker and verify that a bound lookup or an approved dismissal settles its ID in the original Bash call.
 
 After changing extension or Skill files, reinstall the checkout Plugin with `--force` and start a new session. For release-style update detection, bump marketplace entry and package version together; the Plugin does not update the CLI.
 

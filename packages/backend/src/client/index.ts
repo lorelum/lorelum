@@ -14,4 +14,9 @@ export {
   type HostKey,
   type SessionRef,
 } from "../modules/sessions/model";
+export {
+  createSessionService,
+  ensureSessionDirectory,
+  existingSessionDirectory,
+} from "../modules/sessions/service";
 export * from "../modules/practice-hints/model";

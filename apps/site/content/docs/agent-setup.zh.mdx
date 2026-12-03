@@ -15,12 +15,16 @@ Lorelum 帮助编码 Agent 在工作过程中找到相关的工程指导。请�
 | ZCode                  | 安装 [Lorelum Plugin](./zcode)。      |
 | Claude Code            | 安装 [Lorelum Plugin](./claude)。     |
 | Cursor                 | 安装 [Lorelum Plugin](./cursor)。     |
-| omp                    | 安装 [Lorelum Plugin](./omp)。       |
+| omp                    | 安装 [Lorelum Plugin](./omp)。如需 todo 提醒，请[检查 CLI](#omp-todo-提醒所需的-cli)。 |
 | 其他能执行命令的 Agent | 使用宿主支持的 Skill 机制或项目指令。 |
 
 ## 宿主功能对比
 
 所有官方 Plugin 都使用同一套 Lorelum Skill、`lore query` 和 `lore get`。请逐项比较能力；安装了 Plugin 不代表宿主具备所有生命周期功能。
+
+Agent 已在制定计划时，Lorelum 提醒它在相关步骤记下要查的问题，到那一步再读取并应用适用的 Practice；不为 Lorelum 新建或重置计划。这是给 Agent 的提示，不是宿主强制保证。
+
+在 omp 中，用 `[query: 具体问题]` 或 `[get: 精确 Practice ID]` 标记待查步骤。重建 todo 后，待查提醒仍会显示。按显示的编号，在单独的 Bash 调用里执行 `lore query "具体问题" --todo P1` 或 `lore get exact.practice.id --todo P2`。查询正常结束（包括零候选）或成功读到全文时，同一次调用即移除对应提醒。准备中、失败或审批拒绝时保留提醒。如果某条待查已不适用，在所属 Agent 分支运行 `lore reminder dismiss P2`，无需查询，也不会修改原计划。
 
 **图例：** ✓ 完整实现 · △ 部分实现或需要显式开启 · ✗ 无此功能 · - 未知。表头链接指向各 host 的限制和配置说明。标记描述功能能力，不表示某个 host 是否参加过某次实机验收。
 
@@ -37,7 +41,7 @@ Lorelum 帮助编码 Agent 在工作过程中找到相关的工程指导。请�
 
 </div>
 
-Cursor 的 Catalog 异步到达，首轮可能看不到；缺少时 Skill 会为任务列一次 Pack。omp 的子 Agent Catalog 需要显式设置 `agent.subagentPackCatalog: true`，与已读提示独立；所有嵌套 task/eval 子 Agent 沿用源头 Main 的候选，自己的读取仍归自己的会话。
+Cursor 的 Catalog 异步到达，首轮可能看不到；缺少且当前决策需要发现未知指导时，Skill 会要求 Agent 为任务列一次 Pack。仅需读取已知精确 Practice ID 时不必为此建立 Catalog。omp 的子 Agent Catalog 需要显式设置 `agent.subagentPackCatalog: true`，与已读提示独立；所有嵌套 task/eval 子 Agent 沿用源头 Main 的候选，自己的读取仍归自己的会话。
 
 会话关联要求 get 成功、Backend 已在运行且身份有效。共用的[shell 设置](./configuration#agent-shell-会话身份)决定哪些命令传递身份；漏记不改变 get 结果。候选只是有界历史元数据，不是完整正文或采纳证明。Main 压缩恢复只使用已有 compact 事件，不在 startup/resume 额外再发一遍。各 host 指南说明具体入口、限制和恢复方式。
 
@@ -77,3 +81,9 @@ Claude Code、Codex、WorkBuddy 和 omp 还会在 compact 后刷新 Main 候选�
 ## 更新
 
 文件安装的 Skill 直接用最新版 `SKILL.md` 替换即可。Plugin 通过宿主的插件机制更新，具体步骤见各自的安装页。
+
+### omp todo 提醒所需的 CLI
+
+todo 提醒需要包含 **omp todo 提醒**的 Lorelum CLI 发行版。`0.1.0-alpha.7` 及更早版本仍可正常使用不带 `--todo` 的 `lore query` 和 `lore get`，但不能登记或撤销提醒。
+
+marketplace 只更新 Plugin，不更新 CLI。如果使用官方安装器，运行 `lore update --channel prerelease` 检查是否已有包含 omp todo 提醒的发行版。发布后运行 `lore update --channel prerelease --apply` 安装，再重启 omp。手动安装请参阅 [CLI 安装与更新](./installation)。
