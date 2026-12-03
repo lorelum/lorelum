@@ -10,7 +10,11 @@ description: Find Practices before decisions. Read this Skill when recording loo
 
 Use a Pack Catalog already available in the task context. Its descriptions and stack scopes help identify potentially relevant Packs, but do not rule out other Packs. Main receives the Catalog; task/eval children do not by default (`agent.subagentPackCatalog: false`). Do not run `lore pack list --details` merely because a child has no Catalog or bootstrap a Catalog automatically. If Main has no usable Catalog and needs new guidance discovery, run `lore pack list --details` once and reuse it. Independent Pack discovery is allowed when a material decision in a child's assigned task actually requires it; then list once and reuse the result. If you only need to read a known exact Practice ID, do not establish a Catalog solely for that read.
 
-For a material engineering decision, describe the observed situation, the decision you face, and the constraints or failure consequences that matter. For example:
+Match the requested action and its target using the current conversation. A request for defects, regressions, or merge blockers in existing changes is a code review, including shorthand such as “再 cr 一下” referring to a diff. A request to draft or critique PR wording is a writing task. For a request covering both, apply the review entry to the code assessment and look up writing guidance separately when needed.
+
+When a Catalog entry matches the task, the first retrieval for that task must be `lore get <practice-id>`. Use the same direct read when the user or a delegating agent supplies a relevant exact ID. Skip Pack discovery when an exact read is all you need. If the entry is unavailable, continue with task evidence and use semantic discovery only for specific questions still open. When delegating to an agent without a Catalog, pass the relevant entry ID or the guidance you already read along with the task.
+
+When a material engineering decision needs guidance and the Practice ID is unknown, use `lore query`. Describe the observed situation, the decision you face, and the constraints or failure consequences that matter. For example:
 
 ```sh
 lore query "A payment may commit before a timeout; clients retry. How should we prevent duplicate charges and test recovery?"
@@ -18,7 +22,7 @@ lore query "A payment may commit before a timeout; clients retry. How should we 
 
 Read default text directly, use `--verbose` for all result fields as text, and use `--json` when a program needs to parse the result.
 
-Use `lore query` as needed and read the full Practice with `lore get <practice-id>` before applying it within the user's authorization; preserve existing tasks and statuses, and do not create or reset a plan just for Lorelum.
+Before applying a Practice, read its full body with `lore get <practice-id>` and respect the user's authorization. Preserve existing tasks and statuses, and do not create or reset a plan just for Lorelum.
 
 Read-Practice hints in an omp child come from successful gets by the originating Main session, including in nested task/eval children. They are possibly relevant metadata, not the full guidance or proof of adoption. Read a candidate in full before using it; your own reads belong to your session and are not automatically added to Main's candidates. Enabling `agent.subagentPackCatalog: true` adds only Pack routing metadata, never complete Pack or Practice bodies.
 
@@ -26,7 +30,7 @@ In omp, mark future lookups on the relevant todo step as `[query: specific quest
 
 ## Recover a query or diagnose a failure
 
-Run the default semantic query before checking Backend, model, or index status. If it returns a preparation state, follow [semantic query recovery](references/semantic-query-recovery.md) and retry the same query when ready. Do not silently switch to keyword; use `--mode keyword` only for an intentional offline lookup or semantic-runtime diagnosis.
+When discovery requires a query, run the default semantic query before checking Backend, model, or index status. If it returns a preparation state, follow [semantic query recovery](references/semantic-query-recovery.md) and retry the same query when ready. Do not silently switch to keyword; use `--mode keyword` only for an intentional offline lookup or semantic-runtime diagnosis.
 
 If a Lorelum invocation fails and blocks the task or the user asks to diagnose that invocation, inspect its original `diagnostics.traceId` first when available, then follow the recovery reference. If a non-query failure has no trace, state that limit and follow its visible error instead; do not manufacture a trace. Retry the same Lorelum command when its cause is resolved:
 

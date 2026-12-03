@@ -106,8 +106,8 @@ test("a shared source change reaches every rendered target", async () => {
   const original = await readSources();
   const changedSources: GuidanceSources = {
     skillTemplate: original.skillTemplate.replace(
-      "For a material engineering decision",
-      "SHARED-SOURCE-CHANGE For a material engineering decision",
+      "When a material engineering decision",
+      "SHARED-SOURCE-CHANGE When a material engineering decision",
     ),
     recovery: original.recovery.replace("missingEvidence", "sharedMissingEvidence"),
   };
@@ -115,7 +115,7 @@ test("a shared source change reaches every rendered target", async () => {
   const targets = renderedTargets(changedSources);
   expect(targets.length).toBe(Object.keys(guidanceProfiles).length);
   for (const [, rendered] of targets) {
-    expect(rendered.skill).toContain("SHARED-SOURCE-CHANGE For a material engineering decision");
+    expect(rendered.skill).toContain("SHARED-SOURCE-CHANGE When a material engineering decision");
     expect(rendered.recovery).toContain("sharedMissingEvidence");
   }
 });
