@@ -84,27 +84,6 @@ For a file-based Skill, replace `SKILL.md` with the latest version. Update Plugi
 
 ### CLI for omp todo reminders
 
-The marketplace updates the Plugin separately from the `lore` executable that omp finds on `PATH`. The published CLI `0.1.0-alpha.7` supports ordinary `query` and `get`, but lacks the reminder commands. With that release, marked tasks do not receive a P1 to act on. [Release notes](https://github.com/lorelum/lorelum/releases/tag/v0.1.0-alpha.7)
+Todo reminders require a Lorelum CLI release that includes **omp todo reminders**. Version `0.1.0-alpha.7` and earlier still support ordinary `lore query` and `lore get` without `--todo`, but cannot register or dismiss reminders.
 
-Check the CLI from the shell that launches omp. The first command should show `Usage: reminder dismiss <id>`, and the second should return a JSON object with a `directory` field. Both checks leave your reminders untouched.
-
-```sh
-lore reminder dismiss --help
-printf '%s\n' '{"event":"read-reminder-directory","sessionId":"lorelum-capability-check"}' | lore hook omp
-```
-
-For a default installer-managed CLI, run `lore update --channel prerelease`. When a release includes omp reminders, install it with `lore update --channel prerelease --apply`, repeat the checks above, then start a new omp session. For a manual installation, replace the complete release archive. [CLI installation and updates](./installation)
-
-Until a compatible release is available, you can use ordinary `query` and `get`, or try reminders with the CLI and Plugin from the **same checkout** containing the feature. On macOS arm64, run the following from the checkout root with Bun installed. If that omp profile already uses the remote `lorelum-plugins` marketplace, remove its Plugin and marketplace first using the [omp removal steps](./omp#remove).
-
-```sh
-bun install --frozen-lockfile
-bun run build:cli
-omp plugin marketplace add "$PWD"
-omp plugin install lorelum@lorelum-plugins
-PATH="$PWD/dist/release/darwin-arm64:$PATH" omp
-```
-
-The last command starts omp with the checkout's CLI and its adjacent native libraries for this invocation.
-
-When you launch `omp --no-session`, you can register reminders, complete them with a bound lookup, and dismiss them through Bash approval. The Plugin keeps the reminder questions in memory and discards them when the session ends.
+The marketplace updates the Plugin, not the CLI. If you used the official installer, run `lore update --channel prerelease` to check for a release that includes omp todo reminders. When it is available, run `lore update --channel prerelease --apply`, then restart omp. For manual installs, see [CLI installation and updates](./installation).

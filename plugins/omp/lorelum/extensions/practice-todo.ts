@@ -17,13 +17,32 @@ import {
 } from "./reminder-files";
 import { createBridgeExecutor } from "./subprocess";
 
-const LEGACY_ENTRY = "lorelum.practice-todo";
 const RECORD = "lorelum.reminder-record";
 const MEMORY_CHANGE = "lorelum.reminder-memory-change";
 
 interface TodoDetails {
   op: string;
   phases: { tasks: { content: string }[] }[];
+}
+
+function* reminderMarkers(content: string) {
+  const opener = /\[(query|get):/g;
+  for (let match = opener.exec(content); match; match = opener.exec(content)) {
+    const start = opener.lastIndex;
+    let end = start;
+    let depth = 1;
+    for (; end < content.length; end++) {
+      const char = content[end];
+      if (char === "\n" || char === "\r") break;
+      if (char === "[") depth++;
+      if (char === "]" && --depth === 0) break;
+    }
+    opener.lastIndex = end + 1;
+    if (depth === 0) {
+      const question = content.slice(start, end).trim();
+      if (question) yield [match[1] === "get" ? "get" : "query", question] as const;
+    }
+  }
 }
 
 function alreadyRegistered(
@@ -33,11 +52,7 @@ function alreadyRegistered(
   includeClosed: boolean,
 ): boolean {
   for (const item of reminders.values()) {
-    if (
-      (includeClosed || !item.closed) &&
-      (item.action ?? "query") === action &&
-      item.question === question
-    )
+    if ((includeClosed || !item.closed) && item.action === action && item.question === question)
       return true;
   }
   return false;
@@ -77,7 +92,6 @@ function matchesLiteral(word: string, value: string): boolean {
 function hasDismissalReceipt(
   result: { isError: boolean; content: readonly { type: string; text?: string }[] },
   id: string,
-  historical = false,
 ): boolean {
   return (
     !result.isError &&
@@ -94,10 +108,7 @@ function hasDismissalReceipt(
           receipt.data.state === "dismissed"
         );
       } catch {
-        // Older branches contain the original two-line CLI receipt.
-        return (
-          historical && part.text.trimEnd().replace(/\r\n/g, "\n") === `id: ${id}\nstate: dismissed`
-        );
+        return false;
       }
     })
   );
@@ -111,7 +122,7 @@ export type PreparePracticeLookup = (
 function completedLookup(text: string, reminder: Reminder): boolean {
   try {
     const result = JSON.parse(text);
-    if (result?.ok !== true || result.command !== (reminder.action ?? "query")) return false;
+    if (result?.ok !== true || result.command !== reminder.action) return false;
     if (reminder.action === "get") {
       return (
         result.data?.practice?.id === reminder.question &&
@@ -227,7 +238,7 @@ export default function practiceTodo(
           if (
             record?.binding &&
             result.toolName === "bash" &&
-            hasDismissalReceipt(result, record.binding.id, true)
+            hasDismissalReceipt(result, record.binding.id)
           ) {
             apply(inherited, { id: record.binding.id });
             unconfirmed.delete(result.toolCallId);
@@ -236,11 +247,6 @@ export default function practiceTodo(
         if (entry.type !== "custom") continue;
         if (entry.customType === MEMORY_CHANGE) {
           apply(inherited, entry.data as ReminderChange);
-        } else if (entry.customType === LEGACY_ENTRY && Array.isArray(entry.data)) {
-          inherited.clear();
-          for (const [id, reminder] of entry.data as [string, Reminder][]) {
-            inherited.set(id, { ...reminder });
-          }
         } else if (entry.customType === RECORD) {
           const record = entry.data as ReminderRecord;
           if (record.binding) {
@@ -336,10 +342,7 @@ export default function practiceTodo(
         for (const { tasks } of phases) {
           for (const { content } of tasks) {
             if (appended && !appended.has(content)) continue;
-            for (const [, kind, value] of content.matchAll(/\[(query|get):\s*([^\]\r\n]+)\]/g)) {
-              const action = kind === "get" ? "get" : "query";
-              const question = value.trim();
-              if (!question) continue;
+            for (const [action, question] of reminderMarkers(content)) {
               if (alreadyRegistered(reminders, action, question, op === "init")) continue;
               if (!directory && ctx.sessionManager.getSessionFile()) {
                 directory = await locate(ctx, ctx.sessionManager.getSessionId());
@@ -367,7 +370,7 @@ export default function practiceTodo(
     if (epoch !== generation) return;
     const pending: string[] = [];
     for (const [id, { action, question, closed }] of reminders) {
-      if (!closed) pending.push(`${id}: [${action ?? "query"}: ${question}]`);
+      if (!closed) pending.push(`${id}: [${action}: ${question}]`);
     }
     if (pending.length) {
       const list = `Pending Lorelum reminders:\n${pending.join("\n")}`;
@@ -410,10 +413,7 @@ export default function practiceTodo(
         }
         if (match) {
           const [, , action, word] = match;
-          if (
-            action !== (reminder.action ?? "query") ||
-            !matchesLiteral(word!, reminder.question)
-          ) {
+          if (action !== reminder.action || !matchesLiteral(word!, reminder.question)) {
             return {
               block: true,
               reason: `Command does not match Lorelum reminder ${id}. No lookup ran.`,

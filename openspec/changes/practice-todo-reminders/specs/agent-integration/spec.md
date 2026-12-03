@@ -24,6 +24,10 @@ omp 插件 SHALL 从成功的 `todo init` 和 `append` 实际提交的任务登�
 - **WHEN** 成功的 `todo init` 替换了包含待查问题的计划，新计划未包含原标记
 - **THEN** 该未关闭问题 SHALL 仍随结果进入下一次模型请求
 
+#### Scenario: 检索问题包含成对的方括号
+- **WHEN** 成功提交的任务包含 `[query: xs[i] 越界时应怎么报错？]`
+- **THEN** 插件 SHALL 保留完整问题并用它匹配后续绑定查阅，MUST NOT 在内层 `]` 截断
+
 #### Scenario: 关闭后切换会话
 - **WHEN** Agent 关闭一个提醒，切换到另一会话，再切回
 - **THEN** 另一会话 MUST NOT 收到原会话的提醒，原会话的后续更新 SHALL 只附加其仍未关闭的提醒

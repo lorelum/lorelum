@@ -195,6 +195,23 @@ test("a flat init survives replacement even with an empty phased list", async ()
   );
 });
 
+test("a query marker retains balanced brackets through rebuild and lookup", async () => {
+  const host = harness();
+  const question = "xs[i] 越界时应怎么报错？";
+  await host.todo({ op: "init" }, "init", [`检查边界 [query: ${question}] [get: sample.bounds]`]);
+  await host.restore(host.branch());
+  expect(await host.todo({ op: "init" }, "init", ["Continue"])).toBe(
+    `Pending Lorelum reminders:\nP1: [query: ${question}]\nP2: [get: sample.bounds]`,
+  );
+  const prepared = await host.lookup(`lore query "${question}" --todo P1`);
+  const result = await host.finishLookup(String(prepared?.input?.command), {
+    command: "query",
+    ok: true,
+    data: { results: [], empty: { nextAction: "finish-lookup" } },
+  });
+  expect(result?.at(-1)).toBe("Lorelum reminder P1 completed.");
+});
+
 test("append registers only the items the host appended, not the unused list", async () => {
   const { todo } = harness();
   const old = "Existing [query: Old question?]";
@@ -415,13 +432,6 @@ test("the CLI receipt settles only its branch when the committed file is lost", 
   await host.restore(confirmed);
   expect(await rebuild()).toBe("Pending Lorelum reminders:\nP1: [get: first]");
   expect(await host.lookup("lore get second --todo P2")).toMatchObject({ block: true });
-
-  // A pre-JSON session can have only the host's original receipt left.
-  const last = confirmed.at(-1);
-  if (last?.type !== "message") throw new Error("Missing Bash receipt");
-  last.message.content[0]!.text = "id: P2\r\nstate: dismissed\r\n";
-  await host.restore(confirmed);
-  expect(await rebuild()).toBe("Pending Lorelum reminders:\nP1: [get: first]");
 });
 
 test("a commit without a host receipt still closes the ID on the prepared branch", async () => {
