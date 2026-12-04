@@ -1,41 +1,84 @@
 ---
-title: Install and manage Packs
-description: Choose engineering knowledge, install the latest releases, and maintain your local collection.
+title: Install & manage Packs
+description: Install official Knowledge Packs, keep them updated, and use team or local sources.
 icon: BookOpen
 ---
 
-A Knowledge Pack is a versioned collection of Practices. Install the Packs that match your work; Lorelum searches them when an agent describes its task and current moment.
+Knowledge Packs are versioned collections of Practices. You can install them into your global user Store (`~/.lorelum`) or check them straight into a repository under `.lorelum/packs/` for automatic loading; Lorelum retrieves only from the active local Packs.
 
-## Official Packs
+## Official Packs (everyday workflow)
 
-Browse the [official Knowledge Pack catalog on GitHub](https://github.com/lorelum/lorelum-packs) for available Packs, what they cover, and their published versions. Install by name. For example:
-
-```sh
-lore pack install agentic-coding
-```
-
-To see what is available **before installing**, read one Registry:
+Browse available official Packs and descriptions in the [official Knowledge Pack catalog](https://github.com/lorelum/lorelum-packs), or list them from the terminal:
 
 ```sh
-lore registry packs           # current default, or official if none is set
-lore registry packs official  # always the built-in official Registry
+lore registry packs official                        # remote Packs & latest versions (requires CLI newer than 0.1.0-alpha.7)
+lore pack install agentic-coding --registry official # install the latest stable release from official (omit --registry to use current default)
+lore pack list --details                            # inspect Packs installed in this Store
+lore pack list agentic-coding                       # list Practices inside one installed Pack
 ```
 
-The list shows each Pack's name and highest published SemVer, including prereleases. An unqualified install selects the highest **stable** release instead. To install a listed prerelease, pass `name@version` from the same source: for a team Registry, use `lore pack install <name>@<version> --registry team` with the name and version from `lore registry packs team`.
+To install a specific version or prerelease, pin it explicitly: `lore pack install <name>@<version>`.
 
-To browse what you **already have** in the selected Store:
+## Check, update, and remove
 
 ```sh
-lore pack list --details
-lore pack list agentic-coding
+lore pack outdated                    # check all installed Packs
+lore pack update                      # upgrade all Packs to latest stable
+lore pack update team-pack            # update one Pack
+lore pack update -i                   # interactive picker
+lore pack remove <pack-name>          # remove from the selected Store
 ```
 
-The first command shows installed versions and any recorded update sources; the second lists Practices in one installed Pack. Neither contacts a Registry or lists Packs available for download.
+- Each installed Pack remembers the Registry source it came from, so `lore pack update` checks the right source automatically. Legacy installs with no saved source metadata fall back to the current default Registry; a Pack whose saved source shows `updateSource: unavailable` fails without silent fallback—pass an explicit source on a single update: `lore pack update <name> --registry <source>` (or `--path <dir>`).
+- Packs installed from a local directory (`--path`) are manual snapshots and are skipped by batch updates.
+- For full option and JSON response details, see [Pack commands](./reference/packs). (`lore pack outdated`, `lore registry packs`, and `lore pack migrate` require a CLI build newer than `0.1.0-alpha.7`.)
 
-## Choose a Registry source
+---
 
-Lorelum has a built-in `official` Registry backed by the official Pack repository. You can also save
-named Registry sources for a team or community, then use the alias without repeating its locator:
+## Project Packs in a repository
+
+Place project- or team-specific Packs directly under `.lorelum/packs/` inside a repository. Teammates do not need to run `lore pack install`—whenever `lore query`, `lore get`, or `lore index` runs inside that directory or any subdirectory, Lorelum walks upward to discover and load `.lorelum/` layers automatically (works in Git repos, worktrees, and plain directories alike):
+
+```text
+my-repo/
+└── .lorelum/
+    ├── config.yaml        # optional; scaffold once with `lore init`
+    └── packs/
+        └── team-backend/
+            ├── pack.yaml
+            └── practices/
+                └── *.md
+```
+
+- **Overlays your global Store by default:** with `base: user` (default), project Packs combine with Packs installed in `~/.lorelum`. When a Practice ID collides, the project layer wins while unrelated Store Practices remain active.
+- **Parent-to-child inheritance & priority:** in monorepos or nested directories with multiple `.lorelum/` folders, layers inherit parent-to-child. When a Practice ID collides across project layers, explicit `packs.<name>.priority` wins first, then directory depth (child over parent), and project layers always win over the global Store without hiding unrelated Practices.
+- **Clean repository tree:** derived indexes and embedding caches stay in `~/.lorelum/cache` by default (overridable via `--cache-root`; content-addressed and reused across worktrees or directories with identical active corpora)—nothing generated is written into `.lorelum/`.
+
+To adjust inheritance, isolation, or Pack priority, edit `.lorelum/config.yaml`:
+
+```yaml
+inherit: true     # set false to isolate this directory from parent .lorelum/ layers
+base: user        # set none to ignore the global user Store and use only project Packs
+packs:
+  team-backend:
+    enabled: true
+    priority: 10  # integer; higher priority wins on matching Practice IDs
+```
+
+Useful commands and flags:
+
+```sh
+lore init                          # create .lorelum/config.yaml once in cwd
+lore context status                # inspect active layers, config, active/shadowed/ignored sources, and warnings
+lore query "..." --project-root .  # explicitly target a directory containing .lorelum/
+lore query "..." --no-project      # ignore repo .lorelum/ layers and query only the user Store
+```
+
+---
+
+## Team and custom Registry sources
+
+Save named Registry aliases (stored in `~/.lorelum/registries.yaml`, separate from Stores) so you do not have to pass full URLs every time:
 
 ```sh
 lore registry add team https://git.example.com/acme/team-packs.git
@@ -43,132 +86,42 @@ lore registry add local-team --path ../team-packs
 lore registry list
 lore registry packs team
 lore registry set-default team
-
-lore pack install team-pack
-lore pack update team-pack
 ```
 
-For a new install, `--registry` overrides the current default; without a default Lorelum uses `official`. `lore registry packs [source]` accepts the same choices as a positional argument: omit it for the default, or pass `official`, a saved alias (including local Git), or a supported remote locator such as `acme/team-packs`. It reads that Registry's descriptor without installing anything, changing the catalog, or inspecting your Store.
+Source precedence for `lore pack install` is `--registry` → current default → built-in `official`. Reset or remove aliases with `lore registry set-default official` and `lore registry remove team`.
 
-An installed Pack remembers **where to check next**. Changing the default to `official` does not redirect a Pack installed from `team`. Remote sources keep the actual locator and transport, even if you later remove the alias. A direct locator does not create a catalog entry. A local Git source remembers only its alias: you can point the alias at a new local worktree, but deleting it or changing it to a remote makes that Pack's check fail. Lorelum never searches another Registry after a selected source fails.
+### Remote Git & private repositories
 
-Use `lore registry set-default official` to return to the built-in source. `lore registry remove team` removes the alias; removing the default also restores `official`. These commands do not rewrite installed Packs.
+- Every Registry repository must contain a valid `.lorelum/registry.yaml` (local Git sources read it from `HEAD`).
+- Supported locators: GitHub shorthand (`acme/team-packs`), `https://`, `ssh://`, and SCP-style SSH (`git@host:org/repo.git`). Insecure `http://`, `file:`, `git://`, embedded credentials, and raw file URLs are rejected.
+- For **private GitHub repositories**, use an SSH locator (`ssh://` or `git@github.com:org/repo.git`), because GitHub shorthand and canonical GitHub HTTPS use anonymous descriptor fetches. Other private Git hosts reuse your host's existing Git/SSH authentication (`ssh-agent`, SSH config, credential helpers); Lorelum never stores credentials.
 
-`lore registry add` validates the Registry descriptor before saving it. `lore registry list` reads only
-the local catalog and does not access remotes. The catalog is user-level state in
-`~/.lorelum/registries.yaml`; it is separate from the selected Store and is not copied by
-`--store-root`. Credentials are never stored. Local Registry worktree paths are private catalog data
-and are not included in public command results.
+### Local Pack directory snapshots (`--path`)
 
-### Remote Git locators
-
-The default host is GitHub, but a Registry can be any reachable Git repository exposed through a
-supported HTTPS or SSH endpoint:
+For quick local testing without a Git Registry, install or update directly from a Pack directory:
 
 ```sh
-# GitHub shorthand and canonical HTTPS keep the public official behavior.
-lore pack install team-pack --registry acme/team-packs
-lore pack install team-pack --registry https://github.com/acme/team-packs.git
-
-# Other Git hosts use Git transport.
-lore pack install team-pack --registry https://gitlab.com/acme/team-packs.git
-lore pack install team-pack --registry ssh://git@git.example.com:2222/platform/team-packs.git
-lore pack install team-pack --registry git@gitea.example:team/packs.git
+lore pack install --path ./my-pack
+lore pack update --path ./my-pack
 ```
 
-The value must identify a Git repository, not a web page or a raw descriptor file. Lorelum accepts
-`https://`, `ssh://`, and SCP-style SSH (`user@host:path`) locators. It rejects `http://`, `file:`,
-`git://`, remote helpers, URL credentials, query/fragment suffixes, and direct
-`.lorelum/registry.yaml` URLs. A GitHub shorthand or canonical GitHub HTTPS locator uses the public
-raw descriptor path for compatibility; every other accepted remote reads the descriptor through a
-non-interactive, constrained Git operation. Lorelum does not guess a second transport when the first
-one fails.
+Unlike a local Git Registry (`lore registry add --path`), `--path` copies a one-time snapshot and does not watch or auto-reload the directory.
 
-For a private repository, configure Git/SSH access outside Lorelum (for example, an SSH key,
-`ssh-agent`, or host-specific SSH configuration). Lorelum does not ask for, print, or store credentials;
-do not put a token or password in the locator. Public HTTPS repositories work without credentials. If
-the command returns `registry.unavailable`, verify that the selected repository is reachable by the
-same non-interactive Git/SSH identity and that it contains a valid `.lorelum/registry.yaml`, then retry.
-A missing repository and missing access may intentionally produce the same public error.
+---
 
-### Local Git Registry and local Pack directory
+## Migrate an existing Store to the new layout
 
-These are different source types:
+> **Only Stores created with `0.1.0-alpha.7` or earlier** (legacy **v1 Store** layout, `packs/p-<name>/current`) need migration, using a transition CLI release newer than `0.1.0-alpha.7` that implements `lore pack migrate`. Fresh Stores created on releases newer than `0.1.0-alpha.7` already use the v2 layout (`packs/<name>/current`), and ordinary Pack updates do not require migration.
 
-- `lore registry add <alias> --path <worktree>` registers a local Git worktree whose `HEAD` contains
-  `.lorelum/registry.yaml`. It can then be selected with `--registry <alias>` or made the default.
-- `lore pack install --path <directory>` and `lore pack update --path <directory>` read one Pack
-  directory directly. The directory does not need Git or a Registry descriptor.
-
-A Pack installed with `--path` is a **directory snapshot**. Lorelum remembers that it needs manual updates, not the path; it does not watch or revisit the directory. Pass the directory again to `pack update --path` (relative to the command's current working directory). Do not combine `--path` with a Pack name or `--registry`. A local Git Registry, by contrast, has releases that ordinary updates can discover.
-
-If the directory cannot be opened, fix the path and retry (`source.unavailable`). If it opens but is
-not a valid Pack, fix `pack.yaml` or the Pack contents and retry (`pack.invalid`). Neither result
-includes the local source path, and an invalid local source does not alter an installed Pack.
-
-Registry commands use the filesystem's actual read/write permissions. They do not require a specific
-permission mode for an existing catalog or its parent directory and do not change directory permissions.
-A missing catalog uses the built-in `official` source without creating a catalog file.
-
-If `lore registry` returns `registry.catalog-invalid`, check that the catalog can be accessed and is a
-regular file rather than a symbolic link. For malformed contents, make a private backup of
-`~/.lorelum/registries.yaml`, repair or move the malformed catalog, and run `lore registry list` again.
-Existing installed Packs are unaffected. A temporary `registry.catalog-busy` result is safe to retry.
-
-## Check and update installed Packs
-
-After upgrading the CLI you can update your existing Store immediately. No migration, reinstall, source registration, or preliminary check is required.
+Run offline when no older CLI or script is using the Store:
 
 ```sh
-lore pack outdated                      # check every installed Pack
-lore pack outdated team-pack --registry team
-lore pack update                        # apply all available stable upgrades
-lore pack update team-pack agentic-coding
-lore pack update -i                     # choose updates in a terminal
+lore pack migrate
+lore pack list <pack-name>   # refresh packRoot after migration
 ```
 
-`outdated` reads release descriptors, not release contents. It shows installed and available stable versions where known; `manual` means the Pack is a directory snapshot. An empty Store needs no Registry access. A normal batch skips snapshots and versions already at or above the highest stable release. `-i` shows numbered updates: enter `1,3`, `all`, or press Enter to cancel. Normal batch commands never prompt.
+Pass the same `--store-root <path>` on both commands if migrating a custom Store. If migration reports a legacy reserved name (such as `con`), copy needed files out and remove it with `lore pack remove con`. If interrupted, rerun `lore pack migrate` on the same Store without deleting Store files.
 
-To update just one Pack, `lore pack update team-pack` selects its Registry's highest stable release, even if the installed version is higher. `team-pack@0.2.0` selects that version for this invocation only; exact versions can also be used in a batch. Use `lore pack update --path ./team-pack` to replace a directory snapshot.
+## Share or build your own Pack
 
-### If a source is missing or fails
-
-Check `lore pack list --details` offline. Older installations may have no recorded source; their next check or update uses today's default, or `official`. That is not a claim about where they came from. To choose a different Registry, run `lore pack update team-pack --registry team`. A successful content change remembers its source. This explicit single-Pack command can also correct a source when it verifies the same artifact; simply checking a version or repeating an install cannot. An explicit supported remote locator, `official`, or `--path` works without reading the user catalog.
-
-If details show `updateSource: unavailable` (`null` in JSON), the Pack has a recorded source this CLI cannot use. Its installed content remains readable. Only this Pack's implicit check or update fails, without trying the default Registry. Use `lore pack update team-pack --registry team` to select a usable source, or use `--path` with your Pack directory. No reinstall or Store file edits are needed.
-
-If one source is unavailable, its installed Pack remains usable and the batch continues. A shared Store failure can leave later items unattempted. Inspect the per-Pack results, fix the source or Store problem, and rerun; ordinary batch updates skip releases already applied.
-
-Use `lore pack remove <pack-name>` to remove a Pack from the selected Store. Other installed Packs remain available. See [Pack commands](./reference/packs) for response fields and error handling.
-
-## Move an existing Store to the new layout
-
-The transition alpha uses `packs/<name>/current` in a **new** Store. An existing v1 Store continues to use `packs/p-<name>/current`, even for new installs. Upgrading the CLI or updating Packs does not move those paths. Only the old layout's **added prefix** goes away; a Pack actually named `p-tools` keeps its name.
-
-Choose a time when nothing is using cached Pack paths or an older CLI with this Store. Then migrate it offline. Omit `--store-root` for the default Store; for a custom Store, use the same root for every step:
-
-```sh
-lore --store-root ./scratch pack migrate --json
-lore --store-root ./scratch pack list tools
-```
-
-If the path does not point to an existing Pack Store, the command reports an error rather than creating one. Retry with the directory where your Packs are installed.
-
-`data.layoutVersion` is `2`; `data.migrated` counts the installed Packs converted this time (`0` if already converted). No other Store changes. Your versions, Practices, resources, and source preferences stay intact, without downloading or reindexing. Get each new `packRoot` from `pack list <name>` or the matching Store source in `get`. Open resources relative to **that returned root**, then carry on updating as usual. Do not strip `p-` from an old path: the former root of `tools` may now belong to `p-tools`. There are no compatibility links.
-
-For example, if the installed `tools` Pack links to `resource:references/guide.md`, this shell example uses `jq` to open it from the migrated Store:
-
-```sh
-root=$(lore --store-root ./scratch pack list tools --json | jq -er '.data.pack.packRoot') &&
-  cat "$root/references/guide.md"
-```
-
-If the alpha reports an old reserved name such as `con`, copy any needed material from its returned root to a location outside the Store before `lore pack remove con` in that Store. To keep using the Pack, install a release under a legal name. If an unmanaged file or directory blocks migration, back it up and move it aside; if a process holds a file open, close it. Retry `pack migrate` with the same alpha and Store after an interruption. Do not clear the Store or remove its journal.
-
-Complete this conversion with a transition alpha that provides `pack migrate` before moving a v1 Store to beta. If you skip the transition, use the last such alpha on that same Store, then switch back. A CLI that only understands v1 cannot use a converted Store; even before conversion, an older CLI can discard source preferences when it rewrites a v1 installation.
-
-## Community Packs
-
-We welcome Packs for frameworks, infrastructure, team conventions, and other domains you know well. [Create a Pack](./create-pack) to share that knowledge.
-
-`awesome-lorelum` collects official and community Packs. Community Packs are maintained by their authors; check their source, license, and tested Lorelum version before installing.
+See [Create a Pack](./create-pack) and [Pack format](./reference/pack-format) to write and validate your own Practices. Community Packs are also collected in `awesome-lorelum`—review source and license before installing third-party Packs.

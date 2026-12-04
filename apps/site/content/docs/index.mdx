@@ -1,58 +1,60 @@
 ---
 title: Overview
-description: The right engineering Practice for the right AI coding task and moment.
+description: Retrieve the right Practice for your AI agent at the moment a task needs it.
 icon: BookOpen
 ---
 
-Lorelum retrieves engineering guidance for AI coding agents. It turns reusable experience into **Practices**: discrete instructions with explicit applicability conditions. **Knowledge Packs**, or Packs, organize those Practices into versioned collections that you can install and share.
+Lorelum is a local knowledge retrieval layer for AI agents. It stores reusable guidance as **Practices**—focused, self-contained entries with clear applicability conditions—and packages them into versioned **Knowledge Packs**.
 
-Describe what the agent is doing and the decision it is about to make. Lorelum searches installed Packs and returns relevant Practice summaries. The agent reads the full guidance before using it in the task.
+Instead of stuffing hundreds of rules into `AGENTS.md` or juggling dozens of overlapping knowledge Skills, install one thin Lorelum entry point so your agent shares the same Practices across design, implementation, and code review—loading only what fits the current decision.
 
-Teams can bring their own standards. Vibe coders and small teams can start with shared Packs without first having to discover every engineering anti-pattern themselves.
+## Where to start
 
-## Start here
+| Who you are | Start here |
+| --- | --- |
+| New to Lorelum | [Quickstart](./quickstart) — install the CLI, add a Pack, and run your first lookup |
+| Connecting an AI agent | [Agent setup](./agent-setup) — pick Codex, Oh-My-Pi, Antigravity, Claude Code, Cursor, WorkBuddy, ZCode, or a generic Skill |
+| Managing knowledge | [Install & manage Packs](./packs) — official Packs, updates, and team registries |
+| Authoring team guidance | [Create a Pack](./create-pack) and [Pack format](./reference/pack-format) |
+| Tuning or scripting Lorelum | [Configuration](./configuration), [CLI reference](./cli), and [Troubleshooting](./troubleshooting) |
 
-| You want to…                                    | Read                                |
-| ----------------------------------------------- | ----------------------------------- |
-| Install Lorelum and retrieve a Practice         | [Quickstart](./quickstart)          |
-| Choose an installation method or update the CLI | [Installation](./installation)      |
-| Use Lorelum from a coding agent                 | [Agent integration](./agent-setup)  |
-| Find and manage engineering knowledge           | [Install and manage Packs](./packs) |
-| Write your own guidance                         | [Create a Pack](./create-pack)      |
-| Look up arguments, response fields, or errors   | [CLI reference](./cli)              |
+## What a lookup looks like
 
-## Retrieve for the task and moment
-
-A useful query includes both the work and the judgment it requires:
+When the agent already knows an exact Practice ID (illustrative example when a matching Pack is installed), it reads it directly:
 
 ```sh
-lore query "I am implementing a settings card from an existing design. I am about to define the scope, implementation plan, and validation."
+lore get code-review.navigation.backend
 ```
 
-Use a returned `practiceId` to read the complete Practice:
+When the ID is unknown, it describes the situation and decision in natural language, then reads the matching Practice in full:
 
 ```sh
-lore get <practice-id>
+lore query "An order worker acknowledges a queue message before charging payment; how should we prevent lost work?"
 ```
 
-The same task may need different guidance during planning, implementation, recovery, and verification. Retrieve again when the decision changes; querying before every command is unnecessary. See [Retrieve and apply Practices](./retrieval).
+```yaml
+results:
+  - practiceId: backend-engineering.delivery.align-effects-and-acknowledgements
+    title: Align Durable Effects and Message Acknowledgements
+    stage: design
+    techStack: [backend]
+    appliesWhen: changing a business commit, external effect, publish, acknowledgement, offset commit, inbox, outbox, or deduplication rule
+```
+
+```sh
+lore get backend-engineering.delivery.align-effects-and-acknowledgements
+```
+
+Retrieval runs locally against the Packs you installed (using a built-in local embedding model by default, or explicit offline `--mode keyword`). Lorelum never searches the web.
 
 ## Core concepts
 
 | Concept | Meaning |
 | --- | --- |
-| Practice | A self-contained unit of engineering guidance, including when it applies and which anti-patterns to avoid. |
-| Knowledge Pack | A versioned collection of Practices scoped to a domain, stack, or team standard. |
-| Store | The local installation of your Packs and the indexes derived from them. |
-| Skill | Instructions that help an agent decide when to retrieve and how to apply Practices. |
-| Plugin | A host integration that packages a Skill and supported host-native behavior, such as Hooks or extensions. |
+| **Practice** | One self-contained piece of guidance with `applies_when`, concrete actions, and anti-patterns. |
+| **Knowledge Pack** | A versioned collection of Practices around a domain, stack, or team standard. |
+| **Store** | The local directory holding installed Packs and derived indexes. |
+| **Skill** | Compact instructions telling an agent when and how to call `lore`. |
+| **Plugin** | A host-native integration bundling the Skill with supported Hooks or extensions (such as Pack Catalog injection). |
 
-Natural-language retrieval runs locally with an embedding model. Keyword retrieval is available explicitly for offline term matching. Both search the Packs in the selected Store; neither searches the web.
-
-## What Lorelum is responsible for
-
-Lorelum retrieves and ranks Practices. The caller describes the task and moment, reads the guidance, and decides how it applies alongside the repository and the user's request.
-
-Lorelum Core does not manage the task, inspect the full conversation, or infer host lifecycle events. [Host Plugins](./agent-setup) provide Pack routing metadata at supported lifecycle events or model requests; the host capability comparison explains which agents receive it and which hosts can pass read candidates to subagents. Neither a Catalog nor a read hint proves that a Practice has been followed. See [Why Lorelum](./why-lorelum) for the knowledge-and-judgment gap this addresses.
-
-> Lorelum is in public alpha. Read [Alpha compatibility](./alpha) before updating a shared setup.
+Lorelum focuses on finding and serving Practices; your agent still reads the repository, respects your scope, and verifies results. See [Why Lorelum](./why-lorelum) for the motivation, or [Alpha compatibility](./alpha) before upgrading shared environments.

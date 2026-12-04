@@ -1,78 +1,67 @@
 ---
 title: Quickstart
-description: Install a Pack, retrieve relevant guidance, and connect your agent.
+description: Install Lorelum, add your first Pack, run a lookup, and connect your agent.
 icon: Rocket
 ---
 
-This guide takes you from a working CLI to your first full Practice. Prebuilt alpha archives are available for macOS on Apple Silicon, Linux x64, and Windows x64; see [Installation](./installation) for the platform-specific commands and support scope.
+Get Lorelum running end to end in a few minutes.
 
-## Let your agent run the setup
+## Option A: Let your agent set it up
 
-Hand the complete setup to a command-capable agent:
+If your agent can run shell commands, paste this prompt:
 
 ```text
-Set up Lorelum for this project using
-https://lorelum.com/en/docs/agents.md. Install the CLI and the agentic-coding
-Pack, connect the Lorelum Skill for this host, then verify a natural-language
-query and a full Practice read before using it for work.
+Follow https://lorelum.com/en/docs/agents.md to set up Lorelum here: install the CLI and the
+agentic-coding Pack, connect Lorelum for this host, and verify with one natural-language query
+and one full `lore get`.
 ```
 
-## 1. Check the CLI
+## Option B: Set up manually
 
-After installation, run:
+### 1. Install the CLI
+
+Follow [Installation](./installation) for your platform, then verify:
 
 ```sh
 lore --version
 ```
 
-Lorelum shows the installed tool/protocol version as readable text. Automation that needs the envelope uses `lore --version --json`; check either form in the same environment your agent uses.
+### 2. Install your first Pack
 
-## 2. Install a Knowledge Pack
-
-The official `agentic-coding` Pack covers engineering decisions during planning, implementation, verification, recovery, and delivery:
+Start with the official `agentic-coding` Pack (or browse more in the [official Pack catalog](https://github.com/lorelum/lorelum-packs)):
 
 ```sh
 lore pack install agentic-coding
 ```
 
-To choose a different Pack or check available versions, browse the [official Knowledge Pack catalog](https://github.com/lorelum/lorelum-packs).
+### 3. Run a query and read the full Practice
 
-Installation saves the Pack and starts the semantic index work it needs. Default text fully shows the index state, so an Agent reads it directly. The Pack can be installed while model preparation or indexing is pending. Use `--json` only if an unexpected state needs protocol-level diagnosis. See [Pack commands](./reference/packs).
-
-## 3. Describe the task and moment
+Describe what you are working on and what you need to decide:
 
 ```sh
-lore query "I am implementing a settings card from an existing design. I am about to define the scope, implementation plan, and validation."
+lore query "I am adding a webhook retry worker and need to decide failure handling and completion boundaries."
 ```
 
-A ready result visibly contains the same Practice IDs, titles, and applicability fields as JSON. An Agent reads those fields directly from default text and does not parse its layout; use `--json` only to diagnose an unexpected result.
-
-The first query may return `data.state: "preparing"` while the local model downloads or loads. Wait for it, then retry:
-
-```sh
-lore model load
-```
-
-If the query reports `semantic.index-not-ready`, run `lore index build`. When it returns an operation ID, inspect it with `lore index operation <operation-id>` until it is ready, then repeat the query. [Troubleshooting](./troubleshooting) covers failed preparation and other errors.
-
-## 4. Read the Practice
-
-Replace the placeholder with a `practiceId` from the result:
+You will see ranked Practice summaries with `practiceId`, `title`, and `appliesWhen`. Read the full body before applying a Practice:
 
 ```sh
 lore get <practice-id>
 ```
 
-Read the full instructions and applicability conditions. The summary helps you choose what to read; the body is the guidance you apply. For this example, use it to define the settings card's requested scope and a proportionate verification plan.
+> **First run still warming up?** The first semantic query downloads and loads the local embedding model (~66 MB), and Pack installation builds the semantic index in the background. If `query` reports `state: preparing` (exit `1`), run `lore model load` and retry; if it reports `state: indexing` (exit `1`), track the returned `operationId` with `lore index operation <id>` and retry once ready. For any other setup error, see [Troubleshooting](./troubleshooting).
 
-## 5. Connect your agent
+### 4. Connect your agent
 
-Follow [Agent integration](./agent-setup) to install the Lorelum Skill, or install the [Codex Plugin](./codex) or [ZCode Plugin](./zcode) for those hosts. In a new task, ask:
+Install the official Plugin or Skill for your tool in [Agent setup](./agent-setup) (Codex, Oh-My-Pi, Antigravity, Claude Code, Cursor, WorkBuddy, ZCode, or any CLI-capable agent).
+
+Then start a new session and try a real task, for example:
 
 ```text
-Use Lorelum before planning this change. Describe the task and current
-decision, retrieve relevant Practices, and read the full text of any
-Practice you use. Explain how the guidance affects the plan.
+Review my current git diff with Lorelum and tell me what needs fixing before merge.
 ```
 
-Continue with [Retrieve and apply Practices](./retrieval) for query examples or [Install and manage Packs](./packs) to choose more knowledge.
+## Next steps
+
+- Learn effective lookup patterns in [Find & apply Practices](./retrieval).
+- Add domain Packs (code review, backend, React, writing, etc.) in [Install & manage Packs](./packs).
+- Package your team's own practices in [Create a Pack](./create-pack).

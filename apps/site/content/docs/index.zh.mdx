@@ -1,58 +1,60 @@
 ---
 title: 概述
-description: 在正确的任务、正确的时刻，为 Agent 提供正确的工程 Practice。
+description: 在任务需要时，为 AI Agent 按需检索合适的 Practice 指导。
 icon: BookOpen
 ---
 
-Lorelum 为 AI 编码 Agent 检索工程指引。它把可复用的工程经验组织成 **Practice**：离散、可检索、带适用条件的指导。**Knowledge Pack（知识包）** 将多条 Practice 组织成可安装、可分享的版本化集合，后文简称 Pack。
+Lorelum 是面向 AI Agent 的本地知识检索层。它把可复用的经验拆成独立、带适用条件的 **Practice**，并打包为可安装、可共享的版本化 **Knowledge Pack（知识包）**，下文简称 Pack。
 
-调用方描述 Agent 正在做什么、即将做出什么判断。Lorelum 从已安装 Pack 中检索相关 Practice 摘要，Agent 读取全文后，再将指导用于当前任务。
+与其把几百上千条规则塞进越写越长的 `AGENTS.md`，或在宿主里装满彼此冲突的知识型 Skill，不如只装一个很轻的 Lorelum 入口，让 Agent 在设计、编码和 Code Review 时共用同一套 Practice，按需只取出当下真正需要的那几条。
 
-专业团队可以维护自己的标准；vibe coder 和小团队也可以从共享 Pack 开始，不必先独自发现所有工程反模式。
+## 按需直达
 
-## 从这里开始
+| 你现在的目标 | 推荐入口 |
+| --- | --- |
+| 第一次上手 | [快速开始](./quickstart) — 装好 CLI、装一个 Pack、跑通第一次检索 |
+| 接入你正在用的 Agent | [接入 Agent](./agent-setup) — Codex、Oh-My-Pi、Antigravity、Claude Code、Cursor、WorkBuddy、ZCode 或通用 Skill |
+| 挑 Pack 与日常更新 | [安装与管理 Pack](./packs) — 官方 Pack、批量更新与团队私有源 |
+| 沉淀团队自己的规范 | [创建 Pack](./create-pack) 与 [Pack 格式规范](./reference/pack-format) |
+| 自定义配置、排障或写脚本 | [配置](./configuration)、[CLI 参考](./cli) 与 [故障排查](./troubleshooting) |
 
-| 你要做什么                        | 阅读                        |
-| --------------------------------- | --------------------------- |
-| 安装 Lorelum，检索第一条 Practice | [快速开始](./quickstart)    |
-| 选择安装方式或更新 CLI            | [安装](./installation)      |
-| 在编码 Agent 中使用 Lorelum       | [接入 Agent](./agent-setup) |
-| 查找和管理工程知识                | [安装与管理 Pack](./packs)  |
-| 编写自己的工程指引                | [创建 Pack](./create-pack)  |
-| 查询参数、返回字段或错误          | [CLI 参考](./cli)           |
+## 一次典型调用长什么样
 
-## 围绕任务和时刻检索
-
-有效的查询同时说明当前工作和需要做出的判断：
+如果 Pack Catalog 或任务输入已经给出了确切的 Practice ID（以下为已安装对应 Pack 时的示意），直接读取正文：
 
 ```sh
-lore query "我正在按现有设计实现设置卡片，准备确定改动范围、实现计划和验证方式。"
+lore get code-review.navigation.backend
 ```
 
-使用结果中的 `practiceId` 读取完整 Practice：
+如果不知道确切 ID，用自然语言描述现状和要解决的问题，再按返回的 `practiceId` 读取全文：
 
 ```sh
-lore get <practice-id>
+lore query "订单消费者在扣款完成前就先确认了队列消息，如何防止进程退出导致丢单？"
 ```
 
-同一任务在规划、实现、恢复和验证时，可能需要不同的指导。判断发生变化时可以再次检索，无需在每条命令前机械调用。具体方法见[检索与应用 Practice](./retrieval)。
+```yaml
+results:
+  - practiceId: backend-engineering.delivery.align-effects-and-acknowledgements
+    title: Align Durable Effects and Message Acknowledgements
+    stage: design
+    techStack: [backend]
+    appliesWhen: changing a business commit, external effect, publish, acknowledgement, offset commit, inbox, outbox, or deduplication rule
+```
+
+```sh
+lore get backend-engineering.delivery.align-effects-and-acknowledgements
+```
+
+检索完全在本地针对你已安装的 Pack 运行（默认走本地 embedding 模型，也支持离线 `--mode keyword`），不搜索互联网。
 
 ## 核心概念
 
-| 概念           | 含义                                                              |
-| -------------- | ----------------------------------------------------------------- |
-| Practice       | 独立完整的工程指引，说明适用条件、具体做法和需要避免的反模式。    |
-| Knowledge Pack | 围绕某个领域、技术栈或团队标准组织的版本化 Practice 集合。        |
-| Store          | 本地已安装 Pack 及其派生索引的存储位置。                          |
-| Skill          | 指导 Agent 判断何时检索、如何应用 Practice 的说明。               |
-| Plugin         | 面向具体 Agent 宿主的集成，包含 Skill 和受支持的宿主原生行为，例如 Hook 或 extension。 |
+| 概念 | 含义 |
+| --- | --- |
+| **Practice** | 独立完整的单条指导，包含适用时机（`applies_when`）、具体做法和反模式。 |
+| **Knowledge Pack** | 围绕某个领域、技术栈或团队规范组织的版本化 Practice 集合。 |
+| **Store** | 本地存放已安装 Pack 及其派生索引的目录。 |
+| **Skill** | 教 Agent 何时以及如何调用 `lore` 的精简操作说明。 |
+| **Plugin** | 面向具体宿主的原生集成，把 Skill 与受支持的 Hook / extension（如自动注入 Pack Catalog）打包在一起。 |
 
-默认自然语言检索使用本地 embedding 模型；也可以明确选择离线关键词检索。两者都检索所选 Store 中的 Pack，不搜索互联网。
-
-## Lorelum 的职责
-
-Lorelum 负责检索和排序 Practice。调用方负责描述任务与时刻、读取指导，并结合仓库事实和用户要求判断如何应用。
-
-Lorelum Core 不管理任务、不读取完整会话，也不自行推断宿主生命周期事件。[宿主 Plugin](./agent-setup) 在受支持的生命周期事件或模型请求中提供 Pack 路由元数据；宿主功能对比说明哪些 Agent 能收到目录，以及哪些宿主能向子 Agent 传递已读候选。目录或候选提示都不代表 Agent 已遵循某条 Practice。[为什么需要 Lorelum](./why-lorelum)说明它要解决的知识与判断缺位。
-
-> Lorelum 处于 public alpha。更新共享环境前，请阅读 [Alpha 兼容性](./alpha)。
+Lorelum 只负责检索和提供指导；具体代码阅读、范围判断和结果验证仍由 Agent 结合仓库事实完成。想了解设计背景见[为什么需要 Lorelum](./why-lorelum)，升级共享环境前可先看 [Alpha 兼容性](./alpha)。

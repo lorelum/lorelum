@@ -1,39 +1,64 @@
 ---
 title: Why Lorelum
-description: Bring engineering knowledge and judgment into the task when they are needed.
+description: Why huge static rule files and sprawling knowledge Skills break down—and why coding and code review belong on one Practice layer.
 icon: Lightbulb
 ---
 
-Working code can still miss an engineering boundary. A login page may render correctly while putting HTTP calls and token persistence inside the component. A narrow UI change may acquire extra behavior, abstractions, and tests before the user has agreed to any of them.
+Code can compile, render, and even pass a quick local test while still breaking critical engineering boundaries—acknowledging a queue message before payment commits, calling HTTP and persisting tokens directly inside a UI component, or adding unrequested abstractions to a small change.
 
-These problems share a knowledge-and-judgment gap: the relevant guidance does not reliably reach the agent, with its applicability boundary, when the agent plans or acts.
+The gap is rarely raw coding ability. It is **missing engineering judgment at the moment a decision is made**.
 
-## Make guidance specific to the decision
+## Why loading hundreds of static rules breaks down
 
-Project instructions remain useful for durable repository rules. Reusable engineering experience also needs a way to be selected for the current task.
+`AGENTS.md`, `CLAUDE.md`, and global instructions work well for a small set of repository-wide invariants. They stop scaling once experience grows to hundreds or thousands of rules:
 
-Lorelum packages that experience as Practices and retrieves them on demand. A query can describe the implementation goal, its scope and risk, and the moment of judgment:
+- **More rules lower per-rule compliance:** stuffing every deployment rule, concurrency invariant, UI guideline, and review checklist into every turn dilutes attention. Research shows frontier models drop to ~68% compliance at 500 simultaneous instructions ([*IFScale*, NeurIPS 2025](https://arxiv.org/abs/2507.11538)), and recall degrades in the middle of long contexts ([*Lost in the Middle*, TACL 2024](https://arxiv.org/abs/2307.03172)).
+- **Drift is silent:** an agent does not warn you when it ignores rule #247. It ships code that looks fine until you catch the violation yourself.
+- **Wrong timing and compaction loss:** scope discipline matters before coding starts; review criteria matter when reading a diff; verification rules matter before claiming done. After compaction in a long session, early prompt rules and original constraints easily fall out of the window.
+- **Hard to reuse from scratch:** solo developers and vibe coders do not always start with an expert rulebook ready to paste in.
 
-```sh
-lore query "I am implementing a settings card from an existing design. I am about to define the scope, implementation plan, and validation."
-```
+## Why Lorelum replaces sprawling "knowledge Skills"
 
-The agent reads relevant results with `lore get`, checks their applicability against the design and repository, and uses them to keep the plan proportional to the requested change.
+Splitting a huge prompt file into separate Skills works well for **tool and action Skills** (how to drive a specific CLI, script, or external API). Putting engineering standards, domain playbooks, and review guidelines into Skills runs into a different ceiling:
 
-## Support teams and individual developers
+- **Skill sprawl and collisions:** every installed Skill keeps its description in the system prompt. Install dozens of them and prompt metadata bloats, triggers miss or fire on the wrong Skill, and overlapping Skills contradict each other.
+- **Overlong monolithic Skills:** packing an entire React, backend, or review guide into one Skill recreates the same problem—triggering it dumps hundreds of lines into context when the task only needs one decision boundary.
+- **Even progressively indexed Skills are slow and noisy to search:** comprehensive Skills—such as Vercel's React guidelines or a full component-library Skill like HeroUI—often split rules behind a progressive index. Even then, the agent still has to read the index, guess which reference files to open, and traverse multiple documents before landing on the right rule, burning turns and pulling unrelated text into context along the way. Falling back to `rg`/`grep` has its own gaps: exact keyword search misses paraphrases, symptom descriptions, and cross-language queries (such as asking in Chinese against English docs), while returning noisy literal matches.
+- **Unreliable triggering across hosts:** even after installing a library Skill like HeroUI—and even if you add a reminder in `AGENTS.md` such as "reuse existing HeroUI components before building custom UI"—there is still no guarantee the agent will trigger the Skill or read the component docs when it starts coding. Skill formats and trigger reliability also vary widely across hosts.
 
-Teams can maintain Practices for their own standards and recurring decisions. Vibe coders and small teams can install shared Knowledge Packs to access experience they have not yet collected themselves.
+With Lorelum, you install **one** thin Lorelum Skill or Plugin as the entry point and move actual engineering knowledge into small, independently retrievable **Practices** inside versioned **Knowledge Packs**. One local semantic query jumps straight to the relevant candidates, and `lore get` loads only the single Practice needed—no multi-hop directory browsing or keyword guessing. No system can guarantee 100% model compliance, but Lorelum's native host Plugins noticeably improve follow-through by surfacing a compact Pack Catalog at session start, carrying read candidates across subagents and compaction on supported hosts, and integrating with host-native reminders. Action Skills stay Skills; engineering knowledge lives in Lorelum.
 
-Packs are versioned and portable across command-capable agents. The [Skill](./agent-setup) explains when to retrieve, while the CLI supplies the same retrieval and reading interface.
+## A concrete example: coding and code review share the same Practices
 
-## Revisit guidance as the work changes
+Compare how teams typically run AI code review today:
 
-A task can need scope guidance before implementation, recovery guidance after context loss, and verification guidance before a completion claim. The caller can query again for those moments.
+- **Ad-hoc review with a plain agent ("review this diff"):** lightweight and native to your session, but driven by generic model taste. It catches surface bugs and style nits while missing domain boundaries and team invariants unless you manually restate them every time.
+- **Heavyweight standalone review frameworks (such as OpenCodeReview-style pipelines):** they introduce heavy multi-agent orchestration, custom rule loaders, and a separate review workflow. Beyond the setup and maintenance weight, **their rule mechanism is disconnected from how the agent writes code**. Even if your team already maintains coding Skills, wiring a heavyweight CR framework to stay in sync with host-specific Skills is clumsy—two rule formats, two loading mechanisms, duplicated upkeep, and rules only appear *after* the code is already written.
 
-Lorelum Core does not inspect the whole conversation or control compaction. Lifecycle integrations depend on the host. [Host Plugins](./agent-setup) provide an installed-Pack catalog at supported lifecycle events or model requests; the host capability comparison defines each integration's scope. Broader compaction guidance described in the project research is not a universal shipped capability.
+**With Lorelum, writing code and reviewing code read from the exact same Practice library:**
 
-## Keep responsibility with the caller
+- **During design and implementation:** the agent retrieves the relevant domain and planning Practices *before* mistakes enter the diff.
+- **During code review:** the same agent—in the same lightweight session—retrieves both review-method Practices (such as subtractive review or checking failure paths) and the exact same domain Practices that govern the code under review.
 
-Retrieval gives the agent relevant guidance, not proof that the implementation is correct. The agent still needs to read the code, honor the user's scope, and verify the requested result. Practice applicability determines whether a recommendation belongs in this task.
+No heavyweight external review orchestrator, and no brittle glue between a standalone CR tool and a pile of host-specific Skills—**one versioned source of truth from planning through implementation, review, and verification**.
 
-Start with [Quickstart](./quickstart), then [Retrieve and apply Practices](./retrieval) to use that guidance in real work.
+## Team alignment, institutional knowledge, and the Pack ecosystem
+
+For engineering teams, scattered judgment hurts even more. Teammates often use different coding agents—Codex, Oh-My-Pi, Antigravity, Claude Code, Cursor—while architecture invariants, postmortem lessons, release checklists, and review standards stay buried in wikis, chat threads, or senior engineers' heads. New hires ramp slowly, and agents drift away from team conventions.
+
+Lorelum turns that knowledge into **reviewable, versioned, host-agnostic Knowledge Packs**:
+
+- **Zero-install project Packs inside the repository (Pack in Repo):** Packs do not have to live only in your global `~/.lorelum` Store. Commit project or team Packs directly under `<repo>/.lorelum/packs/`—as soon as a teammate works inside that directory (or any subdirectory), `lore query`, `lore get`, and `lore index` automatically discover and load them with **no `lore pack install` required**. Nested `.lorelum/` layers inherit parent-to-child and incrementally override matching Practice IDs over your global Store (with optional `.lorelum/config.yaml` controls for `base: user|none`, priority, and enable/disable), while derived indexes stay in your user-level cache without touching the repo (see [Project Packs in a repository](./packs#project-packs-in-a-repository)).
+- **Cross-repo registries and hosted cloud Pack hubs:** for organization-wide standards shared across multiple repositories, teams can host a private Git Registry and register a local alias with `lore registry add` for `pack install`/`update`; a hosted cloud Pack registry for larger-scale distribution and collaboration is also in development on the exact same Practice format and CLI workflow.
+- **Public Packs and a Pack marketplace:** teams should not have to rediscover universal engineering lessons from scratch. Alongside the [official Knowledge Pack catalog](https://github.com/lorelum/lorelum-packs), Lorelum is building a public Pack marketplace (similar in spirit to `skills.sh`) so solo developers and teams can discover and install curated public Packs alongside their repo-local and private team Packs.
+
+## Task-and-moment retrieval—guidance, not autopilot
+
+Instead of loading everything upfront, Lorelum lets the agent fetch a small set of relevant Practices using two clues:
+
+- **What it is doing:** designing a layered API, fixing a concurrency edge case, simplifying React state, writing a PR description.
+- **What moment it is in:** scoping a plan, reviewing a diff, re-grounding after compaction, or preparing to declare a task complete.
+
+Each **Practice** is self-contained—stating `applies_when`, concrete actions, anti-patterns, and where it stops applying. Lorelum surfaces experience; it does not replace judgment. The agent still reads the real codebase, honors your scope, and verifies actual behavior before deciding which Practices apply.
+
+Ready to try it? Head to [Quickstart](./quickstart).

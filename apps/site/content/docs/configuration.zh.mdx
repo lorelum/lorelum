@@ -1,42 +1,53 @@
 ---
 title: 配置
-description: 配置 Agent Hook、Store、本地模型和服务。
+description: 配置 Agent Hook、Store、检索策略、本地模型、服务超时与日志。
 icon: Settings
 ---
 
-Lorelum 默认即可使用。用户级配置保存在 `~/.lorelum/config.yaml`，并由所有 Store 共享。
+Lorelum 开箱即用，无需先建配置文件。需要自定义时，编辑用户级 `~/.lorelum/config.yaml`（所有 Store 共用）。
+
+## 常用配置速查
+
+| 目的 | `~/.lorelum/config.yaml` 字段 | 默认值 | 何时生效 |
+| --- | --- | --- | --- |
+| 关闭后台 CLI 更新提醒 | `updates.autoCheck` | `true` | 下次调用 |
+| 让间接调用 `lore` 的脚本也带会话身份 | `agent.shellSessionInjection` | `lore-only` | 下次 Hook |
+| 覆盖 Oh-My-Pi 外部 shell 语法 | `agent.omp.shell` | 自动识别 | 下次 Hook |
+| 给子 Agent 也注入 Pack Catalog（Oh-My-Pi / Antigravity） | `agent.subagentPackCatalog` | `false` | 下次子会话 / 刷新 |
+| 切换默认向量检索方法 | `query.retrievalMethod` | `multi-view-vector` | 下次 query/index |
+| 控制查询等待时间与部分覆盖率 | `query.maxWaitMs`、`query.minCoveragePercent` | `3000`、`0` | 下次 query |
+| 指定本地模型路径或下载镜像 | `embedding.*` | 自动下载 | 重启 Backend |
+| 调整 Backend 超时 | `backend.*` 或 `LORELUM_BACKEND_*_MS` | `10000` / `5000` / `5000` | 重启 Backend |
+| 设置持久日志级别 | `logging.level` | `info` | 下次调用 / 重启 Backend |
+
+---
 
 ## 自动更新检查
 
-支持的 Agent 会话集成默认启用 Lorelum 发行版发现。检查运行在独立、短生命周期的后台进程中，正常命令不等待发行网络结果。成功结果复用 1 小时，失败冷却 15 分钟；运行不同 CLI 版本时有独立检查资格。已就绪的提示按“当前运行版本／目标版本”组合投递一次，不在每次调用中重播。交互和支持入口见[自动更新提示](./installation#agent-会话中的自动更新提示)。
-
-同时关闭自动联网与提示：
+关闭后台版本检查和 Agent 会话提醒（手动 `lore update` 和 `lore update --apply` 仍照常可用）：
 
 ```yaml
 updates:
   autoCheck: false
 ```
 
-这是布尔项，默认 `true`。删除或设为 `true` 可重新启用，不会清除提示历史；下一次合格调用读取改动，无需重启 Backend。配置无效或无法读取时跳过自动更新工作，不阻塞原命令。显式 `lore update` 和 `lore update --apply` 始终可用，每次重新查询发行版。
+提醒触发方式见[自动更新提示](./installation#agent-会话中的自动更新提示)。
 
 ## Agent shell 会话身份
 
-`agent.shellSessionInjection` 是支持 shell 会话绑定的 Agent 集成共用的配置，决定哪些 shell 命令会得到会话身份。默认 `lore-only`：只检查外层命令文本是否含独立的 `lore` 字样。直接调用、管道和命令替换中的 `lore` 都能匹配；Hook 不解析命令，也不读取脚本文件。例如外层只有 `sh script.sh` 时，即使脚本内部调用了 `lore get`，这次读取也可能无法关联到对话。反过来，外层文本只是提到 `lore` 也可能触发注入。
+`agent.shellSessionInjection` 控制在支持 shell 会话绑定的宿主中，哪些命令会注入会话身份（背景见[会话中的已读候选](./agent-setup#会话中的已读候选)）：
 
-需要覆盖本地脚本内的间接调用时，在 `~/.lorelum/config.yaml` 加入：
+- `lore-only`（默认）：仅当外层命令文本包含独立 `lore` 字样时注入。
+- `all-shell`：对每次受支持的 shell 工具调用注入（适合在本地脚本内部间接调用 `lore get` 的场景）。
 
 ```yaml
 agent:
   shellSessionInjection: all-shell
 ```
 
-`all-shell` 为每个受支持的 shell tool 命令传递身份，不影响非 shell tool。删除该字段或设为 `lore-only` 即恢复默认。支持此功能的 Hook 会在下一次调用时读取改动，无需重启 Backend。配置无效时，该次 Hook 不改写命令，也不阻塞工具。两种模式下 Hook 仍会在每次匹配的 shell 调用中运行；默认模式减少的是命令改写和变量可见性，不是 Hook 进程开销。
+### Oh-My-Pi 外部 shell 语法覆盖
 
-这是 Agent 共用配置，不属于 Codex。只有宿主 Plugin 支持 shell 会话绑定时才生效；单靠设置该字段不会新增 Hook。会话已读候选的共用行为见[接入 Agent](./agent-setup#会话中的已读候选)，具体支持的 Hook 以各宿主指南为准。
-
-omp 的普通 Bash 工具无需配置 shell，Windows 也是如此。命名服务和可用的本地 PTY 会使用 omp 解析后的外部 shell，Lorelum 可识别 POSIX shell、PowerShell、CMD 和 fish。
-
-如果自动选择与实际工具环境不一致，可以在 `~/.lorelum/config.yaml` 中覆盖：
+Oh-My-Pi（`omp`）的普通 Bash 调用自动使用 POSIX 语法（Windows 也是如此）。若命名服务或本地 PTY 使用了无法自动识别的外部 shell，可手动指定：
 
 ```yaml
 agent:
@@ -44,91 +55,56 @@ agent:
     shell: powershell # bash、powershell、cmd 或 fish
 ```
 
-覆盖作用于所有 omp shell 调用；不会更改 omp 自身设置，也不能区分混合模式。删除字段可恢复自动选择。外部 shell 未知时，Lorelum 保留原命令但不注入身份；如果知道其语法，可设置对应覆盖。为保持 CMD 原命令行为，多行命令或使用百分号展开这两个身份变量的命令也不注入身份，设置覆盖不能消除这一限制。这些读取可能无法关联会话。值无效同样跳过注入，原命令不中断。下一次调用读取设置，无需重启 Backend。远程客户端终端和自定义 wrapper 不一定向 Hook 暴露实际 shell。
+注：使用 `cmd` 时，多行命令或引用 `%LORELUM_HOST_*%` 展开的命令会跳过注入，避免破坏原命令语义。
 
 ## 子 Agent Pack 目录
 
-`agent.subagentPackCatalog` 由 [omp](./omp) 与 [Antigravity (`agy`)](./agy) 集成共同读取；Codex、Claude Code、Cursor、WorkBuddy 和 ZCode 不读取此配置，设置它不会改变这些宿主的行为。
-
-在 omp 与 Antigravity（`agy`）中，Main 始终获得 Pack Catalog。子 Agent 默认只收到源头 Main 成功读取 Practice 的有界摘要。希望子 Agent 也看到 Pack 目录时，将下面的配置合并到 `~/.lorelum/config.yaml` 已有的 `agent` 段：
+仅由 [Oh-My-Pi](./omp) 与 [Antigravity](./agy) 读取。主会话始终获得 Pack Catalog，子 Agent 默认只收源头主会话的已读候选。如需让子 Agent 也看到 Pack 目录元数据（不注入正文）：
 
 ```yaml
 agent:
   subagentPackCatalog: true
 ```
 
-这是布尔配置，默认 `false`；删除该字段或设为 `false` 即恢复默认。开启后只额外提供 Pack 名称、描述和适用范围等目录元数据，不注入完整 Pack 或 Practice 正文。不改变 Main 的 Catalog、候选查询或子 Agent 自己 get 的归属；子 Agent 自己的读取不会自动并入 Main。
-
-CLI 在下一次子 Agent Catalog 读取时生效（Antigravity 的下一次子会话 `SessionStart`，或 omp 的下一次子 Agent bridge / 会话 / compact 刷新），无需重启 Backend。子 Agent 不会仅因没有 Catalog 自动列出 Pack 补齐目录；任务确实需要独立发现材料时仍可按需查询或浏览。
-
 ## 选择 Store
 
-用 `--store-root` 将项目的 Pack 和 index 单独保存：
+使用 `--store-root <path>` 将某个项目的 Pack 与索引从默认 Store 中隔离出来：
 
 ```sh
 lore --store-root /path/to/store pack install agentic-coding
 lore --store-root /path/to/store query "认证改动应该怎样验证？"
 ```
 
-安装、index、query 和 `get` 应使用同一个 Store root。这个选项只选择 Store 中的 Pack 数据，不会改变 query cache、模型、模型缓存、Backend 地址或 runtime 目录。
+相关的 `install`、`query`、`get` 和 `index` 命令应传入相同的 `--store-root`。模型缓存、查询缓存和 Backend 仍为用户级共享。
+
+---
 
 ## Semantic 检索方法
 
-Semantic query 默认使用 `multi-view-vector`，无需配置。若希望为后续 query、index 命令和安装后的 index synchronization 显式写明默认方法，可使用：
+默认语义查询使用 `multi-view-vector` 并与关键词排名融合（`rrf60`）。如需改为单向量整篇匹配（`single-vector`）：
 
 ```yaml
 query:
-  retrievalMethod: multi-view-vector
+  retrievalMethod: multi-view-vector # 或 single-vector
 ```
 
-`retrievalMethod` 选择 Practice 和题面的向量表示方法。设为 `multi-view-vector` 时，索引完整的普通查询会合并多视图向量和关键词匹配的排名（`ranking: "rrf60"`）。设为 `single-vector` 时，只比较完整文档向量与查询向量（`ranking: "vector"`）。删除该字段或设为 `multi-view-vector` 即可恢复默认。只接受这两个 ID。
-
-下一次 semantic query、`index status`、`index build`、`index rebuild` 或安装后的 index synchronization 都会读取当前选择，无需重启 Backend。每种方法的 index 与 progress 状态独立。已有 single-vector artifact 会保留在缓存中，但默认方法需要独立的 multi-view index，初次可能返回 `preparing` 或 `indexing`。兼容的 multi-view artifact 不会仅因默认值切换而重建；切回任一方法也可复用兼容的缓存工作。详见 [Index 命令](./reference/indexing)。
-
-同一次 query 或 index 命令（包括安装后的 index synchronization）中，logging 与检索设置共享该次调用首次读取的配置文档。即使指定 `--debug`，logging 也会从这份文档解析持久设置；该 flag 只把本次调用的 effective level 设为 `debug`，不会跳过 `logging.level`。读取后发生的编辑从下一次调用生效，不会在当前命令中途混用新值；各消费者仍只校验自己使用的设置。
-
-读取该配置的命令遇到非法方法值会返回 `query.config-invalid`，修正或删除该字段即可。要把默认排名与纯多视图向量对照，可用相同题面加 `--mode multi-view-vector` 查询。两种显式向量 mode 都使用纯向量排序，仅为本次调用覆盖配置的方法，即使原方法值非法也能使用。其他配置错误照常报告。`--mode keyword` 仍可离线使用，忽略该字段。详见 [query 示例](./reference/query)。
+两种方法各自维护独立索引。若只想单次对比，可直接加 `--mode multi-view-vector` 或 `--mode single-vector`（详见 [`query` 参考](./reference/query)）。
 
 ## Query cache 与等待策略
 
-cache 是用户级、可删除重建的派生数据，默认在 `~/.lorelum/cache`，不会写入 `.lorelum/`、Git metadata 或 LocalStore。使用 `--cache-root <path>` 为一次 query/index/cache 命令选择隔离 cache。在兼容的检索方法与模型配置下，相同最终 Practice 语料会复用 artifact 与 embedding vector；目录路径、Git、worktree、branch、commit 和 mtime 不参与 artifact ID。
+派生查询缓存位于 `~/.lorelum/cache`（可用 `--cache-root <path>` 单次覆盖），可通过 `lore cache status` 查看、`lore cache prune` 清理。
 
 ```yaml
 query:
-  maxWaitMs: 3000
-  minCoveragePercent: 0
+  maxWaitMs: 3000          # 0–120000 毫秒
+  minCoveragePercent: 0    # 0–100 百分比
 ```
 
-两个值分别是 `0–120000` 的整数毫秒和 `0–100` 的整数百分比。超出 `maxWaitMs` 时，后台 operation 继续；已验证 current progress 达到 `minCoveragePercent` 时，query 可以返回 partial result。运行 `lore cache status` 查看大小与 progress，运行 `lore cache prune` 显式删除未被 build/query 使用的 derived state。
-
-## 本地模型
-
-默认 query 和 semantic index 使用固定的本地 embedding 模型。Lorelum 按需下载并复用缓存文件，缓存位于 `~/.lorelum/models/`。
-
-```sh
-lore backend start
-lore model status
-lore model load
-lore model unload
-```
-
-独立运行 model 命令需要 Backend 已启动，因此提前准备模型时先运行 `backend start`。`load` 等待模型准备和加载完成；`unload` 释放运行时，但保留模型缓存。详见 [Model 命令](./reference/model)。
-
-## 本地服务
-
-semantic 检索需要服务时，Backend 会自动启动。修改模型或 Backend 配置后可以用以下命令检查或重启；切换 `query.retrievalMethod` 不需要重启：
-
-```sh
-lore backend status
-lore backend stop
-lore backend start
-```
-
-Backend 或模型配置无效时会明确报错，修改后需要重启 Backend；Agent Hook 的配置在下一次 Hook 调用时生效，检索方法在下一次相关命令时生效。
+索引构建超过 `maxWaitMs` 时，后台构建会继续；若已完成进度达到 `minCoveragePercent`，`query` 可先返回 `partial` 结果（传 `--require-complete` 会在等待预算内拒绝部分结果；若仍未完成则返回 `preparing` 或 `indexing`）。
 
 ## 模型设置
 
-需要覆盖默认值时，在 `config.yaml` 中加入 `embedding`：
+语义检索使用固定的本地 Q4_0 embedding 模型（缓存在 `~/.lorelum/models/`，大小 66,345,216 字节，SHA-256 `18e8ce8ce834790618e90d26bed465cca87362076f3042eb0d8eee0732596f59`）。可配合 `lore backend start`、`lore model status`、`lore model load` 和 `lore model unload` 手动管理。
 
 ```yaml
 embedding:
@@ -142,45 +118,37 @@ embedding:
 
 | 字段 | 默认值 | 用途 |
 | --- | --- | --- |
-| `embedding.modelPath` | 未设置 | 固定模型文件的绝对路径；Lorelum 会验证，但不会覆盖该文件。 |
-| `embedding.cacheDirectory` | `~/.lorelum/models` | 未设置 `modelPath` 时使用的缓存绝对路径。 |
-| `embedding.threads` | `4` | CPU 线程数，范围 1–64。 |
-| `embedding.download.enabled` | `true` | 缺少模型时是否允许下载。 |
-| `embedding.download.url` | 内置固定来源 | 同一模型文件的 HTTPS 镜像，需支持断点续传。 |
-| `embedding.download.connectTimeoutSeconds` | `30` | 各连接阶段的超时秒数。 |
-| `embedding.download.stallTimeoutSeconds` | `60` | 连续没有收到文件字节的最长秒数。 |
-| `embedding.download.maxAttempts` | `3` | 临时网络错误的尝试次数。 |
+| `embedding.modelPath` | 未设置 | 预先放置的固定模型文件绝对路径（只校验，不覆盖）。 |
+| `embedding.cacheDirectory` | `~/.lorelum/models` | 未设置 `modelPath` 时的缓存目录。 |
+| `embedding.threads` | `4` | CPU 线程数（`1–64`）。 |
+| `embedding.download.enabled` | `true` | 缺失模型时是否允许自动下载（设为 `false` 且本地无有效文件时返回 `embedding.not-configured`）。 |
+| `embedding.download.url` | 内置来源 | 同一固定模型文件的 HTTPS 镜像（需支持断点续传）。 |
+| `embedding.download.connectTimeoutSeconds` | `30` | 单次连接超时秒数。 |
+| `embedding.download.stallTimeoutSeconds` | `60` | 持续无字节到达的超时秒数。 |
+| `embedding.download.maxAttempts` | `3` | 临时网络错误重试次数。 |
 
-自定义路径或镜像必须提供固定的 Q4_0 模型：66,345,216 字节，SHA-256 为 `18e8ce8ce834790618e90d26bed465cca87362076f3042eb0d8eee0732596f59`。它不能用来选择其他模型。禁用下载且没有有效模型时，加载返回 `embedding.not-configured`。
+修改 `embedding.*` 或 `backend.*` 后，运行 `lore backend stop && lore backend start` 重启 Backend 生效。
 
 ## 服务设置
 
 ```yaml
 backend:
-  startupTimeoutMs: 10000
-  requestTimeoutMs: 5000
-  shutdownTimeoutMs: 5000
+  startupTimeoutMs: 10000   # 1–120000 毫秒
+  requestTimeoutMs: 5000    # 1–120000 毫秒
+  shutdownTimeoutMs: 5000   # 1–120000 毫秒
 ```
 
-三个值均为 1–120000 的整数，单位毫秒。以下环境变量可以覆盖 YAML：
-
-- `LORELUM_BACKEND_STARTUP_TIMEOUT_MS`
-- `LORELUM_BACKEND_REQUEST_TIMEOUT_MS`
-- `LORELUM_BACKEND_SHUTDOWN_TIMEOUT_MS`
-
-startup 控制服务与 native runtime 启动，request 控制单次请求，shutdown 控制卸载与停止。模型文件的下载时间由上面的下载设置控制。
-
-Backend 只在启动时读取一次这些设置。修改 YAML 或环境变量不会改变正在运行的实例；重启 Backend 后才会生效。`backend status`、`backend stop` 和 model 命令不会写入配置文件。
+也可用同名环境变量覆盖 YAML：`LORELUM_BACKEND_STARTUP_TIMEOUT_MS`、`LORELUM_BACKEND_REQUEST_TIMEOUT_MS`、`LORELUM_BACKEND_SHUTDOWN_TIMEOUT_MS`。Backend 仅在启动时读取一次。
 
 ## 配置错误与 logging 回退
 
-每条命令只校验自己实际使用的设置。终止配置错误保持现有错误码和退出行为。设置失败时，消息会指出实际来源、字段名和规则；文档错误则说明已知类别，并仅在位置可靠时显示行列号。环境变量错误会直接指出变量名。Lorelum 不会打印 YAML 片段；未知字段会显示字段名，不回显它的值。按消息修正或删除对应设置；Lorelum 不会改写已有配置文件。
+每条命令只校验自身用到的配置项；配置非法时会指出字段名与规则并报错，不修改原文件。
 
-可选的 `logging.level` 接受 `error`、`warn`、`info` 或 `debug`：
+在 `~/.lorelum/config.yaml` 中设置持久日志级别：
 
 ```yaml
 logging:
-  level: info
+  level: info # error、warn、info 或 debug
 ```
 
-缺少 `logging` 段、配置为 `logging: {}` 或设置了合法 level 时，都不会产生回退提示。如果 logging 段或 level 无效或无法读取，持久等级会回退为 `info`；本次调用指定 `--debug` 时，effective level 为 `debug`。stderr 会显示一条非阻塞提示，说明这两个等级。即使使用 `--json` 或 `--log-level error`，这条提示仍会显示；JSON stdout 仍保持现有 envelope。CLI 和 Hook 会在下一次调用重新读取配置；Backend daemon 在启动时读取 logging level。
+若 `logging` 配置无效或不可读，Lorelum 会自动回退为 `info`（单次带 `--debug` 时本次生效级别为 `debug`），并在 stderr 输出非阻塞提示，不影响普通文本或 `--json` 输出。
