@@ -17,7 +17,7 @@ CLI-first 集成的 Skill SHALL 将已提供的 Installed Pack Catalog 作为 ro
 
 当任务符合 Catalog 中声明了确切 Practice ID 的入口，或任务已收到相关的确切 ID，Skill MUST 直接执行 `lore get <practice-id>`。单独读取已知 ID 无须先建立 Catalog。当任务值得检索且 Practice ID 未知时，Skill MUST 执行针对当前问题的自然语言语义查询。准备使用 Practice 前 MUST 读取其完整内容。
 
-入口是否适用 SHALL 按用户要求的动作和该动作的对象判断。评审已有代码变更以找缺陷、回归或合并阻塞项时，适用代码评审入口。起草或审阅 PR 标题和描述时，适用写作指导。两项都要求时，代码评审 MUST 从评审入口开始，写作指导按其单独需要检索。已知入口不可用时，Skill SHALL 继续使用任务证据，仅就仍待判断的具体问题检索。
+Skill MUST 按当前请求及会话确定用户要执行的活动和它的对象。匹配入口不要求固定措辞，也不要求先识别该活动内的具体问题或领域。请求包含多项活动时，Skill MUST 分别选择指导，不得以其中一项的指导替代另一项的适用入口。读取入口后，再按正文和实际任务选择后续指导。入口不可用时，Skill SHALL 继续使用任务证据，仅就仍待判断的具体问题检索。
 
 Cursor 的 `sessionStart` Hook 是 fire-and-forget，宿主不保证注入的 Catalog 在首个 turn 前可见。因此 Cursor 集成的 Skill SHALL 复用实际可见的 Catalog。需要发现 Pack 而 Catalog 缺失或不可见时，按 generic Skill 规则执行一次 `lore pack list --details`。
 
@@ -29,9 +29,9 @@ Cursor 的 `sessionStart` Hook 是 fire-and-forget，宿主不保证注入的 Ca
 - **WHEN** 当前任务符合 Catalog 描述中的入口触发条件，或任务已收到相关确切 Practice ID
 - **THEN** Skill MUST 先用 `lore get <practice-id>` 读取入口，后续按任务需要选择指导。精确读取前不得运行语义 query 或仅为该次读取建立 Catalog
 
-#### Scenario: Review and PR writing share terminology
-- **WHEN** 当前上下文已确定评审对象是已有代码变更，用户请求简短复查，且 Catalog 列有代码评审入口和 PR 写作指导
-- **THEN** Skill MUST 以 `lore get` 直读代码评审入口作为评审的首次检索，并按 diff 选择后续指导
+#### Scenario: An activity is clear before its specific questions
+- **WHEN** 根据当前请求及会话可确定用户要执行的活动，且 Catalog 声明了适用入口，但尚未识别该活动中的具体工程问题
+- **THEN** Skill MUST 直接读取该入口，不得先构造领域问题来检索入口，并应依据入口及任务证据确定后续需要的指导
 
 #### Scenario: Entry guidance is relevant to a delegated task
 - **WHEN** Agent 委派一项适用入口 Practice 的任务，而接收者看不到 Catalog

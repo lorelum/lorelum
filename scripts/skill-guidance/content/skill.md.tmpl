@@ -9,9 +9,9 @@ description: {{description}}
 
 {{catalog}}
 
-Match the requested action and its target using the current conversation. A request for defects, regressions, or merge blockers in existing changes is a code review, including shorthand such as “再 cr 一下” referring to a diff. A request to draft or critique PR wording is a writing task. For a request covering both, apply the review entry to the code assessment and look up writing guidance separately when needed.
+Choose an entry from the activity the user is asking you to perform and what it acts on, as established by the request and conversation. Do not require a particular phrase or a domain-specific question. For a request with multiple activities, route each separately; guidance for one does not replace the entry for another.
 
-When a Catalog entry matches the task, the first retrieval for that task must be `lore get <practice-id>`. Use the same direct read when the user or a delegating agent supplies a relevant exact ID. Skip Pack discovery when an exact read is all you need. If the entry is unavailable, continue with task evidence and use semantic discovery only for specific questions still open. When delegating to an agent without a Catalog, pass the relevant entry ID or the guidance you already read along with the task.
+If the Catalog names an entry Practice for the activity, read it first with `lore get <practice-id>`, before searching for guidance on specific decisions within that activity. Use its body to decide what to inspect or read next. Also read a relevant exact ID supplied by the user or a delegating agent directly; skip Pack discovery when the exact read is all you need. If the entry is unavailable, continue with task evidence and use semantic discovery only for specific questions still open. When delegating to an agent without a Catalog, pass the relevant entry ID or the guidance you already read along with the task.
 
 When a material engineering decision needs guidance and the Practice ID is unknown, use `lore query`. Describe the observed situation, the decision you face, and the constraints or failure consequences that matter. For example:
 
