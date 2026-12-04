@@ -18,8 +18,7 @@
 
 > **Public alpha。** 提供 macOS Apple Silicon、Linux x64 和 Windows x64 的预编译发行包。macOS 是 Lorelum 优先适配、验证更充分的发布平台；Linux 和 Windows 提供尽力支持，不保证在所有发行版、系统构建、硬件和本地安全策略下的兼容性与性能。CLI 合同、Pack 格式和索引可能随版本变化，暂不保证自动迁移。
 
-> [!IMPORTANT]
-> **升到首个 beta 前，请用过渡 alpha 迁移每个 v1 Pack Store。** beta 会删除 `p-<name>` 目录布局和 alpha 专用的 `pack migrate` 命令。请用提供该命令的 alpha CLI 运行 `lore pack migrate`；其他 Store 使用 `lore --store-root <路径> pack migrate`。迁移后用 `lore pack list <名称>` 重新获取 `packRoot`，不要沿用旧资源路径。仅在 alpha 上更新 Pack **不需要迁移**。
+> [!IMPORTANT] **升到首个 beta 前，请用过渡 alpha 迁移每个 v1 Pack Store。** beta 会删除 `p-<name>` 目录布局和 alpha 专用的 `pack migrate` 命令。请用提供该命令的 alpha CLI 运行 `lore pack migrate`；其他 Store 使用 `lore --store-root <路径> pack migrate`。迁移后用 `lore pack list <名称>` 重新获取 `packRoot`，不要沿用旧资源路径。仅在 alpha 上更新 Pack **不需要迁移**。
 >
 > **准备发版？** 发布最后一个过渡 alpha 或首个 beta 前，请核对 [Pack Store 切换清单](./docs/development/release.md#pack-store-beta-cutover)。
 
@@ -89,7 +88,7 @@ Agent 判断何时查询、哪些 Practice 适用。Lorelum 提供检索到的�
 - **本地 semantic retrieval。** 用 `lore query` 围绕任务和时刻检索已安装 Practice，本地 Backend 在请求之间复用 embedding 模型。
 - **Practice 全文读取。** 用 `lore get` 阅读完整指导和适用条件，再决定如何应用。
 - **版本化 Knowledge Pack。** 安装、查看、更新和移除 Pack，通过 `--store-root` 管理独立知识集合。
-- **Agent 集成。** 在能执行命令的 Agent 中使用 Lorelum Skill；Codex、Claude Code、WorkBuddy、ZCode、Cursor 和 omp 都有包含 Pack Catalog 的官方 Plugin。
+- **Agent 集成。** 在能执行命令的 Agent 中使用 Lorelum Skill；Codex、omp、Antigravity（`agy`）、Claude Code、WorkBuddy、ZCode 和 Cursor 都有包含 Pack Catalog 的官方 Plugin。
 - **明确的离线路径。** 用 `lore query --mode keyword` 按关键词匹配，无需模型或 Backend。
 - **Pack 编写工具。** 通过 CLI 验证源文件、格式化 Practice，并维护本地化状态。
 
@@ -126,19 +125,20 @@ lore get <practice-id>
 
 完成快速开始后，按你使用的编码 Agent 选择接入方式：
 
-| 宿主                   | 接入方式                                               |
-| ---------------------- | ------------------------------------------------------ |
-| Codex                  | 官方 Plugin，包含 Skill 和 Pack 目录 Hook              |
-| WorkBuddy              | 官方 Plugin，包含 Skill、`/lore` 命令和 Pack 目录 Hook |
-| ZCode                  | 官方 Plugin，包含 Skill、`/lore` 命令和 Pack 目录 Hook |
-| Claude Code            | 官方 Plugin，包含 Skill 和 Pack 目录 Hook              |
-| Cursor                 | 官方 Plugin，包含 Skill、`/lore` 命令和 Pack 目录 Hook |
-| omp                    | 官方 Plugin，包含 Skill、Pack Catalog、会话读取关联与 task/eval 子 Agent 已读候选提示 |
-| 其他能执行命令的 Agent | 宿主支持的 Skill 或项目指令                            |
+| 宿主 | 接入方式 |
+| --- | --- |
+| Codex | 官方 Plugin，包含 Skill 和 Pack 目录 Hook |
+| omp | 官方 Plugin，包含 Skill、Pack Catalog、会话读取关联与 task/eval 子 Agent 已读候选提示 |
+| Antigravity (`agy`) | 官方 Plugin，包含 Skill（`/lorelum`）、Pack Catalog、`run_command` 会话关联与子 Agent 源头主会话已读候选 |
+| Claude Code | 官方 Plugin，包含 Skill 和 Pack 目录 Hook |
+| Cursor | 官方 Plugin，包含 Skill、`/lore` 命令和 Pack 目录 Hook |
+| WorkBuddy | 官方 Plugin，包含 Skill、`/lore` 命令和 Pack 目录 Hook |
+| ZCode | 官方 Plugin，包含 Skill、`/lore` 命令和 Pack 目录 Hook |
+| 其他能执行命令的 Agent | 宿主支持的 Skill 或项目指令 |
 
 安装选定的 Skill 或 Plugin 后，启动一个新任务，要求 Agent 在确定重要计划或实现决定前使用 Lorelum。每个宿主页都提供各自的更新步骤和最短排查路径。
 
-安装与功能差异见[接入 Agent 与宿主功能对比](https://lorelum.com/zh/docs/agent-setup#宿主功能对比)；[Codex](https://lorelum.com/zh/docs/codex)、[Claude Code](https://lorelum.com/zh/docs/claude)、[WorkBuddy](https://lorelum.com/zh/docs/workbuddy)、[ZCode](https://lorelum.com/zh/docs/zcode)、[Cursor](https://lorelum.com/zh/docs/cursor) 和 [omp](https://lorelum.com/zh/docs/omp) 指南分别说明宿主的安装与验证。
+安装与功能差异见[接入 Agent 与宿主功能对比](https://lorelum.com/zh/docs/agent-setup#宿主功能对比)；[Codex](https://lorelum.com/zh/docs/codex)、[omp](https://lorelum.com/zh/docs/omp)、[Antigravity (`agy`)](https://lorelum.com/zh/docs/agy)、[Claude Code](https://lorelum.com/zh/docs/claude)、[WorkBuddy](https://lorelum.com/zh/docs/workbuddy)、[ZCode](https://lorelum.com/zh/docs/zcode) 和 [Cursor](https://lorelum.com/zh/docs/cursor) 指南分别说明宿主的安装与验证。
 
 ## 选择或创建 Knowledge Pack
 
@@ -187,7 +187,7 @@ severity: warn
 
 Lorelum Core 不管理任务、不读取完整 transcript，也不判断实现是否通过验收。检索到的 Practice 是指导，不能代替验证证据。
 
-官方 Plugin 会在受支持的宿主事件或模型请求中提供 Pack Catalog。omp 向主 Agent 提供 Catalog，子 Agent 的 Catalog 需显式开启；子 Agent 默认只收到主会话已读 Practice 的有界摘要。部分其他宿主也能向新子 Agent 提供已读候选提示，或只能记录读取而无法展示提示。具体见[宿主功能对比](https://lorelum.com/zh/docs/agent-setup#宿主功能对比)。Lorelum 不会从候选推断完整任务历史，也不会自动向子 Agent 注入 Practice 正文。
+官方 Plugin 会在受支持的宿主事件或模型请求中提供 Pack Catalog。omp 与 Antigravity（`agy`）向主 Agent 提供 Catalog，子 Agent 的 Catalog 需显式开启；子 Agent 默认只收到源头主会话已读 Practice 的有界摘要。部分其他宿主也能向新子 Agent 提供已读候选提示，或只能记录读取而无法展示提示。具体见[宿主功能对比](https://lorelum.com/zh/docs/agent-setup#宿主功能对比)。Lorelum 不会从候选推断完整任务历史，也不会自动向子 Agent 注入 Practice 正文。
 
 ## 文档与贡献
 

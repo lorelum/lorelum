@@ -8,14 +8,15 @@ Lorelum helps your coding agent find relevant engineering guidance while it work
 
 ## Choose your agent
 
-| Agent                         | Recommended setup                                          |
-| ----------------------------- | ---------------------------------------------------------- |
-| Codex                         | Install the [Lorelum Plugin](./codex).                     |
-| WorkBuddy                     | Install the [Lorelum Plugin](./workbuddy).                 |
-| ZCode                         | Install the [Lorelum Plugin](./zcode).                     |
-| Claude Code                   | Install the [Lorelum Plugin](./claude).                    |
-| Cursor                        | Install the [Lorelum Plugin](./cursor).                    |
-| omp                           | Install the [Lorelum Plugin](./omp). For todo reminders, [check the CLI](#cli-for-omp-todo-reminders). |
+| Agent | Recommended setup |
+| --- | --- |
+| Codex | Install the [Lorelum Plugin](./codex). |
+| omp | Install the [Lorelum Plugin](./omp). For todo reminders, [check the CLI](#cli-for-omp-todo-reminders). |
+| Antigravity (`agy`) | Install the [Lorelum Plugin](./agy). |
+| Claude Code | Install the [Lorelum Plugin](./claude). |
+| Cursor | Install the [Lorelum Plugin](./cursor). |
+| WorkBuddy | Install the [Lorelum Plugin](./workbuddy). |
+| ZCode | Install the [Lorelum Plugin](./zcode). |
 | Another command-capable agent | Use its supported Skill mechanism or project instructions. |
 
 ## Host capabilities
@@ -30,18 +31,18 @@ In omp, mark a future lookup with `[query: specific question]` or `[get: exact.p
 
 <div className="[&_table]:min-w-3xl [&_th:first-child]:w-64 [&_td:first-child]:min-w-64">
 
-| Feature | [Codex](./codex) | [Claude Code](./claude) | [Cursor](./cursor) | [WorkBuddy](./workbuddy) | [ZCode](./zcode) | [omp](./omp) |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Skill and CLI query/get | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Main Pack Catalog | ✓ | ✓ | △ | ✓ | ✓ | ✓ |
-| Associate successful reads with a session | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Read-candidate hints for new subagents | ✓ | ✓ | ✗ | ✗ | ✗ | ✓ |
-| Plugin-provided Pack Catalog for subagents | ✗ | ✗ | ✗ | ✗ | ✗ | △ |
-| Refresh Main read candidates after compact | ✓ | ✓ | ✗ | ✓ | ✗ | ✓ |
+| Feature | [Codex](./codex) | [omp](./omp) | [Antigravity (`agy`)](./agy) | [Claude Code](./claude) | [Cursor](./cursor) | [WorkBuddy](./workbuddy) | [ZCode](./zcode) |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| Skill and CLI query/get | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Main Pack Catalog | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ |
+| Associate successful reads with a session | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Read-candidate hints for new subagents | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Plugin-provided Pack Catalog for subagents | ✗ | △ | △ | ✗ | ✗ | ✗ | ✗ |
+| Refresh Main read candidates after compact | ✓ | ✓ | ✗ | ✓ | ✗ | ✓ | ✗ |
 
 </div>
 
-Cursor's Catalog arrives asynchronously and can miss the first turn; when it is absent and the current decision needs new guidance discovery, the Skill asks the agent to list installed Packs once. Reading a known exact Practice ID alone does not require a Catalog. omp's child Catalog is opt-in with `agent.subagentPackCatalog: true`, independently of read hints. Its nested task/eval children retain the originating Main's candidates, while their own reads stay in their own sessions.
+Cursor's Catalog arrives asynchronously and can miss the first turn; when it is absent and the current decision needs new guidance discovery, the Skill asks the agent to list installed Packs once. Reading a known exact Practice ID alone does not require a Catalog. Both omp and Antigravity (`agy`) keep subagent Pack Catalog opt-in via `agent.subagentPackCatalog: true`, independently of originating-Main read hints; subagents' own reads stay in their own sessions. Antigravity's `hooks.json` does not currently expose a compaction event, so post-compact Main refresh is unavailable there.
 
 Read association requires a successful `get`, an already-running Backend, and a usable session identity. The shared [shell setting](./configuration#agent-shell-session-identity) selects eligible commands; a missed record does not change `get`. Hints contain bounded historical metadata, never full Practice bodies or proof of adoption. Main compact recovery uses only the existing compact event, not an extra startup/resume delivery. See each host's guide for the available entry points and recovery behavior.
 
@@ -65,9 +66,9 @@ The agent should use the installed guidance when it can help with a design, impl
 
 Lorelum can keep a short list of Practices read during an agent conversation. A successful `lore get` reports a candidate only when the local Backend is already running and the host integration can associate the read with a session. A host may pass its session identity to the command or use a supported activity-window fallback. The Backend keeps the list under `~/.lorelum/sessions/<host>/<session-id>/practice-reads.jsonl`; it survives a Backend restart or deletion of the original worktree. A failed or unassociated read is simply not added, and the result of `get` does not change.
 
-An integration with a supported child-context entry can pass those candidates to a new subagent as IDs, titles, and applicability hints. omp supplies them in task/eval model requests; Codex and Claude Code use their subagent-start Hooks. The subagent decides whether to run `lore get` itself; no Practice body is injected automatically. The list may be incomplete and says only that a Practice was read, not that the parent adopted it. It is not a task log or an access-control record. Each host Plugin defines its supported integration.
+An integration with a supported child-context entry can pass those candidates to a new subagent as IDs, titles, and applicability hints. omp supplies them in task/eval model requests; Antigravity (`agy`) injects them via subagent `SessionStart` using `rootConversationId`; Codex and Claude Code use their subagent-start Hooks. The subagent decides whether to run `lore get` itself; no Practice body is injected automatically. The list may be incomplete and says only that a Practice was read, not that the parent adopted it. It is not a task log or an access-control record. Each host Plugin defines its supported integration.
 
-Claude Code, Codex, WorkBuddy, and omp also refresh Main's candidates after compaction. The agent rereads a candidate only when it is useful to the current task. Missing candidates or an unavailable Backend do not block continuation or start the Backend merely to restore hints. Cursor and ZCode have no post-compact refresh entry; normal query/get remains available.
+Claude Code, Codex, WorkBuddy, and omp also refresh Main's candidates after compaction. The agent rereads a candidate only when it is useful to the current task. Missing candidates or an unavailable Backend do not block continuation or start the Backend merely to restore hints. Antigravity (`agy`), Cursor, and ZCode have no post-compact refresh entry; normal query/get remains available.
 
 For hosts that can pass session identity to shell commands, the shared [Agent setting](./configuration#agent-shell-session-identity) controls which commands receive it. See each host's guide for its Hook behavior.
 
