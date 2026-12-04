@@ -1,0 +1,21 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "lorelum",
+  "displayName": "Lorelum",
+  "version": "0.1.0-alpha.7",
+  "description": "Surface relevant Lorelum engineering Practices in Antigravity when they can inform a task or decision.",
+  "logo": "assets/lorelum-icon.svg",
+  "suggestedPrompts": [
+    "Show relevant Lorelum Practices for this task",
+    "Check this plan against installed Practices",
+    "Find guidance for verifying this task before completion"
+  ],
+  "author": {
+    "name": "Lorelum",
+    "url": "https://lorelum.com"
+  },
+  "homepage": "https://lorelum.com",
+  "repository": "https://github.com/lorelum/lorelum",
+  "license": "Apache-2.0",
+  "keywords": ["lorelum", "antigravity", "practices", "engineering-guidance"]
+}

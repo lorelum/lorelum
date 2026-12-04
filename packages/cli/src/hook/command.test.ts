@@ -10,7 +10,7 @@ class MemoryWriter {
 }
 
 describe("Hook command selection", () => {
-  test.each(["codex", "claude", "cursor", "workbuddy", "zcode", "omp"] as const)(
+  test.each(["agy", "codex", "claude", "cursor", "workbuddy", "zcode", "omp"] as const)(
     "%s accepts Store overrides in either position and preserves its host identity",
     (host) => {
       expect(parseHookInvocation(["hook", host, "--store-root", "isolated-store"])).toEqual({
