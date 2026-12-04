@@ -1,69 +1,78 @@
 ---
 title: CLI reference
-description: Command discovery, default text output, JSON machine responses, and exit codes.
+description: Global options, text vs JSON output, exit codes, logs, and local feedback drafts.
 icon: Terminal
 ---
 
-The `lore` CLI defaults to readable text on stdout, including Help and version. For `pack list`, `query`, and `get`, that text is a concise decision view: it retains the guidance, state, and source locators needed at that step without repeating every metadata field. Use `--verbose` on those commands for the complete result data as text, or `--json` for the complete one-line machine-readable envelope. Agents can read the default text directly, but must not parse its layout. Diagnostics and progress go to stderr; default command failures also go to stderr and include a local `diagnostics.traceId` for that original invocation.
+`lore` prints readable text to stdout by default (`pack list`, `query`, and `get` return concise decision views). Pass `--verbose` for full text fields, or `--json` for a single-line machine-readable envelope. In default text mode, diagnostics, progress, and errors (including `diagnostics.traceId`) go to stderr; in `--json` mode, failure envelopes and their `diagnostics.traceId` are printed to **stdout**.
 
-## Commands
+## Command overview
 
 | Command | Purpose |
 | --- | --- |
-| [query](./reference/query) | Retrieve Practice summaries by task and moment. |
-| [get](./reference/get) | Read an installed Practice in full. |
-| [pack](./reference/packs) | Browse installed Packs, check and apply updates, install, remove, or migrate the selected Store's Pack layout. |
-| [registry](./packs) | Manage Registry sources; `registry packs [source]` lists available Packs at one source, not local installations. |
-| [index](./reference/indexing) | Inspect, build, and rebuild the semantic index. |
-| [model](./reference/model) | Inspect, load, and unload the embedding model. |
-| [backend](./reference/backend) | Start, inspect, and stop the local service. |
-| `logs` | View managed local logs by source, level, or trace; `logs prune` removes only expired Lorelum log files. |
-| `feedback draft` | Create a local reviewable bug or improvement draft; it never submits an Issue or uploads diagnostics. |
-| [validate, format, i18n sync](./reference/authoring) | Validate Pack content and maintain localization. |
-| `describe` | Return command capabilities and schemas. |
+| [`query`](./reference/query) | Search installed Practices by task/situation. |
+| [`get`](./reference/get) | Read a Practice's full body and source `packRoot`s. |
+| [`pack`](./reference/packs) | List, install, check outdated, update, remove, or migrate Packs. |
+| [`registry`](./packs#team-and-custom-registry-sources) | Manage Registry aliases and browse remote Pack lists. |
+| [`init`, `context status`](./packs#project-packs-in-a-repository) | Initialize `.lorelum/config.yaml` or inspect active ProjectContext layers and sources. |
+| [`index`](./reference/indexing) | Check, build, rebuild, and track semantic indexes. |
+| [`model`](./reference/model) | Check, load, and unload the local embedding model. |
+| [`backend`](./reference/backend) | Start, check, lease, and stop the local Backend daemon. |
+| `logs` | Inspect managed local logs (`--trace-id`, `--source`, `--level`) or clean old logs (`logs prune`). |
+| `feedback draft` | Create a local reviewable bug/improvement draft from a trace. |
+| [`validate`, `format`, `i18n sync`](./reference/authoring) | Validate, format, and localize Pack sources. |
+| `describe` | Inspect the exact JSON schema, options, and error codes of your installed CLI. |
 
-## Discover the installed contract
+## Inspect the installed schema
+
+For scripts or automation pinned to a release, query the CLI directly:
 
 ```sh
 lore describe --json
 lore describe query --json
 lore describe index.build --json
-lore --help --json
 lore --version --json
 ```
 
-`describe` returns arguments, options, result schemas, error codes, and exit codes. Use dotted identifiers for nested commands: `index.build` describes `lore index build`.
-
-Use the installed schema when automating against a particular release. Alpha versions may change command contracts.
+Nested commands use dots (`index.build` for `lore index build`).
 
 ## Global options
 
 | Option | Purpose |
 | --- | --- |
-| `--store-root <path>` | Select the Store used by Pack, query, get, and index commands. |
-| `--debug` | Record debug-level local logs for this invocation without changing configuration. |
-| `--log-level <level>` | Set stderr diagnostic verbosity; default `error`. |
-| `--json` | Return the complete one-line JSON protocol envelope. |
-| `--help`, `-h` | Show readable Help; add `--json` for capability data. |
-| `--version`, `-V` | Show tool version, both protocol versions, and build provenance; add `--json` for the complete envelope. |
+| `--store-root <path>` | Select the Store used by `pack`, `query`, `get`, and `index` (relative paths resolve from cwd). |
+| `--project-root <path>` / `--no-project` | Select a directory containing `.lorelum/` explicitly, or disable project layers for Store-only reads (`query`, `get`, `index`, `context status`). |
+| `--debug` | Record debug-level logs for this single invocation only (including its Backend call). |
+| `--log-level <level>` | Set stderr diagnostic verbosity (default `error`). |
+| `--json` | Output the full single-line JSON protocol envelope. |
+| `--help`, `-h` | Show command help (add `--json` for machine metadata). |
+| `--version`, `-V` | Show CLI version, envelope/Backend protocol versions, and build provenance. |
 
-`lore --version` does not connect to a Backend or open a Store. Its text separates the CLI envelope protocol (`2`) from the Backend internal protocol (`5`) and shows a short build ID, source/compiled kind, revision, and clean/dirty/unknown state. `lore --version --json` includes the full `buildIdentity` and revision. Unavailable Git values appear as `null`. For explicit Backend build selection, `--current-build` is an option of `lore backend start` only. See the [Backend command reference](./reference/backend).
+## JSON response envelope
 
-Relative Store paths resolve from the current working directory. Use the same root across related commands:
+Present when `--json` is passed (never parse default text output in scripts):
 
-```sh
-lore --store-root /path/to/store pack list
-lore --store-root /path/to/store query "reviewing the scope of a small UI change"
-lore --store-root /path/to/store query "reviewing the scope of a small UI change" --json
-```
+| Field | Meaning |
+| --- | --- |
+| `protocolVersion` | CLI JSON envelope protocol version (currently `2`). |
+| `toolVersion` | Installed CLI version. |
+| `command` | Command identifier (for example `query` or `pack.list`). |
+| `diagnostics.traceId` | Local correlation ID for `lore logs --trace-id` (not an auth token). |
+| `ok` | `true` for a valid result (including `preparing`/`indexing`), `false` for failure. |
+| `data` | Command payload when `ok` is `true`. |
+| `error.code` | Stable machine error code when `ok` is `false` (branch on `error.code`, never parse `error.message`). |
+| `error.message` | Human-readable reason and next step (same message printed on text stderr). |
+| `error.resource` | Optional file/check metadata on resource-validation failures. |
 
-Model configuration and Backend runtime remain user-level. See [Configuration](./configuration).
+## Exit codes
 
-Set `logging.level: debug` in `~/.lorelum/config.yaml` for persistent release/Hook debugging. `lore --debug` also carries its one-invocation detail override to the associated authenticated Backend request and lifecycle; it does not change the daemon's global level or any concurrent request. This is separate from `--log-level`, which only changes stderr presentation.
+| Code | Meaning |
+| --- | --- |
+| `0` | Success (or an accepted background `index` operation—check the returned `operationId`). |
+| `1` | Non-terminal or diagnostic state (such as `query` returning `preparing`/`indexing`, or `validate` finding issues). |
+| `2` | Command error—inspect `error.code` and `error.message`. |
 
 ## Local logs
-
-Every normal text failure prints `diagnostics.traceId`; a `--json` response carries the same field in its envelope. Copy that ID to inspect the original invocation without reading Backend-private files directly:
 
 ```sh
 lore logs --trace-id <traceId> --limit 100
@@ -71,70 +80,14 @@ lore logs --source hook.codex --level debug
 lore logs prune
 ```
 
-Logs stay below `~/.lorelum/logs/`. `lore logs` does not start a Backend or model. Missing, rotated, or damaged files are reported as evidence limits instead of being silently replaced with unrelated records. Follow [Troubleshooting](./troubleshooting) for the complete trace, debug reproduction, and feedback path.
-
-## JSON response envelope
-
-The envelope fields below exist only when `--json` is selected. Do not parse default text. JSON and text use the same handler result and exit code; the three decision views omit non-decision data fields as described in their command references. `--verbose` restores their complete data in text and does not change JSON.
-
-Every `--json` CLI envelope includes `protocolVersion`, `toolVersion`, `command`, `diagnostics.traceId`, and `ok`. Hooks keep their separate host envelope and do not expose this trace metadata.
-
-| Field | Meaning |
-| --- | --- |
-| `protocolVersion` | Version of the JSON protocol. |
-| `toolVersion` | Version of the installed CLI. |
-| `command` | Identifier of the command that produced the result. |
-| `diagnostics.traceId` | Local correlation ID for this invocation. It is not an auth credential or public sharing ID. |
-| `ok` | Whether the invocation produced a successful command result. |
-| `data` | Command-specific result on success. |
-| `error.code` | Stable error identifier on failure. |
-| `error.message` | Complete explanation and actionable next steps, identical to default text. |
-| `error.resource` | Optional safe resource-verification details: logical file, check, and available expected/actual values; not a Backend recovery policy. |
-
-Branch on error codes instead of parsing messages. Within a successful result, inspect command-specific state before treating asynchronous work as complete.
-
-Correctable failures put the known option, allowed choices or range, or configuration repair target directly in `error.message`. For example, an invalid `--mode` names `semantic` and `keyword` without echoing the rejected value. The default text output shows the same message on stderr:
-
-```text
-error:
-  code: usage.invalid
-  message: --min-coverage-percent must be an integer from 0 through 100.
-```
-
-The corresponding JSON failure has no separate details field:
-
-```json
-{
-  "ok": false,
-  "error": {
-    "code": "usage.invalid",
-    "message": "--min-coverage-percent must be an integer from 0 through 100."
-  }
-}
-```
-
-The protocol remains at version 2. Unknown failures use a safe generic message; programs should continue to branch on `error.code`, not parse the human-readable message.
-
-## Exit codes
-
-| Code | Meaning |
-| --- | --- |
-| `0` | Successful result, including an accepted operation that may still be running. |
-| `1` | A command-specific diagnostic or non-final result, such as query preparation or validation diagnostics. |
-| `2` | Failed invocation; inspect `error.code`. |
-
-A query with `ok: true` and `data.state: "preparing"` exits `1`. This is not an empty search result. Index commands can exit `0` after accepting work; use the returned operation ID to check completion. In default text the same state and ID remain visible; only programmatic parsers need `--json`.
-
-The command references specify which states and exit codes each command supports.
+Logs live under `~/.lorelum/logs/`. Reading logs never starts the Backend or model; missing or rotated records are reported in `missingEvidence`. See [Troubleshooting](./troubleshooting) for the full diagnostic flow.
 
 ## Local feedback drafts
 
-When a text or `--json` CLI result identifies a reproducible problem or a useful improvement, use its `diagnostics.traceId` to create a local draft:
+Create a local, reviewable bug or improvement bundle under `~/.lorelum/feedback/` (never uploads or opens an Issue automatically):
 
 ```sh
 lore feedback draft --trace-id <traceId> --kind bug
 ```
 
-The default command creates a unique `report.json` and `report.md` directory under `~/.lorelum/feedback/` unless `--output <directory>` is supplied. It keeps the retained same-trace `error`, `warn`, and `info` call chain with ordinary context, correlation IDs, and recorded Error stacks. It does not start a Backend or model, and does not make network requests, open a URL, upload data, or create an Issue. `--include-logs info` is equivalent to the default; `--include-logs debug` adds only already-written debug records and reports `debug-records-not-found` if none exist.
-
-`--input <file|->` is an advanced path for a manually authored observation or a test fixture when no trace is available. A draft is local evidence, not a submission. If you later choose to paste content into a public Issue, that needs a separate deliberate action; remove credentials, secrets, and anything else you do not want public, but ordinary query, result, path, and stack evidence does not need blanket redaction.
+The default draft includes retained `error`, `warn`, and `info` records for that trace. Pass `--include-logs debug` only if debug logs were already recorded (otherwise `debug-records-not-found` is reported). Use `--input <file|->` for manual observations without a trace, and review before sharing externally.

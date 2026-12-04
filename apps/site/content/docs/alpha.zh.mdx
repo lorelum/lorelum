@@ -1,13 +1,11 @@
 ---
 title: Alpha 兼容性
-description: Lorelum 在版本演进期间的兼容性说明。
+description: Public alpha 阶段的平台支持与升级兼容性说明。
 icon: FlaskConical
 ---
 
-Lorelum 处于公开 alpha 阶段。版本可能改变 CLI 行为、配置、文件格式或检索结果，暂不承诺自动迁移。升级共享环境前，请阅读对应版本的 release note。
+Lorelum 目前处于 **public alpha** 阶段。版本迭代期间，CLI 行为、配置项、Pack 格式与索引布局仍可能调整，暂不承诺自动迁移。
 
-预编译发行包支持 macOS Apple Silicon、Linux x64 和 Windows x64。macOS 是 Lorelum 优先适配、验证更充分的发布平台；Linux x64 和 Windows x64 为尽力支持，不保证在所有发行版、系统构建、硬件和本地安全策略下的兼容性与性能。需要复现结果时，同时固定 CLI 和 Pack 版本。
-
-需要稳定复现时，固定 CLI 和 Pack 版本。使用新版本或不熟悉的 Pack 前，先在隔离 Store 中试用。
-
-安装时请阅读对应版本的 release note，其中会记录发行包、校验和、平台支持、破坏性变更与已知限制。
+- **平台支持**：提供 macOS Apple Silicon、Linux x64 和 Windows x64 预编译包。其中 macOS Apple Silicon 为优先适配和重点验证平台；Linux x64 与 Windows x64 为尽力支持。
+- **稳定复现**：需要稳定结果时，建议同时固定 CLI 和 Pack 版本；升级共享环境前，可先用 `--store-root` 在隔离目录试跑。
+- **升级前核对**：查看对应版本的 [GitHub Releases](https://github.com/lorelum/lorelum/releases) 说明，确认是否有破坏性变更或迁移步骤（例如 `0.1.0-alpha.7` 及之前版本创建的 v1 Store 迁移见[迁移旧版 Store 布局](./packs#将已有-store-切换到新布局)）。

@@ -1,20 +1,11 @@
 ---
 title: Alpha compatibility
-description: What to expect while Lorelum evolves between releases.
+description: Platform support and compatibility notes during public alpha.
 icon: FlaskConical
 ---
 
-Lorelum is in public alpha. A release may change CLI behavior, configuration, file formats, or retrieval results. Automatic migration is not promised, so read the release notes before upgrading a shared setup.
+Lorelum is in **public alpha**. CLI behavior, configuration keys, Pack formats, and index layouts may still evolve between releases, and automatic migration is not guaranteed.
 
-Prebuilt archives are available for macOS on Apple Silicon, Linux x64, and Windows x64. macOS is Lorelum's priority platform and the most thoroughly validated release target. Linux x64 and Windows x64 are best-effort targets; compatibility and performance across all distributions, system builds, hardware, and local security policies are not guaranteed. Pin both the CLI version and each Pack version when reproducing a result on another machine.
-
-Before adopting a new release or unfamiliar Pack, use a separate Store root:
-
-```sh
-lore --store-root /tmp/lorelum-check pack install agentic-coding
-lore --store-root /tmp/lorelum-check query "how should I verify this change?"
-```
-
-Keep the isolated Store until installation, indexing, and representative queries succeed. A Store contains Pack data and derived indexes; model and Backend configuration remain user-level.
-
-The release note for the installed version records the archive name, checksum, supported platforms, breaking changes, and known limitations. Include the CLI version, Store scope, and relevant error code when reporting an incompatibility.
+- **Platform support:** Prebuilt archives are published for macOS Apple Silicon, Linux x64, and Windows x64. macOS Apple Silicon is the primary, most thoroughly validated platform; Linux x64 and Windows x64 are best-effort.
+- **Reproducible setups:** Pin both the CLI version and Pack versions when you need stable results, and test new releases in an isolated `--store-root` before upgrading a shared environment.
+- **Before upgrading:** Check the [GitHub Releases](https://github.com/lorelum/lorelum/releases) notes for breaking changes, checksums, and any required migration step (such as migrating v1 Stores created by `0.1.0-alpha.7` or earlier—see [Store layout migration](./packs#migrate-an-existing-store-to-the-new-layout)).

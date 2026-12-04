@@ -1,75 +1,48 @@
 ---
 title: Claude Code
-description: Install Lorelum in Claude Code and retrieve Practices with the /lorelum:lorelum skill.
+description: Install and use the official Lorelum Plugin and /lorelum:lorelum Skill in Claude Code.
 icon: Plug
 ---
 
-The Lorelum Plugin adds engineering guidance and the `/lorelum:lorelum` skill to Claude Code.
-
 ## Before you start
 
-Complete [Quickstart](./quickstart). The `lore` command must be available on the `PATH` inherited by Claude Code, and you need at least one installed Pack.
+Complete [Quickstart](./quickstart) so `lore` is on Claude Code's `PATH` and at least one Pack is installed. Plugins load in local and SSH sessions (not cloud or WSL sessions).
 
 ## Install
 
-1. In a terminal:
+```sh
+claude plugin marketplace add lorelum/lorelum
+claude plugin install lorelum@lorelum-plugins
+```
 
-   ```sh
-   claude plugin marketplace add lorelum/lorelum
-   claude plugin install lorelum@lorelum-plugins
-   ```
-
-   The install is user-scoped by default; add `--scope project` (shared with everyone working in the repository) or `--scope local` (this machine only) to choose a different scope. For a local checkout (developer preview), pass the repository-root path instead of the GitHub shorthand.
-
-2. Or install without a terminal: run `/plugin` in a session (Marketplaces, then Install), or use the desktop app's plugin manager (**+ → Plugins → Add plugin**) and pick **Lorelum** from `lorelum-plugins`.
-
-3. Start a new local session. Claude Code receives the installed Pack Catalog at the session start.
-
-Plugins are available in local and SSH sessions; cloud sessions and WSL sessions do not load Plugins.
+Add `--scope project` (shared with repo collaborators) or `--scope local` (this machine only) if needed. You can also install from `/plugin` inside a session or via **+ → Plugins → Add plugin** in the desktop app. Start a new session afterward.
 
 ## Use Lorelum
 
-Check that `/lorelum:lorelum` appears when you type `/` in the prompt. You can ask:
+Type `/` to confirm `/lorelum:lorelum` is available, or simply ask Claude Code to use Lorelum on your task:
 
 ```text
-/lorelum:lorelum How should I verify this change?
+/lorelum:lorelum How should we verify this change?
 ```
-
-Or ask Claude Code to use Lorelum before it finalizes an important decision.
-
-Claude Code implements [session read hints](./agent-setup#session-read-hints): `PreToolUse` associates eligible Bash/PowerShell reads with the conversation, and `SubagentStart` supplies bounded candidates to new subagents. The shared [Agent shell setting](./configuration#agent-shell-session-identity) selects eligible commands.
 
 ## Supported features
 
-- The Skill, CLI query/get, and Main Pack Catalog are available. The Plugin does not provide a separate Pack Catalog to subagents.
-- Manual and automatic compact reuse `SessionStart(source=compact)` to restore this conversation's read candidates with the Catalog before continuation. Startup/resume do not also send Main candidates.
-- Hints are historical metadata, not full bodies or adopted rules. Read a useful Practice again with `lore get` before applying it.
-- Recording requires Backend to be running. Empty or unavailable candidates leave the Catalog usable and never block the task or start Backend merely for recovery.
-
-See the [host capability table](./agent-setup#host-capabilities) for feature differences.
-
-### Why environment assignments appear before a command
-
-When a command is in the selected injection scope, the `PreToolUse` Hook sets `LORELUM_HOST_KEY=claude` and `LORELUM_HOST_SESSION_ID=<current session ID>` before the shell command: `export` assignments for the Bash tool (which also runs through Git Bash on Windows), PowerShell `$env:` assignments for the PowerShell tool. Claude did not write those lines, and they are not login credentials. They let `lore get` in the command or its local child processes associate a candidate with the right conversation.
-
-The rewrite only changes the command text; it does not approve anything. Claude Code still runs its normal permission flow against the rewritten command, so your permission rules and prompts apply unchanged. The rewritten command may appear in tool details or records, and a command that prints its environment can put the variables in the tool result; they are only for session association, and the agent does not need to use or manage them.
-
-The Plugin uses `PreToolUse` and does not install an empty `PostToolUse` Hook. If Pre is disabled, new `lore get` reads cannot be associated with the conversation, so subagents will not receive hints for those reads; `lore get` itself and the Pack Catalog still work.
+- **Included:** Lorelum Skill (`/lorelum:lorelum`), CLI `get`/`query`, Main Pack Catalog, Bash (`export`) and PowerShell (`$env:`) session read recording, new-subagent read-candidate hints, and post-compact Main candidate refresh (`SessionStart(source=compact)`).
+- **Not included:** Separate Pack Catalog injection for subagents.
+- Shared session-hint behavior and command env-var prepending are documented in [Agent integration](./agent-setup#why-environment-assignments-appear-before-commands). Compare all hosts in the [capability matrix](./agent-setup#host-capabilities).
 
 ## Update
 
-Run `claude plugin update lorelum@lorelum-plugins`, or select **Update now** on the Installed tab of `/plugin`. Third-party marketplaces do not update automatically by default.
+Run `claude plugin update lorelum@lorelum-plugins` (or click **Update now** in `/plugin`). Third-party marketplaces do not auto-update by default.
 
 ## Remove
 
-Run `claude plugin uninstall lorelum@lorelum-plugins`, or uninstall Lorelum from the plugin manager. Removing the Plugin removes the skill and the session-start catalog; your installed Packs and the `lore` CLI are untouched.
+Run `claude plugin uninstall lorelum@lorelum-plugins` (or remove it in `/plugin`). Installed Packs and the `lore` CLI remain untouched.
 
 ## Troubleshoot
 
-If `/lorelum:lorelum` or guidance is missing:
+1. Confirm `lorelum` is installed and enabled in `/plugin`.
+2. Verify `lore --version` in Claude Code's shell environment.
+3. Start a new local session after installing or updating.
 
-1. Confirm Lorelum is installed and enabled (`/plugin`, Manage plugins).
-2. Confirm `lore --version` works in the environment Claude Code inherits.
-3. Start a new session after installing or updating. A failed session-start Hook never blocks the session; it only shows a notice.
-
-For retrieval or model problems, see [Troubleshooting](./troubleshooting).
+For query or model issues, see [Troubleshooting](./troubleshooting).

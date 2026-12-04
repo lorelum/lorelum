@@ -1,4 +1,4 @@
 {
-  "title": "Commands",
+  "title": "Commands & format",
   "pages": ["query", "get", "packs", "pack-format", "indexing", "model", "backend", "authoring"]
 }

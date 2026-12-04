@@ -1,97 +1,59 @@
 ---
 title: Troubleshooting
-description: Resolve installation, model preparation, and retrieval problems.
+description: Fix PATH issues, preparation states, Backend mismatches, model/index errors, and capture trace logs.
 icon: Wrench
 ---
 
-## The agent cannot find `lore`
+## Quick symptom table
 
-Run `lore --version` in the environment that starts the agent. If it works in your terminal but fails in the agent, check that the agent inherits `~/.local/bin` on `PATH`, then restart the application. See [Installation](./installation).
+| Symptom / Error | First action |
+| --- | --- |
+| Agent cannot find `lore` | Verify `lore --version` in the agent's shell; add `~/.local/bin` (macOS/Linux) to `PATH` and restart the app. |
+| Query returns `state: preparing` (exit `1`) | Wait for model setup with `lore model load`, then retry the same query. |
+| Query returns `state: indexing` (exit `1`) | Inspect progress with `lore index operation <operation-id>`, then retry. |
+| `semantic.index-incompatible` / missing index | Run `lore index rebuild` (or `lore index build`), wait if an operation ID is returned, then retry. |
+| `backend.protocol-mismatch` | Run `lore backend stop --if-idle`; only if `state: stopped`, run `lore backend start` and retry. If `deferred`, leave the busy instance alone. |
+| `backend.build-mismatch` | Inspect runtime identity (`lore backend status --json` and `lore --version --json`) to make sure the CLI and running Backend come from the same build before restarting an idle Backend. |
+| `backend.unavailable` | Run `lore backend start` and retry. |
+| Query returns empty results | Run `lore pack list --details` to confirm relevant Packs are installed, and make the query more specific. |
+| `embedding.native-resource-invalid` | Reinstall the complete matching CLI archive (keeping `native/<target>/` intact); re-downloading the model will not fix it. |
+| `embedding.resource-invalid` | Run `lore model status --json` to see which model file failed validation, fix/replace it, then run `lore model load`. |
+| `query.config-invalid` / `backend.config-invalid` | Fix or remove the invalid field named in the error inside `~/.lorelum/config.yaml` (or fix the reported `LORELUM_*` environment variable if the error points to an env override). |
 
-## A command fails
+---
 
-A normal CLI failure prints its code, complete actionable message, applicable resource details, and `diagnostics.traceId` on stderr, without a Backend recovery policy. That trace belongs to the original invocation, so copy it before retrying anything:
+## Inspect the original failure trace
+
+Every CLI failure reports a `diagnostics.traceId`—on stderr in default text mode, or inside the JSON envelope on **stdout** when `--json` is passed. Copy it before retrying and inspect only that invocation:
 
 ```sh
 lore logs --trace-id <traceId> --limit 100
 ```
 
-For `query.config-invalid` or `backend.config-invalid`, use the source, setting, and rule named by the existing error message, then correct or remove that setting before retrying. An environment-variable error names the variable; a YAML syntax location appears only when reliably available. See [Configuration](./configuration#configuration-errors-and-logging-fallback) for the behavior and scope of configuration diagnostics.
-
-This reads only Lorelum-managed records already associated with that call. It does not start a Backend or model, download anything, rerun the query, or inspect another invocation. Treat `missingEvidence` as a limit on what was retained: a missing, rotated, damaged, or non-debug log is not proof of a different cause.
-
-At an enabled collection level, an ordinary command has one start and one completion record. Trace collection keeps its direct records independently of the recent shared-lifecycle window, so unrelated calls do not displace older evidence that still fits the trace's own limit.
-
-If the records do not explain the problem and you control a safe minimal reproduction, rerun that reproduction with `--debug`:
+`lore logs` reads only local Lorelum logs without starting the Backend or re-running the failed command. If existing records are not enough and you can safely reproduce the issue, run one minimal debug call (this creates a **new** trace ID):
 
 ```sh
-lore --debug query "the same minimal task description"
+lore --debug query "<minimal task description>"
 ```
 
-The reproduction has a new trace. Do not present its records as if they came from the original failure. Use `--json` only when you need protocol fields or a script needs the JSON envelope; do not rerun solely to obtain the original trace.
+For recurring Hook issues (whose stdout must stay host-protocol JSON), set `logging.level: debug` in [Configuration](./configuration#configuration-errors-and-logging-fallback) and inspect with `lore logs --source hook.<host>` or `lore logs --source backend`.
 
-Host Hook stdout remains the host's raw protocol and does not include ordinary CLI diagnostics. Do not parse it for a trace. For a recurring Hook problem, enable `logging.level: debug` or reproduce the Hook through the host's supported path, then inspect the resulting local evidence deliberately.
+## Isolate semantic issues with keyword mode
 
-If logging configuration itself is invalid or unreadable, the command or Hook result is unchanged. Stderr reports that the persistent level fell back to `info` and gives the effective level; for that invocation, `--debug` still makes it `debug`. The notice also appears with `--json` and `--log-level error`, without changing JSON stdout. A `logging.level-fallback` record confirms the fallback, not that debug records were collected; feedback still reports `debug-records-not-found` when no debug record exists. When saved, Backend daemon startup warnings are under `source=backend`; they do not inherit a CLI trace, so inspect them with `lore logs --source backend`.
-
-## Backend version mismatch or unavailable
-
-Follow the complete error message: run `lore backend stop --if-idle`; only after `state: "stopped"`, run `lore backend start`, then retry the original command with the same arguments. If stop returns `deferred`, leave the instance and task running, report the safe refusal, and do not retry in the background or use ordinary stop without explicit user consent. Query, model/index status, and backend status do not stop an instance because of mismatch. For `backend.unavailable`, run `lore backend start` and retry the original command. For ownership, unrelated listener, or authentication failures, fix the specific reported problem instead of blindly running stop.
-
-## A query returns `preparing`
-
-This is a successful response with exit code `1`: model preparation was accepted but is not ready within the CLI observation interval. Check its state and wait:
-
-```sh
-lore model status
-lore model load
-```
-
-Retry the original query. If Lorelum reports a missing index, inspect and build it:
-
-```sh
-lore index status
-lore index build
-```
-
-For `semantic.index-incompatible`, use `lore index rebuild` instead. An accepted build can still be running. Follow its operation ID with `lore index operation <operation-id>`. Use the same `--store-root` for Store-consuming commands. See [Index commands](./reference/indexing) for recovery errors.
-
-## A query returns no matches
-
-Run `lore pack list --details` and confirm the expected Pack is installed in this Store. Describe the task and decision rather than a broad topic; use `lore pack list <pack-name>` to browse Practices.
-
-An empty result is different from `preparing` or an error. Agent integrations should inspect the JSON result before deciding what happened; see [CLI protocol](./cli).
-
-## Model download fails
-
-Check the reported `error.code`, available disk space, and network access to the configured model source. After fixing the cause, `lore model load` retries and waits. Model paths, cache locations, and download settings are described in [Embedding configuration](./configuration).
-
-## Model or native resource verification fails
-
-For `embedding.native-resource-invalid`, inspect the reported `resource.file` and `resource.check`. The installed CLI is missing its matching native runtime or failed its integrity check. Reinstall the complete package for this CLI build; downloading the model again cannot repair native files. A compiled development build must keep its `lore` executable and `native/<target>/` directory together.
-
-For `embedding.resource-invalid`, the fixed model file failed verification. `lore model status --json` identifies whether the affected file is the cached `model.gguf` or the configured `embedding.modelPath`, plus the check and expected/actual size or digest when available. Correct that model source, then run `lore model load` again. Neither error means a keyword result was substituted for the semantic query.
-
-## Diagnose with keyword retrieval
-
-For an intentional offline search or to isolate a model problem, use:
+To search offline or check whether a problem is specific to the local embedding runtime:
 
 ```sh
 lore query "authentication token session" --mode keyword
 ```
 
-Keyword search matches terms rather than meaning. Continue with the default natural-language query after resolving the semantic retrieval problem.
+Keyword mode matches exact terms and requires no Backend or model. Switch back to normal natural-language `lore query` once semantic retrieval is fixed.
 
-## Report a problem
+## Prepare a local bug report
 
-First create a local, reviewable draft from the selected trace if it helps explain the problem:
+When a trace confirms a Lorelum bug, generate a local reviewable draft (stored under `~/.lorelum/feedback/`, never uploaded automatically):
 
 ```sh
 lore feedback draft --trace-id <traceId> --kind bug
 ```
 
-This only creates `report.json` and `report.md` below `~/.lorelum/feedback/`. It does not upload data, open a URL, or create an Issue. By default, the draft keeps the retained same-trace `error`, `warn`, and `info` call chain: normal query/result context, correlation IDs, paths, and recorded Error stacks are useful local evidence. `--include-logs info` is the same default selection; use `--include-logs debug` only to add debug records that were already written. If no prior debug record exists, the draft reports `debug-records-not-found` rather than inventing detail.
-
-Creating a draft does not need a disclosure prompt for ordinary local evidence. If you later choose to create an Issue or upload material, that is a separate explicit action. Check for credentials, secrets, or information you do not want public; ordinary query, result, path, and stack evidence does not need blanket redaction.
-
-If you decide to submit an Issue, include `lore --version`, your platform, the command, the returned error code, and only the reviewed evidence that helps maintainers reproduce it. Report security issues through [SECURITY.md](https://github.com/lorelum/lorelum/blob/main/SECURITY.md).
+Add `--include-logs debug` only if debug records already exist for that trace. Review the generated `report.md` / `report.json` (strip any credentials or private data) before attaching relevant details to a GitHub Issue alongside `lore --version`, your OS, and the command you ran. See [CLI reference](./cli#local-feedback-drafts) for full draft options, and [SECURITY.md](https://github.com/lorelum/lorelum/blob/main/SECURITY.md) for security issues.
