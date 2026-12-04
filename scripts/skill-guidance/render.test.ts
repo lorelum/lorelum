@@ -20,97 +20,98 @@ function renderedTargets(sources: GuidanceSources) {
   );
 }
 
-test("shared retrieval and recovery guidance is present for every profile", async () => {
+test("shared retrieval, resource, and recovery contracts are present for every profile", async () => {
   const targets = renderedTargets(await readSources());
   for (const [, rendered] of targets) {
     expect(rendered.skill.startsWith("---\nname: lorelum\n")).toBe(true);
     expect(rendered.skill).toContain("lore pack list --details");
-    expect(rendered.skill).toContain("lore query ");
     expect(rendered.skill).toContain("lore get <practice-id>");
-    expect(rendered.skill).toContain("lore pack list <pack-name>");
-    expect(rendered.skill).toContain("`packRoot` of its corresponding Store source");
-    expect(rendered.skill).toContain("`project-layer-N`");
-    expect(rendered.skill).toContain("diagnostics.traceId");
-    expect(rendered.skill).toContain("lore logs --trace-id <traceId>");
     expect(rendered.skill).toContain(
-      "[semantic query recovery](references/semantic-query-recovery.md)",
+      "skip `lore query` and `lore pack list --details` for that read",
     );
-    expect(rendered.skill).toContain("If a multi-step task needs");
-    expect(rendered.skill).toContain("lore backend lease acquire");
-    expect(rendered.skill).toContain("lore backend lease renew <lease-id>");
-    expect(rendered.skill).toContain("lore backend lease release <lease-id>");
+    expect(rendered.skill).toContain("lore query ");
+    expect(rendered.skill).toContain("lore pack list <pack-name>");
+    expect(rendered.skill).toContain("`packRoot`");
+    expect(rendered.skill).toContain("references/semantic-query-recovery.md");
+    expect(rendered.skill).toContain("instead of falling back to `--mode keyword`");
+    expect(rendered.skill).toContain("Backend lease");
+    expect(rendered.skill).not.toContain("lore backend lease acquire");
 
-    expect(rendered.recovery).toContain("Reuse a visible Catalog during recovery");
+    expect(rendered.recovery).toContain("lore logs --trace-id <traceId>");
     expect(rendered.recovery).toContain("missingEvidence");
-    expect(rendered.recovery).toContain("Do not scan another trace");
-    expect(rendered.recovery).toContain("Do not preflight Backend, model, index, or status");
-    expect(rendered.recovery).toContain("new invocation, not evidence from the original failure");
+    expect(rendered.recovery).toContain("externalReview");
+    expect(rendered.recovery).toContain('state: "indexing"');
+    expect(rendered.recovery).toContain("lore --debug <command>");
+    expect(rendered.recovery).toContain("lore model status --json");
+    expect(rendered.recovery).toContain("lore model load --json");
+    expect(rendered.recovery).toContain("lore index build --json");
+    expect(rendered.recovery).toContain("lore index rebuild --json");
+    expect(rendered.recovery).toContain("lore index operation <operation-id> --json");
+    expect(rendered.recovery).toContain("lore backend stop --if-idle");
+    expect(rendered.recovery).toContain('state: "stopped"');
+    expect(rendered.recovery).toContain("deferred");
+    expect(rendered.recovery).toContain("lore backend start");
+    expect(rendered.recovery).toContain("--mode keyword");
     expect(rendered.recovery).toContain(
       "lore feedback draft --trace-id <traceId> --kind <bug|improvement>",
     );
-    expect(rendered.recovery).toContain("long-running user task");
-    expect(rendered.recovery).toContain("completion or another safe stopping point");
-    expect(rendered.recovery).toContain("explicitly agrees to prepare a local draft");
-    expect(rendered.recovery).toContain("do not create a draft");
-    expect(rendered.recovery).toContain("never create feedback artifacts");
-    expect(rendered.recovery).toContain(
-      "complete retained same-trace `error`, `warn`, and `info` call chain",
-    );
-    expect(rendered.recovery).toContain("--include-logs info` is equivalent to the default");
     expect(rendered.recovery).toContain("debug-records-not-found");
-    expect(rendered.recovery).toContain("separate explicit authorization");
-    expect(rendered.recovery).toContain("credential-like or clearly sensitive content");
-    expect(rendered.recovery).toContain("lore index build --json");
-    expect(rendered.recovery).toContain("lore index operation <operation-id> --json");
-    expect(rendered.recovery).toContain("lore backend stop --if-idle");
-    expect(rendered.recovery).toContain('only after `state: "stopped"`');
-    expect(rendered.recovery).toContain("do not retry in the background");
+    expect(rendered.recovery).toContain("lore backend lease acquire");
+    expect(rendered.recovery).toContain("lore backend lease renew <lease-id>");
+    expect(rendered.recovery).toContain("lore backend lease release <lease-id>");
     expect(rendered.recovery).not.toContain("error.recovery");
-    expect(rendered.recovery).not.toContain("backoff");
   }
 });
 
-test("generic and traditional host Skills share one body and lease rule", async () => {
-  const ordinaryBodies = renderedTargets(await readSources())
-    .filter(([target]) => target !== "omp" && target !== "agy")
-    .map(([, rendered]) => rendered.skill.replace(/^description: .*$/m, "description: <metadata>"));
+test("profiles match each host's real Catalog, command, and todo capabilities", async () => {
+  const byTarget = new Map(renderedTargets(await readSources()));
+  const generic = byTarget.get("generic")!;
+  const agy = byTarget.get("agy")!;
+  const claude = byTarget.get("claude")!;
+  const codex = byTarget.get("codex")!;
+  const cursor = byTarget.get("cursor")!;
+  const workbuddy = byTarget.get("workbuddy")!;
+  const zcode = byTarget.get("zcode")!;
+  const omp = byTarget.get("omp")!;
 
+  // Ordinary hosts and generic share one body and visible-Catalog rule
+  const ordinaryBodies = [generic, claude, codex, cursor, workbuddy, zcode].map((rendered) =>
+    rendered.skill.replace(/^description: .*$/m, "description: <metadata>"),
+  );
   expect(new Set(ordinaryBodies).size).toBe(1);
-  expect(ordinaryBodies[0]).toContain("## Keep Backend available for a long task");
-});
 
-test("only omp and agy receive their subagent Catalog and read-hint additions", async () => {
-  const targets = renderedTargets(await readSources());
-  const agy = targets.find(([target]) => target === "agy");
-  const omp = targets.find(([target]) => target === "omp");
-  const generic = targets.find(([target]) => target === "generic");
-  if (!agy || !omp || !generic) throw new Error("Expected generic, agy, and omp profiles.");
+  // Catalog description advertised only where the host injects a Pack Catalog
+  expect(generic.skill).not.toContain("Lorelum Pack Catalog");
+  for (const host of [agy, claude, codex, cursor, workbuddy, zcode, omp]) {
+    expect(host.skill).toContain("Lorelum Pack Catalog");
+  }
 
-  expect(agy[1].skill).toContain(
-    "subagents do not by default (`agent.subagentPackCatalog: false`)",
-  );
-  expect(agy[1].skill).toContain(
-    "Do not run `lore pack list --details` merely because a subagent has no Catalog",
-  );
-  expect(agy[1].skill).toContain("Read-Practice hints in an Antigravity subagent");
-  expect(agy[1].skill).toContain(
-    "`agent.subagentPackCatalog: true` adds only Pack routing metadata",
-  );
-  expect(omp[1].skill).toContain(
-    "task/eval children do not by default (`agent.subagentPackCatalog: false`)",
-  );
-  expect(omp[1].skill).toContain(
-    "Do not run `lore pack list --details` merely because a child has no Catalog",
-  );
-  expect(omp[1].skill).toContain("Read-Practice hints in an omp child");
-  expect(omp[1].skill).toContain(
-    "`agent.subagentPackCatalog: true` adds only Pack routing metadata",
-  );
-  expect(generic[1].skill).not.toContain("task/eval children");
-  expect(generic[1].skill).not.toContain("Read-Practice hints in an omp child");
-  expect(generic[1].skill).not.toContain("Read-Practice hints in an Antigravity subagent");
+  // /lore command advertised only where the Plugin ships commands/lore.md
+  for (const host of [cursor, workbuddy, zcode]) {
+    expect(host.skill).toContain("via /lore.");
+  }
+  for (const host of [generic, agy, claude, codex, omp]) {
+    expect(host.skill).not.toContain("/lore");
+  }
 
-  const allRecoveries = targets.map(([, rendered]) => rendered.recovery);
+  // Subagent-managed Catalog rule shared by agy and omp
+  for (const host of [agy, omp]) {
+    expect(host.skill).toContain("In subagents, do not list Packs just because no Catalog");
+  }
+  for (const host of [generic, claude, codex, cursor, workbuddy, zcode]) {
+    expect(host.skill).not.toContain("In subagents");
+  }
+
+  // omp-only todo reminder protocol
+  expect(omp.skill).toContain("lore reminder dismiss P2");
+  expect(omp.skill).toContain("--todo P1");
+  for (const host of [generic, agy, claude, codex, cursor, workbuddy, zcode]) {
+    expect(host.skill).not.toContain("--todo");
+    expect(host.skill).not.toContain("lore reminder dismiss");
+  }
+
+  // Every target shares the exact same recovery reference
+  const allRecoveries = [...byTarget.values()].map((rendered) => rendered.recovery);
   expect(new Set(allRecoveries).size).toBe(1);
 });
 
@@ -118,8 +119,8 @@ test("a shared source change reaches every rendered target", async () => {
   const original = await readSources();
   const changedSources: GuidanceSources = {
     skillTemplate: original.skillTemplate.replace(
-      "For a material engineering decision",
-      "SHARED-SOURCE-CHANGE For a material engineering decision",
+      "When the task needs guidance and no exact ID is known",
+      "SHARED-SOURCE-CHANGE When the task needs guidance and no exact ID is known",
     ),
     recovery: original.recovery.replace("missingEvidence", "sharedMissingEvidence"),
   };
@@ -127,7 +128,9 @@ test("a shared source change reaches every rendered target", async () => {
   const targets = renderedTargets(changedSources);
   expect(targets.length).toBe(Object.keys(guidanceProfiles).length);
   for (const [, rendered] of targets) {
-    expect(rendered.skill).toContain("SHARED-SOURCE-CHANGE For a material engineering decision");
+    expect(rendered.skill).toContain(
+      "SHARED-SOURCE-CHANGE When the task needs guidance and no exact ID is known",
+    );
     expect(rendered.recovery).toContain("sharedMissingEvidence");
   }
 });

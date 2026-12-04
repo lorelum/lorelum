@@ -1,58 +1,51 @@
 <!-- Generated from scripts/skill-guidance/content/recovery.md. Run bun run skills:generate to regenerate. -->
-# Diagnostic and semantic query recovery
+# Lorelum recovery and diagnostics
 
-Read this reference only after either an original Lorelum failure has a `diagnostics.traceId`, or a semantic `lore query ...` has reported `state: "preparing"` or an error. Do not use it as a preflight checklist before the first query. Default text is sufficient to detect that recovery is needed; use `--json` only when exact protocol fields are required.
+Read this reference only when a semantic query reports `preparing`/`indexing`, a Lorelum failure blocks the task or the user asks to diagnose it, or a multi-step task needs a Backend lease. Do not use it as a preflight checklist.
 
-Reuse a visible Catalog during recovery; follow the Skill's discovery policy only when independent Pack discovery is needed for the task.
+## Diagnose a Lorelum failure
 
-## Original trace evidence
-
-First inspect only the original trace:
+When a failure blocks the task or the user asks to diagnose it and `diagnostics.traceId` is present, inspect only that trace first—do not preflight status commands or scan other traces:
 
 ```sh
 lore logs --trace-id <traceId>
 ```
 
-Report verifiable records, including normal local context already present in the original trace, and `missingEvidence`. Do not scan another trace, an arbitrary directory, or fetch new environment/configuration, HTTP, or native content merely to enrich this evidence. Do not preflight Backend, model, index, or status before this trace read, and do not rerun merely to obtain more detail. If the original failure has no trace, state that limit rather than manufacturing one. For a non-query command, follow its visible error recovery after this bounded observation.
+Report verifiable facts and `missingEvidence` (if no trace is present, follow the visible error instead). For non-blocking failures when the user did not ask for diagnosis, continue the task without reading logs or retrying. Run `lore --debug <command>` only when the user asks to reproduce/diagnose or the task authorizes a minimal reproduction, and note that it creates a new trace rather than evidence of the original failure.
 
-## Controlled reproduction and local feedback
+## Recover semantic queries and runtime errors
 
-If the current trace remains insufficient, explain the evidence limit. Run `lore --debug <command>` only when the user explicitly asks for reproduction/diagnosis or the task already authorizes a safe minimal reproduction; its trace is a new invocation, not evidence from the original failure.
+- **`state: "preparing"` or `embedding.*`:** Check `lore model status --json`; run `lore model load --json` if a load failed or waiting is needed, then retry the original query.
+- **`state: "indexing"`:** Inspect the returned `operationId` with `lore index operation <operation-id> --json` until ready, then retry the original query.
+- **`semantic.index-not-ready` or incompatible/failed index:** Run `lore index build --json` or `lore index rebuild --json`. If an `operationId` is returned, check `lore index operation <operation-id> --json` until ready, then retry.
+- **`backend.build-mismatch` or `backend.protocol-mismatch`:** Follow the error message: run `lore backend stop --if-idle`, then `lore backend start` only after `state: "stopped"`, and retry. If stop returns `deferred`, leave the running instance alone without background retries or an unguarded stop.
+- **`backend.unavailable`:** Run `lore backend start` and retry.
+- **`store.busy` or `store.recovery-required`:** Do not treat this as an empty result; wait for concurrent work or recover the Store, then retry.
 
-When the original trace establishes a Lorelum bug or missing feature during a long-running user task, keep the task moving. At completion or another safe stopping point, ask whether the user wants a local feedback draft; do not interrupt the task or create one automatically.
+## Explicit keyword lookup
 
-Only after the user explicitly agrees to prepare a local draft, run:
+Never fall back to keyword mode automatically. Use `--mode keyword` only when the user explicitly requests offline lexical lookup or semantic-runtime diagnosis, using concise terms and identifying the result as keyword retrieval:
+
+```sh
+lore query "idempotency key database uniqueness safe retry" --mode keyword
+```
+
+## Local feedback draft
+
+If a trace confirms a Lorelum bug or improvement during a long task, keep the task moving and offer once at completion or a safe stopping point. Only after explicit user agreement, run:
 
 ```sh
 lore feedback draft --trace-id <traceId> --kind <bug|improvement>
 ```
 
-The default draft contains the complete retained same-trace `error`, `warn`, and `info` call chain, including normal context, correlation IDs, and recorded Error stacks. `--include-logs info` is equivalent to the default; use `--include-logs debug` only to add debug records that were already written. If no debug record exists, report `debug-records-not-found`; a new debug reproduction is a new trace, not recovered evidence.
+Add `--include-logs debug` only if the user explicitly selects it and debug records were already written (otherwise report `debug-records-not-found`). Show the local artifact paths, included evidence, `externalReview`, and `missingEvidence`. A draft stays local—uploading or opening an Issue requires separate explicit authorization, and only warn about redaction if the material actually contains credentials or sensitive data. If declined, do not create a draft or ask again.
 
-Show the artifact paths, included evidence classes, `externalReview`, and `missingEvidence`. A draft is local only, not a submission, upload, public Issue, triage result, or authorization to change product behavior. Uploading logs or creating/updating an Issue requires a separate explicit authorization for that external action. Ordinary local query, result, path, native output, and Error-stack evidence do not need an extra privacy prompt; ask for a review or propose private support only if the material actually contains credential-like or clearly sensitive content. If the user declines or does not respond, do not create a draft or repeat the offer in the task. SessionStart and recoverable Hook paths remain metadata-only and never create feedback artifacts.
+## Keep Backend alive for a long task
 
-## Model preparation or embedding errors
-
-- For `data.state: "preparing"`, run `lore model status --json` and retry the same query after the model is ready.
-- If a previous model download or load failed, or waiting is necessary, run `lore model load --json` to retry and wait.
-- For an `embedding.*` error, inspect `lore model status --json`, resolve the reported configuration or resource problem, then use `lore model load --json` before retrying the same query.
-
-## Semantic index errors
-
-- For `semantic.index-not-ready`, run `lore index build --json`.
-- For an incompatible or failed semantic index, run `lore index rebuild --json`.
-- If either command returns an operation ID, inspect it with `lore index operation <operation-id> --json` until it is ready, then retry the same query.
-
-## Backend or Store errors
-
-- For `backend.build-mismatch` or `backend.protocol-mismatch`, follow the complete error message. Run `lore backend stop --if-idle`; only after `state: "stopped"`, run `lore backend start`, then retry the original command with the same arguments. If stop returns `deferred`, leave the instance and task running, report the safe refusal, and do not retry in the background or use ordinary stop without explicit user consent.
-- For `backend.unavailable`, run `lore backend start` as instructed, then retry the original command. For other `backend.*` errors, fix the specific startup, ownership, listener, authentication, or configuration problem before retrying. Query and status reads do not stop a Backend because of mismatch.
-- For `store.busy` or `store.recovery-required`, do not treat the failure as an empty result. Wait for concurrent work to finish or recover the selected Store, then retry the same query.
-
-## Keyword mode remains explicit
-
-Do not use keyword retrieval as an automatic fallback. Use it only when the user intentionally wants offline lexical lookup or when diagnosing the semantic runtime, and identify the result as keyword retrieval. Use concise concrete terms rather than a full natural-language request:
+A single query does not need a lease. When a multi-step task needs an already-running Backend to stay available between calls, acquire, renew before expiry, and release a lease:
 
 ```sh
-lore query "idempotency key database uniqueness safe retry" --mode keyword
+lore backend lease acquire
+lore backend lease renew <lease-id>
+lore backend lease release <lease-id>
 ```

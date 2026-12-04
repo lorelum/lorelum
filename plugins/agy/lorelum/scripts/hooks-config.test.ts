@@ -111,6 +111,7 @@ test("agy plugin packages the generated Lorelum Skill and recovery reference", a
   );
 
   expect(skill).toContain("name: lorelum");
-  expect(skill).toContain("agent.subagentPackCatalog");
+  expect(skill).toContain("In subagents, do not list Packs just because no Catalog is present");
+  expect(skill).toContain("lore get <practice-id>");
   expect(recovery).toContain("lore logs --trace-id");
 });

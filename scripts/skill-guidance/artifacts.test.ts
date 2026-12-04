@@ -125,7 +125,6 @@ test("target coverage rejects an extra profile without a Plugin artifact", async
     orphan: {
       description: "unused profile",
       catalog: "unused catalog",
-      readHints: "",
     },
   };
 
