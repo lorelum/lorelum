@@ -984,7 +984,7 @@ describe("createBackendClient", () => {
 
       // Explicit session reporting and authenticated hint reads accept omp without shell windows.
       await Promise.all(
-        (["omp", "claude", "cursor", "workbuddy", "zcode"] as const).map(async (hostKey) => {
+        (["agy", "omp", "claude", "cursor", "workbuddy", "zcode"] as const).map(async (hostKey) => {
           const session = { hostKey, sessionId: "explicit-host-session" };
           await client.recordSuccessfulGet(cwd, hint, session);
           expect(await client.readRecentHints(hostKey, session.sessionId)).toEqual([hint]);

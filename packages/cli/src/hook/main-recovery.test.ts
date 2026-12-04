@@ -18,7 +18,7 @@ const hint: ReadHint = {
 };
 
 async function invoke(
-  host: "codex" | "claude" | "workbuddy" | "zcode" | "cursor",
+  host: "agy" | "codex" | "claude" | "workbuddy" | "zcode" | "cursor",
   payload: Record<string, unknown>,
   overrides: Partial<HookServiceOverrides> = {},
 ) {
@@ -201,20 +201,31 @@ test("recovery shares the native context budget without cutting candidate record
 test("hosts without a post-compact entry do not recover candidates through fabricated input", async () => {
   const readRecentHints = mock(async () => [hint]);
   const responses = await Promise.all(
-    (["zcode", "cursor"] as const).map((host) =>
+    (["zcode", "cursor", "agy"] as const).map((host) =>
       invoke(
         host,
-        {
-          hook_event_name: host === "cursor" ? "sessionStart" : "SessionStart",
-          source: "compact",
-          session_id: "current-session",
-        },
+        host === "agy"
+          ? {
+              hookEventName: "SessionStart",
+              source: "compact",
+              conversationId: "current-session",
+              rootConversationId: "current-session",
+            }
+          : {
+              hook_event_name: host === "cursor" ? "sessionStart" : "SessionStart",
+              source: "compact",
+              session_id: "current-session",
+            },
         { practiceHints: { readRecentHints } },
       ),
     ),
   );
   for (const { response } of responses) {
-    const context = response.hookSpecificOutput?.additionalContext ?? response.additional_context;
+    const agyStep = (
+      response as { injectSteps?: readonly { systemMessage?: { systemMessage?: string } }[] }
+    ).injectSteps?.[0]?.systemMessage?.systemMessage;
+    const context =
+      response.hookSpecificOutput?.additionalContext ?? response.additional_context ?? agyStep;
     expect(context).toBe(renderInstalledPackCatalog(details));
   }
   expect(readRecentHints).not.toHaveBeenCalled();

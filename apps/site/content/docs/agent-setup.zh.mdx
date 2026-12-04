@@ -8,14 +8,15 @@ Lorelum 帮助编码 Agent 在工作过程中找到相关的工程指导。请�
 
 ## 选择你的 Agent
 
-| Agent                  | 推荐接入方式                          |
-| ---------------------- | ------------------------------------- |
-| Codex                  | 安装 [Lorelum Plugin](./codex)。      |
-| WorkBuddy              | 安装 [Lorelum Plugin](./workbuddy)。  |
-| ZCode                  | 安装 [Lorelum Plugin](./zcode)。      |
-| Claude Code            | 安装 [Lorelum Plugin](./claude)。     |
-| Cursor                 | 安装 [Lorelum Plugin](./cursor)。     |
-| omp                    | 安装 [Lorelum Plugin](./omp)。如需 todo 提醒，请[检查 CLI](#omp-todo-提醒所需的-cli)。 |
+| Agent | 推荐接入方式 |
+| --- | --- |
+| Codex | 安装 [Lorelum Plugin](./codex)。 |
+| omp | 安装 [Lorelum Plugin](./omp)。如需 todo 提醒，请[检查 CLI](#omp-todo-提醒所需的-cli)。 |
+| Antigravity (`agy`) | 安装 [Lorelum Plugin](./agy)。 |
+| Claude Code | 安装 [Lorelum Plugin](./claude)。 |
+| Cursor | 安装 [Lorelum Plugin](./cursor)。 |
+| WorkBuddy | 安装 [Lorelum Plugin](./workbuddy)。 |
+| ZCode | 安装 [Lorelum Plugin](./zcode)。 |
 | 其他能执行命令的 Agent | 使用宿主支持的 Skill 机制或项目指令。 |
 
 ## 宿主功能对比
@@ -30,18 +31,18 @@ Agent 已在制定计划时，Lorelum 提醒它在相关步骤记下要查的问
 
 <div className="[&_table]:min-w-3xl [&_th:first-child]:w-64 [&_td:first-child]:min-w-64">
 
-| 功能 | [Codex](./codex) | [Claude Code](./claude) | [Cursor](./cursor) | [WorkBuddy](./workbuddy) | [ZCode](./zcode) | [omp](./omp) |
-| --- | :---: | :---: | :---: | :---: | :---: | :---: |
-| Skill 与 CLI query/get | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Main Pack Catalog | ✓ | ✓ | △ | ✓ | ✓ | ✓ |
-| 将成功读取关联到会话 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 向新子 Agent 提供已读候选 | ✓ | ✓ | ✗ | ✗ | ✗ | ✓ |
-| Plugin 向子 Agent 提供 Pack Catalog | ✗ | ✗ | ✗ | ✗ | ✗ | △ |
-| compact 后刷新 Main 已读候选 | ✓ | ✓ | ✗ | ✓ | ✗ | ✓ |
+| 功能 | [Codex](./codex) | [omp](./omp) | [Antigravity (`agy`)](./agy) | [Claude Code](./claude) | [Cursor](./cursor) | [WorkBuddy](./workbuddy) | [ZCode](./zcode) |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| Skill 与 CLI query/get | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Main Pack Catalog | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ |
+| 将成功读取关联到会话 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 向新子 Agent 提供已读候选 | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Plugin 向子 Agent 提供 Pack Catalog | ✗ | △ | △ | ✗ | ✗ | ✗ | ✗ |
+| compact 后刷新 Main 已读候选 | ✓ | ✓ | ✗ | ✓ | ✗ | ✓ | ✗ |
 
 </div>
 
-Cursor 的 Catalog 异步到达，首轮可能看不到；缺少且当前决策需要发现未知指导时，Skill 会要求 Agent 为任务列一次 Pack。仅需读取已知精确 Practice ID 时不必为此建立 Catalog。omp 的子 Agent Catalog 需要显式设置 `agent.subagentPackCatalog: true`，与已读提示独立；所有嵌套 task/eval 子 Agent 沿用源头 Main 的候选，自己的读取仍归自己的会话。
+Cursor 的 Catalog 异步到达，首轮可能看不到；缺少且当前决策需要发现未知指导时，Skill 会要求 Agent 为任务列一次 Pack。仅需读取已知精确 Practice ID 时不必为此建立 Catalog。omp 与 Antigravity（`agy`）的子 Agent Catalog 都需要显式设置 `agent.subagentPackCatalog: true`，与源头主会话已读提示独立；子 Agent 自己的读取仍归自己的会话。Antigravity `hooks.json` 目前未暴露 compact 事件，不提供压缩后主会话刷新。
 
 会话关联要求 get 成功、Backend 已在运行且身份有效。共用的[shell 设置](./configuration#agent-shell-会话身份)决定哪些命令传递身份；漏记不改变 get 结果。候选只是有界历史元数据，不是完整正文或采纳证明。Main 压缩恢复只使用已有 compact 事件，不在 startup/resume 额外再发一遍。各 host 指南说明具体入口、限制和恢复方式。
 
@@ -65,9 +66,9 @@ Cursor 的 Catalog 异步到达，首轮可能看不到；缺少且当前决策�
 
 Lorelum 可以为 Agent 对话保留一份简短的已读 Practice 候选列表。`lore get` 成功、本机 Backend 已在运行，且宿主集成能将读取关联到会话时，CLI 才报告这次读取。宿主可以向命令传递会话身份，也可以使用受支持的活动窗口后备。列表由 Backend 存在 `~/.lorelum/sessions/<宿主>/<会话 ID>/practice-reads.jsonl`；重启 Backend 或删除原 worktree 不会清除记录。读取失败或无法关联会话就不记，不改变 `get` 的结果。
 
-支持子 Agent 上下文入口的宿主可以把候选 ID、标题和适用条件传给新子 Agent。omp 在 task/eval 的模型请求中提供，Codex 与 Claude Code 使用子 Agent 启动 Hook。子 Agent 自行决定是否 `lore get`，不会自动注入正文。列表可能不完整，只说明某个 Practice 被读过，不代表主 Agent 已采纳；它不是任务日志或权限依据。各宿主 Plugin 分别说明支持的接入方式。
+支持子 Agent 上下文入口的宿主可以把候选 ID、标题和适用条件传给新子 Agent。omp 在 task/eval 的模型请求中提供，Antigravity（`agy`）在子会话 `SessionStart` 通过 `rootConversationId` 注入，Codex 与 Claude Code 使用子 Agent 启动 Hook。子 Agent 自行决定是否 `lore get`，不会自动注入正文。列表可能不完整，只说明某个 Practice 被读过，不代表主 Agent 已采纳；它不是任务日志或权限依据。各宿主 Plugin 分别说明支持的接入方式。
 
-Claude Code、Codex、WorkBuddy 和 omp 还会在 compact 后刷新 Main 候选；Agent 只在当前任务需要时重新读取全文。没有候选或 Backend 不可用不会阻塞继续任务，也不为恢复提示自动启动 Backend。Cursor 与 ZCode 没有压缩后刷新入口，仍可正常 query/get。
+Claude Code、Codex、WorkBuddy 和 omp 还会在 compact 后刷新 Main 候选；Agent 只在当前任务需要时重新读取全文。没有候选或 Backend 不可用不会阻塞继续任务，也不为恢复提示自动启动 Backend。Antigravity（`agy`）、Cursor 与 ZCode 没有压缩后刷新入口，仍可正常 query/get。
 
 支持在 shell 命令中传递会话身份的宿主共用[注入范围配置](./configuration#agent-shell-会话身份)；各宿主指南说明对应的 Hook 行为。
 

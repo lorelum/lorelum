@@ -16,6 +16,7 @@ import { createAutoUpdateService } from "../update/auto-check.js";
 import { createCatalogReader } from "./services/catalog.js";
 import { createShellAssociator } from "./services/shell-association.js";
 import { createReadHintReader } from "./services/read-hints.js";
+import { createAgyEndpoint } from "./hosts/agy.js";
 import { createCodexEndpoint } from "./hosts/codex.js";
 import { createClaudeEndpoint } from "./hosts/claude.js";
 import { createCursorEndpoint } from "./hosts/cursor.js";
@@ -38,6 +39,7 @@ export interface HookServiceOverrides {
 }
 
 const endpointFactories = {
+  agy: createAgyEndpoint,
   codex: createCodexEndpoint,
   claude: createClaudeEndpoint,
   cursor: createCursorEndpoint,
@@ -142,6 +144,7 @@ export function createHookEndpoint(
 
 // Preserve existing diagnostic event names while consolidating their entry path.
 export const hookStartEvents: Readonly<Record<HookHost, string>> = {
+  agy: "SessionStart",
   omp: "catalog",
   codex: "SessionStart",
   claude: "SessionStart",

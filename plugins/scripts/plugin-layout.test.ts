@@ -268,6 +268,30 @@ test("each host registration declares only its own host artifact", async () => {
   }
 });
 
+test("agy keeps its native root manifest, root hooks.json, and complete generated Skill without a marketplace mirror", async () => {
+  const root = join(import.meta.dir, "../..");
+  const manifest = JSON.parse(
+    await readFile(join(root, "plugins/agy/lorelum/plugin.json"), "utf8"),
+  ) as NativeManifest;
+
+  assertHostPluginIdentity({
+    hostKey: "agy",
+    manifestName: manifest.name,
+    source: "./plugins/agy/lorelum",
+  });
+  expect(manifest.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+  const installedFiles = await Promise.all(
+    [
+      "hooks.json",
+      "skills/lorelum/SKILL.md",
+      "skills/lorelum/references/semantic-query-recovery.md",
+    ].map((path) => Bun.file(join(root, "plugins/agy/lorelum", path)).exists()),
+  );
+  expect(installedFiles).toEqual([true, true, true]);
+  expect(await Bun.file(join(root, "plugins/agy/lorelum/hooks/hooks.json")).exists()).toBe(false);
+  expect(await Bun.file(join(root, "plugins/agy/lorelum/mcp_config.json")).exists()).toBe(false);
+});
+
 test("omp registration keeps its package identity, version and complete native Skill", async () => {
   const root = join(import.meta.dir, "../..");
   const [marketplace, manifest] = await Promise.all([

@@ -72,19 +72,30 @@ test("shared retrieval and recovery guidance is present for every profile", asyn
 
 test("generic and traditional host Skills share one body and lease rule", async () => {
   const ordinaryBodies = renderedTargets(await readSources())
-    .filter(([target]) => target !== "omp")
+    .filter(([target]) => target !== "omp" && target !== "agy")
     .map(([, rendered]) => rendered.skill.replace(/^description: .*$/m, "description: <metadata>"));
 
   expect(new Set(ordinaryBodies).size).toBe(1);
   expect(ordinaryBodies[0]).toContain("## Keep Backend available for a long task");
 });
 
-test("only omp receives its Catalog and read-hint additions", async () => {
+test("only omp and agy receive their subagent Catalog and read-hint additions", async () => {
   const targets = renderedTargets(await readSources());
+  const agy = targets.find(([target]) => target === "agy");
   const omp = targets.find(([target]) => target === "omp");
   const generic = targets.find(([target]) => target === "generic");
-  if (!omp || !generic) throw new Error("Expected generic and omp profiles.");
+  if (!agy || !omp || !generic) throw new Error("Expected generic, agy, and omp profiles.");
 
+  expect(agy[1].skill).toContain(
+    "subagents do not by default (`agent.subagentPackCatalog: false`)",
+  );
+  expect(agy[1].skill).toContain(
+    "Do not run `lore pack list --details` merely because a subagent has no Catalog",
+  );
+  expect(agy[1].skill).toContain("Read-Practice hints in an Antigravity subagent");
+  expect(agy[1].skill).toContain(
+    "`agent.subagentPackCatalog: true` adds only Pack routing metadata",
+  );
   expect(omp[1].skill).toContain(
     "task/eval children do not by default (`agent.subagentPackCatalog: false`)",
   );
@@ -97,6 +108,7 @@ test("only omp receives its Catalog and read-hint additions", async () => {
   );
   expect(generic[1].skill).not.toContain("task/eval children");
   expect(generic[1].skill).not.toContain("Read-Practice hints in an omp child");
+  expect(generic[1].skill).not.toContain("Read-Practice hints in an Antigravity subagent");
 
   const allRecoveries = targets.map(([, rendered]) => rendered.recovery);
   expect(new Set(allRecoveries).size).toBe(1);

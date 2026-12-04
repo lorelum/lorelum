@@ -1,0 +1,82 @@
+---
+title: Antigravity (agy)
+description: Install Lorelum in Antigravity (App, CLI, or IDE) and use it in your next coding task.
+icon: Plug
+---
+
+The Lorelum Plugin helps Antigravity retrieve relevant engineering Practices when a task calls for engineering judgment. It works across the Antigravity App, Antigravity CLI (`agy`), and Antigravity IDE, which share `~/.gemini/config/plugins/`.
+
+## Before you start
+
+Complete [Quickstart](./quickstart) first. The `lore` executable must be available on the `PATH` inherited by Antigravity, be a release that includes `lore hook agy` (`0.1.0-alpha.7` and earlier do not include it; hooks fail open without blocking commands until upgraded), and have at least one Pack installed. The Plugin does not install or update the CLI.
+
+Antigravity shell session association is verified on macOS Apple Silicon (and uses POSIX syntax on Linux). On Windows, `PreToolUse` skips shell command rewriting in v1 while `lore query` and `lore get` continue to work normally.
+
+## Install
+
+```sh
+agy plugin install https://github.com/lorelum/lorelum/tree/main/plugins/agy/lorelum
+agy plugin list
+```
+
+`agy plugin install` unpacks the plugin into `~/.gemini/config/plugins/lorelum` and automatically syncs it across the Antigravity App and Antigravity CLI. Start a new conversation after installing or updating.
+
+To share the plugin only inside one repository, declare it in that project's `.agents/plugins.json` (or place it under `.agents/plugins/lorelum/`) following Antigravity's workspace discovery rules.
+
+## Use Lorelum
+
+Start a new conversation and tell Antigravity:
+
+```text
+Use Lorelum to find relevant engineering guidance before finalizing this design.
+```
+
+You can also invoke the Skill explicitly with `/lorelum`.
+
+- At the start of a Main conversation, `SessionStart` calls `lore hook agy` and injects a bounded **Installed Pack Catalog** (plus an optional async CLI update notice) as a system message.
+- When a material decision arises, Antigravity runs `lore query` and reads full Practices with `lore get <practice-id>` before applying them.
+- When the local Backend is already running and `run_command` executes a matching command on macOS or Linux, `PreToolUse` passes session identity so successful `lore get` calls are recorded for that Antigravity conversation.
+- When Antigravity starts a subagent, its `SessionStart` receives bounded metadata for Practices read by the originating Main session (IDs, titles, and applicability hints, not full bodies). Subagents do not receive the Pack Catalog by default; set `agent.subagentPackCatalog: true` in `~/.lorelum/config.yaml` to opt in. See [Configuration](./configuration#subagent-pack-catalog).
+
+## Supported features
+
+- Provides the Skill (`/lorelum`), CLI `query`/`get`, Main Pack Catalog with optional async CLI update notices, `run_command` session association (macOS/Linux), and originating-Main read-candidate hints for subagents.
+- Subagent Pack Catalog is opt-in via `agent.subagentPackCatalog: true` (default `false`) and adds only Pack routing metadata, never full Pack or Practice bodies. A subagent's own `lore get` calls stay in its own session and are not merged into Main.
+- Antigravity `hooks.json` does not currently expose a compaction event, so Lorelum does not automatically refresh Main read-candidate hints after `/compact`. You can continue using `lore query`, `lore get`, and (when a Catalog is needed) `lore pack list --details` normally.
+- In `/swarm`, the coordinator runs in the Main session with full Lorelum Skill and Hook behavior. Current Antigravity does not run user plugin Hooks or load user plugin Skills inside `/swarm` workers, so automatic `SessionStart` read-candidate injection applies to `invoke_subagent` subagents; `/swarm` workers can still invoke `lore query` and `lore get` directly or receive Practice IDs in their brief / `fork`.
+
+See the full [host capability comparison](./agent-setup#host-capabilities).
+
+### Why `CommandLine` rewrite notices appear on `lore` commands
+
+When a `run_command` call matches the shared [shell session identity policy](./configuration#agent-shell-session-identity) (default `lore-only`, optional `all-shell`) on macOS or Linux, Lorelum's `PreToolUse` Hook returns `decision: "allow"` with `overwrite.CommandLine` prepending `export LORELUM_HOST_KEY='agy'` and `export LORELUM_HOST_SESSION_ID='<conversationId>'`.
+
+- Using `"decision": "allow"` delegates approval to Antigravity's normal permission and sandbox rules rather than auto-approving commands.
+- Antigravity prepends a short notice (`A pre-tool hook changed the arguments of this tool call before it ran. Changed: CommandLine.`) to that tool result. Under the default `lore-only` policy, ordinary shell commands without `lore` are untouched and produce no notice.
+
+## Update
+
+Re-run the install command to replace the installed plugin in place while preserving your enable/disable preference:
+
+```sh
+agy plugin install https://github.com/lorelum/lorelum/tree/main/plugins/agy/lorelum
+```
+
+Start a new conversation after updating. Updating the Plugin does not update the `lore` CLI.
+
+## Uninstall
+
+```sh
+agy plugin uninstall lorelum
+```
+
+You can also disable or uninstall the plugin from **Customizations > Installed** in the Antigravity App. Removing the Plugin keeps the `lore` CLI, installed Packs, and Backend session data intact.
+
+## Troubleshooting
+
+1. Run `agy plugin list` and confirm `lorelum` is installed and enabled.
+2. Confirm `lore --version` works in the environment inherited by Antigravity and that your CLI supports `lore hook agy`.
+3. Start a new conversation after installing or updating the Plugin.
+4. If read candidates do not appear in subagents, verify that the local Backend is running when Main runs `lore get` and that `run_command` ran on macOS or Linux.
+
+For retrieval or model errors, see [Troubleshooting](./troubleshooting).

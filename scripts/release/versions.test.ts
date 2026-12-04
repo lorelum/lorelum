@@ -16,6 +16,7 @@ const current = "0.1.0-alpha.6";
 const publicPath = "apps/site/content/public-release.json";
 const manifests: Readonly<Record<Artifact, string>> = {
   cli: "packages/cli/package.json",
+  agy: "plugins/agy/lorelum/plugin.json",
   codex: "plugins/codex/lorelum/.codex-plugin/plugin.json",
   zcode: "plugins/zcode/lorelum/.zcode-plugin/plugin.json",
   cursor: "plugins/cursor/lorelum/.cursor-plugin/plugin.json",
@@ -348,7 +349,7 @@ describe("release version planning", () => {
   });
 
   test("updates each host's own native manifest and marketplace entry only", async () => {
-    const hosts: Artifact[] = ["codex", "zcode", "cursor", "workbuddy", "claude", "omp"];
+    const hosts: Artifact[] = ["agy", "codex", "zcode", "cursor", "workbuddy", "claude", "omp"];
     await Promise.all(
       hosts.map(async (artifact) => {
         const testFiles = fixture();
@@ -368,7 +369,7 @@ describe("release version planning", () => {
           if (expected.includes(resolve(testFiles.root, path))) continue;
           expect(testFiles.get(path)).toBe(before.get(path)!);
         }
-        if (artifact === "codex") expect(edits).toHaveLength(1);
+        if (artifact === "codex" || artifact === "agy") expect(edits).toHaveLength(1);
       }),
     );
   });

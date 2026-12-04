@@ -46,20 +46,20 @@ agent:
 
 覆盖作用于所有 omp shell 调用；不会更改 omp 自身设置，也不能区分混合模式。删除字段可恢复自动选择。外部 shell 未知时，Lorelum 保留原命令但不注入身份；如果知道其语法，可设置对应覆盖。为保持 CMD 原命令行为，多行命令或使用百分号展开这两个身份变量的命令也不注入身份，设置覆盖不能消除这一限制。这些读取可能无法关联会话。值无效同样跳过注入，原命令不中断。下一次调用读取设置，无需重启 Backend。远程客户端终端和自定义 wrapper 不一定向 Hook 暴露实际 shell。
 
-## omp 子 Agent Pack 目录
+## 子 Agent Pack 目录
 
-`agent.subagentPackCatalog` 仅由 omp 集成读取；Codex、Claude Code、Cursor、WorkBuddy 和 ZCode 不读取此配置，设置它不会改变这些宿主的行为。
+`agent.subagentPackCatalog` 由 [omp](./omp) 与 [Antigravity (`agy`)](./agy) 集成共同读取；Codex、Claude Code、Cursor、WorkBuddy 和 ZCode 不读取此配置，设置它不会改变这些宿主的行为。
 
-在 [omp](./omp) 中，Main 始终获得 Pack Catalog。task/eval 子 Agent（包括嵌套层级）默认只收到 Main 成功读取 Practice 的有界摘要。希望子 Agent 也看到 Pack 目录时，将下面的配置合并到 `~/.lorelum/config.yaml` 已有的 `agent` 段：
+在 omp 与 Antigravity（`agy`）中，Main 始终获得 Pack Catalog。子 Agent 默认只收到源头 Main 成功读取 Practice 的有界摘要。希望子 Agent 也看到 Pack 目录时，将下面的配置合并到 `~/.lorelum/config.yaml` 已有的 `agent` 段：
 
 ```yaml
 agent:
   subagentPackCatalog: true
 ```
 
-这是布尔配置，默认 `false`；删除该字段或设为 `false` 即恢复默认。开启后只额外提供 Pack 名称、描述和适用范围等目录元数据，不注入完整 Pack 或 Practice 正文。不改变 Main 的 Catalog、候选查询或子 Agent 自己 get 的归属。所有嵌套子 Agent 都沿用源头 Main 的候选；它们自己的读取不会自动并入 Main。
+这是布尔配置，默认 `false`；删除该字段或设为 `false` 即恢复默认。开启后只额外提供 Pack 名称、描述和适用范围等目录元数据，不注入完整 Pack 或 Practice 正文。不改变 Main 的 Catalog、候选查询或子 Agent 自己 get 的归属；子 Agent 自己的读取不会自动并入 Main。
 
-CLI 在下一次子 Agent Catalog bridge 调用读取设置；新子 Agent 或下一次会话/compact 刷新采用新值，同一生命周期的普通请求仍复用临时快照，不反复读取目录。可以重新加载 omp 触发刷新，无需重启 Backend。子 Agent 不会仅因没有 Catalog 自动列出 Pack 补齐目录；任务确实需要独立发现材料时仍可按需查询或浏览。
+CLI 在下一次子 Agent Catalog 读取时生效（Antigravity 的下一次子会话 `SessionStart`，或 omp 的下一次子 Agent bridge / 会话 / compact 刷新），无需重启 Backend。子 Agent 不会仅因没有 Catalog 自动列出 Pack 补齐目录；任务确实需要独立发现材料时仍可按需查询或浏览。
 
 ## 选择 Store
 
