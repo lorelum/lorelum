@@ -35,7 +35,7 @@ Plugin 在模型请求前为 Main 提供 Pack Catalog。omp 通过 Lorelum Skill
 
 Backend 已在运行时，成功的 `lore get` 可关联到当前 omp 会话。task/eval 子 Agent 默认只收到源头 Main 成功读取的有界摘要，不收到 Pack Catalog。所有嵌套子 Agent 都保留这个 Main 来源，不改用直接父 Agent 的读取记录。子 Agent 自己 get 仍归自己的会话，不自动并入 Main。候选不是完整正文或已采用证明，使用前仍须完整 get。
 
-在 `~/.lorelum/config.yaml` 设置布尔项 `agent.subagentPackCatalog: true`，才会额外给子 Agent 提供 Pack 目录元数据；默认 `false`，不会注入完整 Pack 或 Practice 正文，也不改变 Main 的 Catalog 和已读候选。见[配置](./configuration#omp-子-agent-pack-目录)与[宿主功能对比](./agent-setup#宿主功能对比)。子 Agent 不会仅因没有 Catalog 自动列出 Pack 补目录；工程决策确实需要独立发现材料时仍可按需发现。
+在 `~/.lorelum/config.yaml` 设置布尔项 `agent.subagentPackCatalog: true`，才会额外给子 Agent 提供 Pack 目录元数据；默认 `false`，不会注入完整 Pack 或 Practice 正文，也不改变 Main 的 Catalog 和已读候选。见[配置](./configuration#子-agent-pack-目录)与[宿主功能对比](./agent-setup#宿主功能对比)。子 Agent 不会仅因没有 Catalog 自动列出 Pack 补目录；工程决策确实需要独立发现材料时仍可按需发现。
 
 Plugin 只改写本次 Bash 命令，保留 omp 原有审批。默认只为含 `lore` 的命令传递会话身份；需要覆盖脚本内的间接调用时使用共用的[shell 配置](./configuration#agent-shell-会话身份)。它不改变 omp 的全局环境。
 
@@ -46,7 +46,6 @@ omp 提供 Skill、CLI query/get、Main Catalog、实际会话读取关联，以
 前台或后台压缩**提交后**，下一次 Main 请求还会通过已有 bridge 恢复自己的已读候选；后台摘要准备阶段不提前发送。startup/resume 不另加一份 Main 恢复消息。连续请求复用一份临时快照，后续 compact 替换它，不积累提示。
 
 切换会话或再次提交压缩会取消旧读取并丢弃晚到结果。候选为空或不可用时保留 Catalog，不为恢复提示自动启动 Backend。候选仍只是历史元数据，有用时应重新读取全文再应用。
-
 
 ## 更新
 

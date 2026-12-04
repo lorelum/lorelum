@@ -1,50 +1,31 @@
 # Host Plugin checkout development
 
-Read [Host Plugin conventions](./plugin-conventions.md) first. This guide is for working on the current host Plugin artifacts (Claude Code, Codex, Cursor, WorkBuddy, ZCode, and omp) from a checkout; it does not define their public identities or marketplace schemas.
+Read [Host Plugin conventions](./plugin-conventions.md) first. This guide is for working on the current host Plugin artifacts (Antigravity `agy`, Claude Code, Codex, Cursor, WorkBuddy, ZCode, and omp) from a checkout; it does not define their public identities or marketplace schemas.
 
 | Host | Source root | Plugin validation |
 | --- | --- | --- |
 | Codex | [`plugins/codex/lorelum`](../../plugins/codex/lorelum) | Codex validator and configuration tests |
+| omp | [`plugins/omp/lorelum`](../../plugins/omp/lorelum) | Extension behavior tests and a real-host install |
+| Antigravity (`agy`) | [`plugins/agy/lorelum`](../../plugins/agy/lorelum) | `agy plugin validate --strict`, configuration tests, and a real-host install |
 | Cursor | [`plugins/cursor/lorelum`](../../plugins/cursor/lorelum) | Configuration tests |
 | WorkBuddy | [`plugins/workbuddy/lorelum`](../../plugins/workbuddy/lorelum) | Configuration tests and a real-host install |
 | ZCode | [`plugins/zcode/lorelum`](../../plugins/zcode/lorelum) | Configuration tests and a real-host install |
 | Claude Code | [`plugins/claude/lorelum`](../../plugins/claude/lorelum) | `claude plugin validate --strict`, configuration tests, and a real-host install |
-| omp | [`plugins/omp/lorelum`](../../plugins/omp/lorelum) | Extension behavior tests and a real-host install |
 
 All artifacts use the released `lore` executable. The CLI owns the Hook ABI and Catalog rendering; the Plugin owns host lifecycle matching and Skill guidance. Do not import Engine packages, read LocalStore files, duplicate retrieval/ranking logic, or add a local MCP wrapper.
 
 ## Hook code ownership
 
-`packages/cli/src/main.ts` selects the Hook path before ordinary command parsing.
-`hook/command.ts` parses the invocation once, selects an explicit host endpoint,
-and assembles its dependencies. `hook/runner.ts` owns stdin/JSON/stdout and the
-error exit; the caller closes the process log runtime in `finally`.
+`packages/cli/src/main.ts` selects the Hook path before ordinary command parsing. `hook/command.ts` parses the invocation once, selects an explicit host endpoint, and assembles its dependencies. `hook/runner.ts` owns stdin/JSON/stdout and the error exit; the caller closes the process log runtime in `finally`.
 
-- `hook/hosts/<host>.ts` owns native input interpretation, supported events,
-  output envelopes, permission fields, and fallback responses. omp has a separate
-  extension-bridge request contract; it is not another native session payload.
-- `hook/services/` provides Catalog reads, shell session association, and read-hint
-  context through narrow interfaces. It does not interpret host payloads.
-  Catalog dependencies are resolved only when requested, including when an omp
-  child Catalog is enabled; disabled requests do not touch Store services.
-- `hook/pack-catalog.ts` remains the shared bounded metadata renderer.
-  `backend/process-client.ts` connects to the verified running Backend without
-  starting it; optional hint policy remains in `practice-hints/backend.ts`.
-- Session snapshots and child-origin handoff remain in the omp extension.
-  Session association and persisted read hints remain Backend-owned, not
-  process-local CLI task state.
+- `hook/hosts/<host>.ts` owns native input interpretation, supported events, output envelopes, permission fields, and fallback responses. omp has a separate extension-bridge request contract; it is not another native session payload.
+- `hook/services/` provides Catalog reads, shell session association, and read-hint context through narrow interfaces. It does not interpret host payloads. Catalog dependencies are resolved only when requested, including when an omp child Catalog is enabled; disabled requests do not touch Store services.
+- `hook/pack-catalog.ts` remains the shared bounded metadata renderer. `backend/process-client.ts` connects to the verified running Backend without starting it; optional hint policy remains in `practice-hints/backend.ts`.
+- Session snapshots and child-origin handoff remain in the omp extension. Session association and persisted read hints remain Backend-owned, not process-local CLI task state.
 
-Keep host protocols in their endpoints instead of adding host branches to the
-runner or shared services. Tests exercise the production composition; they must
-not depend on removed per-host forwarding functions.
+Keep host protocols in their endpoints instead of adding host branches to the runner or shared services. Tests exercise the production composition; they must not depend on removed per-host forwarding functions.
 
-Colocate native protocol tests with `hook/hosts/<host>.ts`. Shared native alias
-and fallback cases live in `hook/hosts/native-protocol.test.ts`, not in one
-host's test file. Keep option parsing and ordinary CLI error routing in
-`hook/command.test.ts`, and transport/error-exit coverage in
-`hook/runner.test.ts`. Shared renderer, settings, and service tests remain next
-to their implementations. `hook/endpoint.test-helper.ts` is shared test support
-for invoking production composition; it does not replace a host endpoint.
+Colocate native protocol tests with `hook/hosts/<host>.ts`. Shared native alias and fallback cases live in `hook/hosts/native-protocol.test.ts`, not in one host's test file. Keep option parsing and ordinary CLI error routing in `hook/command.test.ts`, and transport/error-exit coverage in `hook/runner.test.ts`. Shared renderer, settings, and service tests remain next to their implementations. `hook/endpoint.test-helper.ts` is shared test support for invoking production composition; it does not replace a host endpoint.
 
 ## Verify source changes
 
@@ -61,9 +42,10 @@ Review and commit the source and generated artifacts together. Do not edit an in
 From the repository root:
 
 ```sh
-bun test plugins/scripts plugins/claude/lorelum/scripts plugins/codex/lorelum/scripts plugins/cursor/lorelum/scripts plugins/workbuddy/lorelum/scripts plugins/zcode/lorelum/scripts
+bun test plugins/scripts plugins/agy/lorelum/scripts plugins/claude/lorelum/scripts plugins/codex/lorelum/scripts plugins/cursor/lorelum/scripts plugins/workbuddy/lorelum/scripts plugins/zcode/lorelum/scripts
 bun test packages/cli/src/hook
 bun test plugins/omp/lorelum
+agy plugin validate --strict --json plugins/agy/lorelum
 python3 "$HOME/.codex/skills/.system/plugin-creator/scripts/validate_plugin.py" \
   plugins/codex/lorelum
 claude plugin validate plugins/claude/lorelum --strict
@@ -74,6 +56,9 @@ The Python validator is Codex-specific and may require PyYAML. If it is unavaila
 Smoke-test the source Hook with an isolated Store root:
 
 ```sh
+printf '%s\n' '{"hookEventName":"SessionStart","conversationId":"probe","rootConversationId":"probe"}' \
+  | bun packages/cli/src/main.ts hook agy --store-root /absolute/path/to/isolated-store
+
 printf '%s\n' '{"hook_event_name":"SessionStart"}' \
   | bun packages/cli/src/main.ts hook codex --store-root /absolute/path/to/isolated-store
 
@@ -93,9 +78,7 @@ printf '%s\n' '{"event":"catalog"}' \
   | bun packages/cli/src/main.ts hook omp --store-root /absolute/path/to/isolated-store
 ```
 
-The WorkBuddy and Cursor identity rewrites can be smoke-checked the same way —
-pipe their tool events through the source entrypoint and confirm the rewritten
-command prefix:
+The WorkBuddy and Cursor identity rewrites can be smoke-checked the same way — pipe their tool events through the source entrypoint and confirm the rewritten command prefix:
 
 ```sh
 printf '%s
@@ -105,10 +88,25 @@ printf '%s
 ' '{"hook_event_name":"preToolUse","tool_name":"Shell","conversation_id":"probe","tool_input":{"command":"lore get sample.read"}}'   | bun packages/cli/src/main.ts hook cursor --store-root /absolute/path/to/isolated-store
 ```
 
-With a source-matched Backend running, executing the returned command records a
-candidate under `~/.lorelum/sessions/<hostKey>/<session id>/practice-reads.jsonl`;
-stopping the Backend keeps the `get` result unchanged and adds no record.
+With a source-matched Backend running, executing the returned command records a candidate under `~/.lorelum/sessions/<hostKey>/<session id>/practice-reads.jsonl`; stopping the Backend keeps the `get` result unchanged and adds no record.
 
+## Antigravity (`agy`) checkout install
+
+Antigravity installs directly from the plugin directory without a repository-root marketplace file. Build the complete local CLI bundle first, validate the plugin strictly, and install from the checkout directory (use an isolated `HOME` during automated smoke checks so you do not overwrite your personal `~/.gemini/config/plugins/`):
+
+```sh
+bun run build:cli
+agy plugin validate --strict --json ./plugins/agy/lorelum
+agy plugin install ./plugins/agy/lorelum
+PATH="$PWD/dist/release/darwin-arm64:$PATH" agy
+```
+
+Re-running `agy plugin install ./plugins/agy/lorelum` replaces the existing installation in place. Verify that:
+
+1. A new Main session receives the Pack Catalog from `SessionStart`.
+2. With Backend running on macOS/Linux, a `run_command` calling `lore get` injects `LORELUM_HOST_KEY='agy'` and `LORELUM_HOST_SESSION_ID` and records a read candidate under `~/.lorelum/sessions/agy/<conversationId>/practice-reads.jsonl`.
+3. A spawned subagent receives originating-Main read candidates from `SessionStart` (`rootConversationId`) without Pack Catalog by default (`agent.subagentPackCatalog: false`), and receives both when `agent.subagentPackCatalog: true`.
+4. `agy plugin uninstall lorelum` removes the plugin while keeping the CLI, Packs, and Backend session data intact.
 
 ## Codex checkout install
 

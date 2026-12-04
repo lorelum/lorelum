@@ -2,7 +2,15 @@ import { readFile as readFileFromDisk, writeFile as writeFileToDisk } from "node
 import { relative, resolve } from "node:path";
 import { normalizeVersion } from "../../packages/cli/src/update/version-catalog.js";
 
-export type Artifact = "cli" | "codex" | "zcode" | "cursor" | "workbuddy" | "claude" | "omp";
+export type Artifact =
+  | "cli"
+  | "agy"
+  | "codex"
+  | "zcode"
+  | "cursor"
+  | "workbuddy"
+  | "claude"
+  | "omp";
 
 export type ChangeRequest =
   | { readonly action: "prepare"; readonly targets: ReadonlyMap<Artifact, string> }
@@ -48,6 +56,7 @@ const ARTIFACTS: Record<Artifact, ArtifactDefinition> = {
     manifestPath: "packages/cli/package.json",
     mirror: { kind: "lockfile", path: "bun.lock" },
   },
+  agy: { manifestPath: "plugins/agy/lorelum/plugin.json" },
   codex: { manifestPath: "plugins/codex/lorelum/.codex-plugin/plugin.json" },
   zcode: {
     manifestPath: "plugins/zcode/lorelum/.zcode-plugin/plugin.json",
@@ -94,6 +103,7 @@ const ARTIFACTS: Record<Artifact, ArtifactDefinition> = {
 const ARTIFACT_ORDER = Object.keys(ARTIFACTS) as Artifact[];
 const OPTION_TO_ARTIFACT: Readonly<Record<string, Artifact>> = {
   "--cli": "cli",
+  "--agy": "agy",
   "--codex": "codex",
   "--zcode": "zcode",
   "--cursor": "cursor",

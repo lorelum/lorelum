@@ -8,6 +8,12 @@ export interface GuidanceProfile {
 const sharedCatalog =
   "Use a Pack Catalog already available in the task context. Its descriptions and stack scopes help identify potentially relevant Packs, but do not rule out other Packs. If no usable Catalog is available and the current decision needs new guidance discovery, run `lore pack list --details` once and reuse it. If you only need to read a known exact Practice ID, do not establish a Catalog solely for that read. Do not run the list just because the task started.";
 
+const agyCatalog =
+  "Use a Pack Catalog already available in the task context. Its descriptions and stack scopes help identify potentially relevant Packs, but do not rule out other Packs. Main receives the Catalog; subagents do not by default (`agent.subagentPackCatalog: false`). Do not run `lore pack list --details` merely because a subagent has no Catalog or bootstrap a Catalog automatically. If Main has no usable Catalog and needs new guidance discovery, run `lore pack list --details` once and reuse it. Independent Pack discovery is allowed when a material decision in a subagent's assigned task actually requires it; then list once and reuse the result. If you only need to read a known exact Practice ID, do not establish a Catalog solely for that read.";
+
+const agyReadHints =
+  "Read-Practice hints in an Antigravity subagent come from successful gets by the originating Main session. They are possibly relevant metadata, not the full guidance or proof of adoption. Read a candidate in full before using it; your own reads belong to your session and are not automatically added to Main's candidates. Enabling `agent.subagentPackCatalog: true` adds only Pack routing metadata, never complete Pack or Practice bodies.";
+
 const ompCatalog =
   "Use a Pack Catalog already available in the task context. Its descriptions and stack scopes help identify potentially relevant Packs, but do not rule out other Packs. Main receives the Catalog; task/eval children do not by default (`agent.subagentPackCatalog: false`). Do not run `lore pack list --details` merely because a child has no Catalog or bootstrap a Catalog automatically. If Main has no usable Catalog and needs new guidance discovery, run `lore pack list --details` once and reuse it. Independent Pack discovery is allowed when a material decision in a child's assigned task actually requires it; then list once and reuse the result. If you only need to read a known exact Practice ID, do not establish a Catalog solely for that read.";
 
@@ -26,6 +32,11 @@ export const guidanceProfiles = {
     description: planningDescription,
     catalog: sharedCatalog,
     readHints: "",
+  },
+  agy: {
+    description: injectedCatalogDescription,
+    catalog: agyCatalog,
+    readHints: agyReadHints,
   },
   claude: {
     description: injectedCatalogDescription,
