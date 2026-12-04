@@ -1,16 +1,14 @@
 ---
-title: omp
-description: 在 omp 中安装 Lorelum，并在下一个编码任务中使用。
+title: Oh-My-Pi
+description: 在 Oh-My-Pi 中安装并使用官方 Lorelum Plugin。
 icon: Plug
 ---
 
-Lorelum Plugin 让 omp 在工程指导有助于当前任务时检索并使用它。
+Oh-My-Pi（以下简称 `omp`，对应其命令行名称）通过原生扩展和 Skill 接入 Lorelum。
 
 ## 开始前
 
-先完成[快速开始](./quickstart)。`lore` 必须位于 omp 继承的 `PATH`，支持 `lore hook omp`，并至少安装一个 Pack。Plugin 不安装或更新 CLI。
-
-omp 接入支持 macOS arm64 本机环境。CLI 的平台要求见[安装](./installation)。
+先完成[快速开始](./quickstart)，确保 Oh-My-Pi 继承的 `PATH` 中有支持 `lore hook omp` 的 `lore` 命令，并至少安装了一个 Pack。Oh-My-Pi 接入已在 macOS Apple Silicon 上验证。
 
 ## 安装
 
@@ -19,33 +17,24 @@ omp plugin marketplace add https://github.com/lorelum/lorelum.git
 omp plugin install lorelum@lorelum-plugins
 ```
 
-默认是个人安装。只在项目中使用时，在 install 命令后加 `--scope project`，遵循 omp 自身的配置规则。安装或更新后启动新会话。
+如需仅在单个项目安装，在 `install` 后追加 `--scope project`。安装后开启新会话。
 
 ## 使用 Lorelum
 
-告诉 omp：
+新开会话后正常提需求即可——扩展会自动为主会话提供 Pack Catalog。也可以直接点名：
 
 ```text
-请在确定这个任务的设计前，用 Lorelum 查找相关的工程指导。
+在开始设计或评审前，先用 Lorelum 查找相关 Practice。
 ```
 
-Plugin 在模型请求前为 Main 提供 Pack Catalog。omp 通过 Lorelum Skill 查询相关指导，并在应用 Practice 前读取完整内容。
-
-启动、重新加载、切换会话、branch/tree 导航和 compact 完成会使 Catalog 失效；下一次模型请求读取一次，之后每次请求临时复用快照，不反复查询目录，也不写入永久会话消息。在对话外修改 Pack 后，重新加载或开启新会话。
-
-Backend 已在运行时，成功的 `lore get` 可关联到当前 omp 会话。task/eval 子 Agent 默认只收到源头 Main 成功读取的有界摘要，不收到 Pack Catalog。所有嵌套子 Agent 都保留这个 Main 来源，不改用直接父 Agent 的读取记录。子 Agent 自己 get 仍归自己的会话，不自动并入 Main。候选不是完整正文或已采用证明，使用前仍须完整 get。
-
-在 `~/.lorelum/config.yaml` 设置布尔项 `agent.subagentPackCatalog: true`，才会额外给子 Agent 提供 Pack 目录元数据；默认 `false`，不会注入完整 Pack 或 Practice 正文，也不改变 Main 的 Catalog 和已读候选。见[配置](./configuration#子-agent-pack-目录)与[宿主功能对比](./agent-setup#宿主功能对比)。子 Agent 不会仅因没有 Catalog 自动列出 Pack 补目录；工程决策确实需要独立发现材料时仍可按需发现。
-
-Plugin 只改写本次 Bash 命令，保留 omp 原有审批。默认只为含 `lore` 的命令传递会话身份；需要覆盖脚本内的间接调用时使用共用的[shell 配置](./configuration#agent-shell-会话身份)。它不改变 omp 的全局环境。
+- **Todo 待查提醒**：可在 todo 步骤写 `[query: 具体问题]` 或 `[get: 精确.practice.id]`，再用独立 Bash 命令 `lore query "..." --todo P1` 或 `lore get <id> --todo P2` 执行，不再适用时运行 `lore reminder dismiss P2`。需高于 `0.1.0-alpha.7` 的 CLI 版本（[查看升级说明](./agent-setup#oh-my-pi-todo-提醒所需的-cli)）。
+- **子 Agent Pack Catalog（可选）**：task/eval 子 Agent 默认只收源头主会话的已读候选、不收 Pack Catalog。如需同时注入目录元数据，在[配置](./configuration#子-agent-pack-目录)中设 `agent.subagentPackCatalog: true`。
+- **外部 shell 语法覆盖**：普通 Bash 自动走 POSIX；若外部 shell 无法自动识别，可用 `agent.omp.shell` 覆盖（见[配置](./configuration#agent-shell-会话身份)）。
 
 ## 功能支持情况
 
-omp 提供 Skill、CLI query/get、Main Catalog、实际会话读取关联，以及所有嵌套 task/eval 子 Agent 的源头 Main 候选。子 Agent Pack Catalog 是上文说明的显式开启能力，不属于默认子 Agent 上下文。
-
-前台或后台压缩**提交后**，下一次 Main 请求还会通过已有 bridge 恢复自己的已读候选；后台摘要准备阶段不提前发送。startup/resume 不另加一份 Main 恢复消息。连续请求复用一份临时快照，后续 compact 替换它，不积累提示。
-
-切换会话或再次提交压缩会取消旧读取并丢弃晚到结果。候选为空或不可用时保留 Catalog，不为恢复提示自动启动 Backend。候选仍只是历史元数据，有用时应重新读取全文再应用。
+- **支持**：Lorelum Skill、CLI `get`/`query`、主会话 Pack Catalog、会话已读记录、嵌套 task/eval 子 Agent 的源头主会话已读候选、可选的子 Agent Pack Catalog、compact 后刷新主会话候选，以及 Oh-My-Pi todo 待查提醒。
+- 会话已读候选共用说明见[接入 Agent](./agent-setup#会话中的已读候选)；全宿主对比见[宿主功能对比](./agent-setup#宿主功能对比)。
 
 ## 更新
 
@@ -54,26 +43,22 @@ omp plugin marketplace update lorelum-plugins
 omp plugin upgrade lorelum@lorelum-plugins
 ```
 
-随后启动新会话。CLI 与 Plugin 独立更新，更新 Plugin 不替换 `lore` 可执行文件。
+更新后开启新会话。更新 Plugin 不会替换 `lore` CLI。
 
 ## 移除
 
 ```sh
 omp plugin uninstall lorelum@lorelum-plugins
-```
-
-新会话不再加载 Skill 或 Catalog extension；CLI、已安装 Pack 和 Backend 数据保持不变。若还要移除 marketplace 来源：
-
-```sh
+# 可选：同时移除 marketplace 来源
 omp plugin marketplace remove lorelum-plugins
 ```
 
+移除插件会保留 `lore` CLI、已安装 Pack 与 Backend 数据。
+
 ## 没有生效怎么办
 
-1. 查看 `omp plugin list`，确认 Lorelum 已安装且启用。
-2. 在 omp 继承的环境中确认 `lore --version` 可用。如果 Plugin 报告 Catalog 加载失败，确认 CLI 支持 `lore hook omp`，需要时更新 CLI。
-3. 修正 CLI 或 Plugin 后开启新会话。Catalog 刷新失败不阻塞任务。默认设置下子 Agent 没有 Catalog 是正常行为，不会因此自动列出 Pack 补目录。
+1. 运行 `omp plugin list`，确认 `lorelum` 已安装并启用。
+2. 确认 Oh-My-Pi 环境中 `lore --version` 可用且 CLI 支持 `lore hook omp`。
+3. 升级 CLI 或 Plugin 后开启新会话。默认配置下子 Agent 不收 Pack Catalog 是正常行为。
 
-若读取关联或子 Agent 提示缺失，确认 Backend 已在运行，且 CLI 与 Plugin 都支持会话提示。失败或无法关联的读取不会记入候选；提示不可用不阻塞子任务，也不改变 `get` 的结果。升级两者后开启新会话。
-
-检索与模型问题见[故障排查](./troubleshooting)。
+检索或模型报错见[故障排查](./troubleshooting)。

@@ -1,50 +1,53 @@
 ---
-title: Retrieve and apply Practices
-description: Search by task, read the relevant guidance, and put it to work.
+title: Find & apply Practices
+description: Read known Practices directly, query by situation, and apply guidance with evidence.
 icon: Search
 ---
 
-A useful query describes both a decision and the moment of work. “Authentication” names a broad area; “I am adding a login screen and need to check the existing authentication API before coding” gives Lorelum a task to match.
+There are two ways to fetch guidance from Lorelum, depending on whether you already have an exact Practice ID.
 
-## Search the work in front of you
+## 1. Known Practice ID (`get` directly)
 
-```sh
-lore query "I am adding a login screen and need to check the existing authentication API before coding."
-```
-
-With the default settings and a complete index, Lorelum combines matches for the meaning of your question with matches for its wording. It searches the Practices in scope and returns up to five summaries after ranking them. Use `--top-k` to request 1–50. Read the full Practice to check whether it applies.
-
-To ask for more candidates:
+If a Pack's Catalog description, a session read hint, or a teammate already gives you an exact Practice ID (for example, an entry Practice for code review), read it directly without running a search first:
 
 ```sh
-lore query "reviewing a database migration and its rollback plan" --top-k 10
+lore get code-review.navigation.backend
 ```
 
-## Read before applying
+## 2. Unknown ID (`query` then `get`)
 
-Pass a returned ID to `get`:
+Describe the **situation**, **decision or task**, and **constraints that matter**—not just a single topic keyword.
+
+- Too broad: `lore query "auth"`
+- Effective: `lore query "An order worker acks a queue message before charging payment; how should we avoid losing work on crashes?"`
+
+By default, Lorelum combines multi-view semantic retrieval with keyword signals and returns up to 5 ranked summaries (pass `--top-k 1..50` for more):
+
+```sh
+lore query "Reviewing a database migration and rollback plan" --top-k 10
+```
+
+Pick the relevant `practiceId` from the summaries and read the full body before applying it:
 
 ```sh
 lore get <practice-id>
 ```
 
-Read the applicability conditions as well as the instructions. A Practice about reviewing an existing design may help with a different decision from one about choosing a new architecture. Keep the guidance that fits the task.
+Always check each Practice's `applies_when` and exceptions against the actual codebase and task scope—a Practice guides judgment, not blind compliance.
 
-An agent follows the same query → get flow through the [Lorelum Skill](./agent-setup). Retrieval supports judgment; it does not replace checking the repository, design, or acceptance criteria.
+## Browse installed Packs locally
 
-## Browse what is installed
-
-When you know which Pack you need, browsing can be quicker than another search:
+When you already know which Pack you want to inspect:
 
 ```sh
-lore pack list --details
-lore pack list agentic-coding
+lore pack list --details       # installed Packs and descriptions
+lore pack list code-review     # Practices inside one Pack
 ```
 
-The first command lists Pack metadata; the second lists Practices in one Pack. Both describe your local installation, not every Pack available in the ecosystem.
+Both commands read only your local Store.
 
-## When results are missing
+## Offline keyword lookup and troubleshooting
 
-Check that a relevant Pack is installed, then make the task description more specific. Lorelum can only retrieve knowledge from the Packs you have chosen.
-
-Use `--mode keyword` only for an intentional offline lookup or semantic-runtime diagnosis; it does not need Backend or the model. A `preparing` response or an error is different from an empty result. Follow [Troubleshooting](./troubleshooting) to finish model preparation or restore the index. Detailed options and response fields are in the [query reference](./reference/query).
+- Use `--mode keyword` only when you intentionally want offline lexical lookup (no Backend or model required) or are diagnosing semantic retrieval.
+- If a query returns no results, check `lore pack list --details` to make sure a relevant Pack is installed and add concrete context to your query.
+- For `preparing`/`indexing` states or errors, see [Troubleshooting](./troubleshooting). For all flags and JSON fields, see the [`query` reference](./reference/query).

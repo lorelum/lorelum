@@ -1,77 +1,67 @@
 ---
 title: 快速开始
-description: 安装 Pack，检索相关指导，并接入你的 Agent。
+description: 几分钟内装好 Lorelum、添加第一个 Pack、跑通检索并接入你的 Agent。
 icon: Rocket
 ---
 
-本指南从可运行的 CLI 开始，带你读取第一条完整 Practice。Alpha 提供 macOS Apple Silicon、Linux x64 和 Windows x64 的预编译发行包；对应平台的安装命令和支持范围见[安装](./installation)。
+按下面两种方式任选其一，几分钟内即可完成配置。
 
-## 让 Agent 完成设置
+## 方式 A：直接让 Agent 帮你装好
 
-将完整设置交给能执行命令的 Agent：
+如果你的 Agent 可以执行终端命令，直接把这段话发给它：
 
 ```text
-请根据 https://lorelum.com/zh/docs/agents.md 为当前项目配置 Lorelum。
-安装 CLI 和 agentic-coding Pack，为当前宿主接入 Lorelum Skill；开始实际工作前，
-完成一次自然语言检索和 Practice 全文读取来验证配置。
+请按 https://lorelum.com/zh/docs/agents.md 为当前环境配置 Lorelum：
+安装 CLI 和 agentic-coding Pack，为当前宿主接入 Lorelum，
+并用一次自然语言查询和一次 `lore get` 验证生效。
 ```
 
-## 1. 检查 CLI
+## 方式 B：手动配置
 
-安装后运行：
+### 1. 安装 CLI
+
+按你的系统完成[安装](./installation)，然后确认命令可用：
 
 ```sh
 lore --version
 ```
 
-Lorelum 以可读 text 显示已安装的工具/协议版本。自动化需要 envelope 时使用 `lore --version --json`；请在 Agent 实际使用的命令环境中检查任一形式。
+### 2. 安装第一个 Pack
 
-## 2. 安装 Knowledge Pack
-
-官方 `agentic-coding` Pack 覆盖规划、实现、验证、恢复和交付中的工程判断：
+先装官方的 `agentic-coding` Pack（也可以在[官方 Knowledge Pack 目录](https://github.com/lorelum/lorelum-packs)挑选其他领域包）：
 
 ```sh
 lore pack install agentic-coding
 ```
 
-想选其他 Pack 或查看可用版本，请浏览[官方 Knowledge Pack 目录](https://github.com/lorelum/lorelum-packs)。
+### 3. 查询并阅读全文
 
-安装会保存 Pack，并启动所需的 semantic index 工作。默认 text 会完整显示 index 状态，Agent 直接阅读即可。Pack 已安装时，模型准备或索引构建仍可能尚未完成；只有状态异常、需要 protocol 级排查时才使用 `--json`。具体字段见 [Pack 命令](./reference/packs)。
-
-## 3. 描述任务和时刻
+用自然语言描述你正在做什么、面临什么判断：
 
 ```sh
-lore query "我正在按现有设计实现设置卡片，准备确定改动范围、实现计划和验证方式。"
+lore query "我正在写一个 webhook 重试 worker，需要确定失败处理和任务完成边界。"
 ```
 
-可用的查询结果会显示与 JSON 相同的 Practice ID、title 和 applicability 字段。Agent 直接阅读默认 text，不解析其排版；只有结果异常、需要排查时才使用 `--json`。
-
-首次 query 可能在本地模型下载或加载期间返回 `data.state: "preparing"`。等待加载后重试：
-
-```sh
-lore model load
-```
-
-如果 query 返回 `semantic.index-not-ready`，运行 `lore index build`。若构建返回 operation ID，使用 `lore index operation <operation-id>` 检查，直到完成后再重试 query。准备失败和其他错误见[故障排查](./troubleshooting)。
-
-## 4. 读取 Practice
-
-将占位符替换为查询结果中的 `practiceId`：
+结果会列出按相关性排序的候选摘要（含 `practiceId`、`title` 和 `appliesWhen`）。挑出最相关的一条，读取完整正文：
 
 ```sh
 lore get <practice-id>
 ```
 
-读完具体指导和适用条件。摘要用于选择，正文才是实际应用的依据。在这个示例中，可用相关指导明确设置卡片的需求范围，并选择与改动风险相称的验证方式。
+> **首次查询正在准备模型或建索引？** 第一次语义检索会自动下载并加载约 66 MB 的本地 embedding 模型，安装 Pack 后也会在后台构建语义索引。若返回 `state: preparing`（退出码 `1`），运行 `lore model load` 后重试；若返回 `state: indexing`（退出码 `1`），用返回的 `operationId` 运行 `lore index operation <id>`，就绪后重试即可。其他报错见[故障排查](./troubleshooting)。
 
-## 5. 接入 Agent
+### 4. 接入你的 Agent
 
-按[接入 Agent](./agent-setup)安装 Lorelum Skill；使用 Codex 或 ZCode 时，分别安装 [Codex Plugin](./codex) 或 [ZCode Plugin](./zcode)。在新任务中向 Agent 发出指令：
+前往[接入 Agent](./agent-setup)，为你的宿主（Codex、Oh-My-Pi、Antigravity、Claude Code、Cursor、WorkBuddy、ZCode 或其他支持 Skill 的 Agent）安装官方 Plugin 或 Skill。
+
+装好后新开一个对话，直接让它做一件真实任务即可，例如：
 
 ```text
-规划这次改动前先使用 Lorelum。描述当前任务和需要做出的判断，
-检索相关 Practice，并完整阅读准备采用的指导。
-说明这些指导如何影响实现计划。
+用 Lorelum 帮我 review 一下当前 git diff，告诉我合并前有哪些必须修的问题。
 ```
 
-接下来可阅读[检索与应用 Practice](./retrieval)了解查询方法，或通过[安装与管理 Pack](./packs)选择更多工程知识。
+## 下一步
+
+- 查看[查找与使用 Practice](./retrieval)，了解已知 ID 直读与语义查询的配合方式。
+- 前往[安装与管理 Pack](./packs)，按需补充代码评审、后端、前端或写作类 Pack。
+- 前往[创建 Pack](./create-pack)，沉淀你团队自己的经验。

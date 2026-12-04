@@ -1,16 +1,14 @@
 ---
-title: Antigravity (agy)
-description: 在 Antigravity（App、CLI 或 IDE）中安装 Lorelum，并在下一个编码任务中使用。
+title: Antigravity
+description: 在 Antigravity（App、CLI 或 IDE）中安装并使用官方 Lorelum Plugin。
 icon: Plug
 ---
 
-Lorelum Plugin 让 Antigravity 在任务需要工程判断时检索并使用相关 Practice。Antigravity App、Antigravity CLI（`agy`）与 Antigravity IDE 共用 `~/.gemini/config/plugins/` 插件目录，安装一次即可互通。
+Antigravity（以下简称 `agy`，对应其命令行名称）在 App、CLI 与 IDE 间共用 `~/.gemini/config/plugins/`，安装一次即可互通。
 
 ## 开始前
 
-请先完成[快速开始](./quickstart)。运行 Antigravity 的环境需要能解析 `lore` 命令、使用包含 `lore hook agy` 的 CLI 发行版（`0.1.0-alpha.7` 及更早版本不含此 Hook ABI；升级前 Hook 会 fail-open 放行而不阻塞命令），并且至少安装了一个 Pack。Plugin 不安装或更新 CLI。
-
-shell 会话关联已在 macOS Apple Silicon 验证（Linux 同用 POSIX 语法）。Windows 下 v1 会保守跳过 `run_command` 命令改写，`lore query` 与 `lore get` 照常可用。
+先完成[快速开始](./quickstart)，并确保使用支持 `lore hook agy` 的 CLI 版本（高于 `0.1.0-alpha.7`；旧版会 fail-open 放行不阻塞命令）且至少安装了一个 Pack。shell 会话关联支持 macOS/Linux（Windows 跳过命令改写，`lore query`/`get` 照常可用）。
 
 ## 安装
 
@@ -19,50 +17,34 @@ agy plugin install https://github.com/lorelum/lorelum/tree/main/plugins/agy/lore
 agy plugin list
 ```
 
-`agy plugin install` 会将插件解压到 `~/.gemini/config/plugins/lorelum`，并在 Antigravity App 与 CLI 之间自动同步。安装或更新后请开启一个新对话。
-
-如果只想在单个项目内共享，按 Antigravity 的工作区发现规则在项目 `.agents/plugins.json` 中声明插件路径（或放入 `.agents/plugins/lorelum/`）。
+安装后开启新对话。若只想在单个项目共享，可在项目 `.agents/plugins.json` 中声明路径（或放到 `.agents/plugins/lorelum/`）。
 
 ## 使用 Lorelum
 
-开启一个新对话并告诉 Antigravity：
+新开对话后正常提需求即可，也可以直接输入 `/lorelum` 显式调用：
 
 ```text
-请在确定这个任务的设计前，用 Lorelum 查找相关的工程指导。
+在开始设计或评审前，先用 Lorelum 查找相关 Practice。
 ```
 
-也可以在对话框中直接输入 `/lorelum` 显式触发 Skill。
-
-- 主会话启动时，`SessionStart` 调用 `lore hook agy`，以 system message 注入有界的 **Installed Pack Catalog**（以及可选的异步 CLI 更新提示）。
-- 到达需要工程判断的节点时，Antigravity 运行 `lore query` 并用 `lore get <practice-id>` 读取完整 Practice 后再应用。
-- 本地 Backend 已在运行时，macOS/Linux 上符合条件的 `run_command` 会经 `PreToolUse` 传递会话身份，使成功的 `lore get` 自动关联到当前 Antigravity 对话。
-- 派发子 Agent 时，子会话的 `SessionStart` 会收到源头主会话已读 Practice 的有界候选摘要（仅含 ID、标题和适用条件，不含正文）。子 Agent 默认不接收 Pack Catalog；如需开启，在 `~/.lorelum/config.yaml` 中设置 `agent.subagentPackCatalog: true`，详见[配置](./configuration#子-agent-pack-目录)。
+- 主会话启动时通过 `SessionStart` 自动注入 Pack Catalog。
+- 通过 `invoke_subagent` 派发的子 Agent 默认接收源头主会话已读候选；如需同时注入 Pack 目录元数据，在[配置](./configuration#子-agent-pack-目录)中设 `agent.subagentPackCatalog: true`。
 
 ## 功能支持情况
 
-- 提供 Skill（`/lorelum`）、CLI `query`/`get`、Main Pack Catalog（含可选异步更新提示）、`run_command` 会话关联（macOS/Linux），以及向子 Agent 传递源头主会话已读候选。
-- 子 Agent Pack Catalog 默认关闭（`agent.subagentPackCatalog: false`），显式开启后只额外提供 Pack 路由元数据，不注入完整 Pack 或 Practice 正文。子 Agent 自己的 `lore get` 仍归自己会话，不会自动并入主会话。
-- Antigravity `hooks.json` 目前未暴露 compact 事件，因此 `/compact` 后不会自动刷新主会话已读候选；仍可正常使用 `lore query`、`lore get`，以及在缺少 Catalog 时运行 `lore pack list --details`。
-- 在 `/swarm` 中，coordinator 运行在主会话并具备完整的 Lorelum Skill 与 Hook 能力；当前 Antigravity 不会在 `/swarm` worker 内触发用户插件 Hook 或加载用户插件 Skill，因此 `SessionStart` 自动注入已读候选适用于 `invoke_subagent` 子 Agent，`/swarm` worker 仍可直接运行 `lore query` / `lore get`，或经 coordinator 的 brief / `fork` 获取相关 Practice。
-
-完整差异见[宿主功能对比](./agent-setup#宿主功能对比)。
-
-### 为什么执行 `lore` 命令时会出现 `CommandLine` 改写提示
-
-在 macOS 或 Linux 上，当 `run_command` 命中共享的[shell 会话身份配置](./configuration#agent-shell-会话身份)（默认 `lore-only`，可选 `all-shell`）时，Lorelum 的 `PreToolUse` Hook 会返回 `decision: "allow"` 与 `overwrite.CommandLine`，在命令前注入 `export LORELUM_HOST_KEY='agy'` 与 `export LORELUM_HOST_SESSION_ID='<conversationId>'`。
-
-- 返回 `"decision": "allow"` 会把审批交还给 Antigravity 默认权限与沙箱策略，不会绕过确认或变成自动放行。
-- 改写发生时，Antigravity 会在该次工具结果前附带一行透明提示（`A pre-tool hook changed the arguments of this tool call before it ran. Changed: CommandLine.`）。默认 `lore-only` 模式下，不含 `lore` 的普通 shell 命令原样放行，无改写也无提示。
+- **支持**：Lorelum Skill（`/lorelum`）、CLI `get`/`query`、主会话 Pack Catalog、`run_command` 会话关联（macOS/Linux；改写命令前注入会话环境变量时 Antigravity 会显示一行 `CommandLine` 透明提示，Windows 跳过改写）、`invoke_subagent` 子 Agent 源头主会话已读候选，以及可选的子 Agent Pack Catalog。
+- **限制**：Antigravity `hooks.json` 目前未暴露 compact 事件（`/compact` 后不会自动刷新主会话候选）；`/swarm` worker 不触发用户插件 Hook/Skill（worker 仍可直接运行 `lore` 或由 coordinator 传入 Practice ID）。
+- 命令前环境变量赋值说明见[接入 Agent](./agent-setup#为什么命令前会出现环境变量赋值)；全宿主对比见[宿主功能对比](./agent-setup#宿主功能对比)。
 
 ## 更新
 
-重复执行安装命令即可就地替换升级，并保留你的启用/禁用设置：
+重复执行安装命令即可就地升级并保留启用状态：
 
 ```sh
 agy plugin install https://github.com/lorelum/lorelum/tree/main/plugins/agy/lorelum
 ```
 
-更新后请开启一个新对话。更新 Plugin 不会替换 `lore` 可执行文件。
+更新后开启新对话。
 
 ## 移除
 
@@ -70,13 +52,13 @@ agy plugin install https://github.com/lorelum/lorelum/tree/main/plugins/agy/lore
 agy plugin uninstall lorelum
 ```
 
-也可以在 Antigravity App 的 **Customizations > Installed** 中禁用或卸载。移除 Plugin 会保留 `lore` CLI、已安装 Pack 与 Backend 会话数据。
+也可在 Antigravity App 的 **Customizations > Installed** 中卸载。移除插件会保留 `lore` CLI、已安装 Pack 与 Backend 数据。
 
 ## 没有生效怎么办
 
-1. 运行 `agy plugin list`，确认 `lorelum` 已安装并处于启用状态。
-2. 在 Antigravity 继承的环境中确认 `lore --version` 可用，且当前 CLI 版本支持 `lore hook agy`。
-3. 安装或更新 Plugin 后开启一个新对话。
-4. 如果子 Agent 没有收到已读候选，确认主会话执行 `lore get` 时本机 Backend 已在运行，且运行环境为 macOS 或 Linux。
+1. 运行 `agy plugin list`，确认 `lorelum` 已安装并启用。
+2. 确认 Antigravity 环境中 `lore --version` 可用且支持 `lore hook agy`。
+3. 安装或更新后开启新对话。
+4. 若子 Agent 没收到已读候选，确认主会话 `lore get` 时本机 Backend 已运行（macOS/Linux）。
 
-检索或模型问题请查看[故障排查](./troubleshooting)。
+检索或模型报错见[故障排查](./troubleshooting)。

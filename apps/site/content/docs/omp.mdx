@@ -1,16 +1,14 @@
 ---
-title: omp
-description: Install Lorelum in omp and use it in your next coding task.
+title: Oh-My-Pi
+description: Install and use the official Lorelum Plugin in Oh-My-Pi.
 icon: Plug
 ---
 
-The Lorelum Plugin makes engineering guidance available in omp when it can help with the task at hand.
+Oh-My-Pi (hereafter `omp`, matching its CLI command) connects to Lorelum via a native extension and Skill.
 
 ## Before you start
 
-Complete [Quickstart](./quickstart). The `lore` command must be on the `PATH` inherited by omp, support `lore hook omp`, and have at least one installed Pack. The Plugin does not install or update the CLI.
-
-The omp integration supports local macOS arm64 installations. See [Installation](./installation) for the CLI's platform requirements.
+Complete [Quickstart](./quickstart) so `lore` (supporting `lore hook omp`) is on Oh-My-Pi's `PATH` and at least one Pack is installed. Oh-My-Pi integration is verified on macOS Apple Silicon.
 
 ## Install
 
@@ -19,33 +17,24 @@ omp plugin marketplace add https://github.com/lorelum/lorelum.git
 omp plugin install lorelum@lorelum-plugins
 ```
 
-The default is a personal installation. Add `--scope project` to the install command for a project-scoped installation, following omp's own configuration rules. Start a new session after installing or updating.
+Add `--scope project` to install for a single project only. Start a new session after installing.
 
 ## Use Lorelum
 
-Ask omp:
+Start a new session and work normally—Main receives the Pack Catalog automatically via the Oh-My-Pi extension. You can also ask explicitly:
 
 ```text
-Use Lorelum to find guidance for this task before you finalize the design.
+Use Lorelum to check relevant Practices before we design or review this change.
 ```
 
-The Plugin provides Main with a Pack Catalog before the model request. omp uses the Lorelum Skill to query relevant guidance and read a Practice in full before applying it.
-
-Startup, reload, session switch, branch/tree navigation, and completed compaction invalidate the Catalog. The next model request reads it once; each subsequent request reuses the temporary snapshot without another directory query or a permanent transcript message. If you change Packs outside the conversation, reload or start a new session.
-
-When Backend is already running, successful `lore get` reads can be associated with the current omp session. By default, task/eval subagents receive only bounded metadata from the originating Main's successful reads, not a Pack Catalog. All nested subagents keep that Main origin, rather than using their direct parent's reads. Their own gets stay in their own sessions and are not automatically added to Main. Candidates are not complete bodies or proof of adoption; read a Practice in full before using it.
-
-Set boolean `agent.subagentPackCatalog: true` in `~/.lorelum/config.yaml` to additionally give subagents Pack routing metadata; it defaults to `false` and never adds full Pack or Practice bodies. Main's Catalog and read candidates are unchanged. See [configuration](./configuration#subagent-pack-catalog) and the [host capability comparison](./agent-setup#host-capabilities). A child does not automatically list Packs merely because its Catalog is absent; independent discovery for a material task decision remains available.
-
-The Plugin changes only the current Bash command, preserving omp's normal approval flow. By default, only commands containing `lore` receive session identity; use the shared [shell setting](./configuration#agent-shell-session-identity) to include indirect script calls. It does not change omp's global environment.
+- **Todo lookup reminders:** On a todo step, record deferred lookups as `[query: specific question]` or `[get: exact.practice.id]`, run them as a standalone Bash call (`lore query "..." --todo P1` / `lore get <id> --todo P2`), or cancel with `lore reminder dismiss P2`. Requires a CLI build newer than `0.1.0-alpha.7` ([details](./agent-setup#cli-for-oh-my-pi-todo-reminders)).
+- **Subagent Pack Catalog (opt-in):** Task/eval subagents receive originating-Main read hints by default and no Pack Catalog. Set `agent.subagentPackCatalog: true` in [Configuration](./configuration#subagent-pack-catalog) to also inject Pack routing metadata.
+- **External shell override:** Ordinary Bash uses POSIX automatically; override external shell syntax with `agent.omp.shell` in [Configuration](./configuration#agent-shell-session-identity) if needed.
 
 ## Supported features
 
-omp provides the Skill, CLI query/get, Main Catalog, per-session read association, and originating-Main hints in every nested task/eval child. The child Pack Catalog is opt-in, as described above, rather than part of the default child context.
-
-After either foreground or background compaction **commits**, the next Main request also restores its own read candidates through the existing bridge. Background summary preparation does not send hints early. Startup/resume do not add another Main recovery message. Repeated requests reuse one temporary snapshot; a later compaction replaces it instead of accumulating messages.
-
-Session changes or another committed compaction cancel old reads and discard late results. Empty or unavailable hints leave the Catalog usable and never start Backend merely for recovery. Hints remain historical metadata; reread useful Practices in full before applying them.
+- **Included:** Lorelum Skill, CLI `get`/`query`, Main Pack Catalog, session read recording, originating-Main read hints for nested task/eval subagents, opt-in subagent Pack Catalog, post-compact Main candidate refresh, and Oh-My-Pi todo lookup reminders.
+- Shared session-hint behavior is documented in [Agent integration](./agent-setup#session-read-hints). Compare all hosts in the [capability matrix](./agent-setup#host-capabilities).
 
 ## Update
 
@@ -54,28 +43,22 @@ omp plugin marketplace update lorelum-plugins
 omp plugin upgrade lorelum@lorelum-plugins
 ```
 
-Start a new session afterward. The CLI and Plugin update independently; updating the Plugin does not replace the `lore` executable.
+Start a new session afterward. Updating the Plugin does not update the `lore` CLI.
 
 ## Remove
 
 ```sh
 omp plugin uninstall lorelum@lorelum-plugins
-```
-
-New sessions no longer load the Skill or Catalog extension. Your CLI, installed Packs, and Backend data stay intact. To also remove the marketplace source:
-
-```sh
+# Optional: also remove the marketplace entry
 omp plugin marketplace remove lorelum-plugins
 ```
 
+Your CLI, installed Packs, and Backend data remain intact.
+
 ## Troubleshoot
 
-If the Catalog or Skill is missing:
+1. Run `omp plugin list` to confirm `lorelum` is installed and enabled.
+2. Verify `lore --version` in Oh-My-Pi's environment and make sure the CLI supports `lore hook omp`.
+3. Restart the session after updating CLI or Plugin. Remember subagents omit the Pack Catalog by default unless `agent.subagentPackCatalog: true` is set.
 
-1. Check `omp plugin list` and confirm Lorelum is installed and enabled.
-2. Check that `lore --version` works in the environment omp inherits. If the Plugin reports that the Catalog could not be loaded, confirm the CLI supports `lore hook omp` and update it if needed.
-3. Start a new session after correcting the CLI or Plugin. A failed Catalog refresh does not block the task. A child's absent Catalog is normal with the default setting, not a failure to repair by automatically listing Packs.
-
-If reads or subagent hints are missing, confirm Backend is already running and that the installed CLI and Plugin both support session hints. A failed or unassociated read is not recorded; unavailable hints never block a child task or change the result of `get`. Start a new session after upgrading both components.
-
-For retrieval or model problems, see [Troubleshooting](./troubleshooting).
+For query or model issues, see [Troubleshooting](./troubleshooting).

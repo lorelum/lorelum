@@ -1,14 +1,12 @@
 ---
 title: Codex
-description: Install Lorelum in Codex and use it in your next coding task.
+description: Install and use the official Lorelum Plugin in Codex.
 icon: Plug
 ---
 
-The Lorelum Plugin makes engineering guidance available in Codex when it can help with the task at hand.
-
 ## Before you start
 
-Complete [Quickstart](./quickstart). The `lore` command must be available to Codex, and you need at least one installed Pack.
+Complete [Quickstart](./quickstart) so `lore` is available to Codex and at least one Pack is installed.
 
 ## Install
 
@@ -17,45 +15,27 @@ codex plugin marketplace add lorelum/lorelum
 codex plugin add lorelum@lorelum-plugins
 ```
 
-Approve the Plugin's Hook if Codex asks, then start a new task.
+Review and approve the Hook prompt if Codex asks, then start a new session.
 
-### Moving from an earlier alpha
-
-If you previously installed `lorelum@lorelum`, remove it and the old marketplace source before installing the current Plugin:
-
-```sh
-codex plugin remove lorelum@lorelum
-codex plugin marketplace remove lorelum
-codex plugin marketplace add lorelum/lorelum
-codex plugin add lorelum@lorelum-plugins
-```
+> **Upgrading from the legacy `lorelum@lorelum` alpha selector?** Remove the old plugin and marketplace first:
+> ```sh
+> codex plugin remove lorelum@lorelum
+> codex plugin marketplace remove lorelum
+> ```
 
 ## Use Lorelum
 
-In a new task, ask Codex to use Lorelum before it settles an important plan or implementation decision. For example:
+Start a new session and work normally—Codex receives the Pack Catalog automatically and uses Lorelum for reviews, design decisions, and other non-trivial tasks. You can also ask explicitly:
 
 ```text
-Use Lorelum to find guidance for this change before you finalize the plan.
+Use Lorelum to check relevant Practices before we review or implement this change.
 ```
-
-Codex implements [session read hints](./agent-setup#session-read-hints): its shell `PreToolUse` passes session identity to eligible commands, and `SubagentStart` shows bounded candidates to new subagents. The shared [Agent shell setting](./configuration#agent-shell-session-identity) selects eligible commands.
 
 ## Supported features
 
-- The Skill, CLI query/get, and Main Pack Catalog are available. The Plugin does not provide a separate Pack Catalog to subagents.
-- After manual or automatic compact, the existing `SessionStart(source=compact)` returns the current conversation's read candidates alongside the Catalog. Startup/resume do not send those Main hints again.
-- Candidates contain only historical IDs, titles, and applicability. Codex decides whether to reread the current Practice with `lore get`; a candidate is not proof of adoption or current content.
-- Read recording requires an already-running Backend. Missing records or unavailable candidates preserve the Catalog and never block continuation or start Backend just for hints.
-
-Compare all hosts in the [capability table](./agent-setup#host-capabilities).
-
-### Why environment assignments appear before a command
-
-When a command is in the selected injection scope, Codex's `PreToolUse` Hook sets `LORELUM_HOST_KEY=codex` and `LORELUM_HOST_SESSION_ID=<current session ID>` before the shell command: `export` on macOS/Linux, `$env:` in native Windows PowerShell. The agent did not write those lines, and they are not login credentials. They let `lore get` in the command or its local child processes associate a candidate with the right conversation.
-
-These variables are not injected as extra Lorelum guidance to the agent. The rewritten command may still appear in Codex tool details or records, however, and a command that prints its environment can put them in the tool result. We therefore cannot guarantee that they never appear in visible records or model context. They are only for session association; the agent does not need to use or manage them.
-
-The Plugin uses `PreToolUse` and does not install an empty `PostToolUse` Hook. If Pre is disabled, new `lore get` reads cannot be associated with the conversation, so subagents will not receive hints for those reads; `lore get` itself and the Pack Catalog still work. If you see a Post Hook from an older Plugin, re-review and install the Plugin configuration.
+- **Included:** Lorelum Skill, CLI `get`/`query`, Main Pack Catalog, session read recording (`export` on macOS/Linux, `$env:` on Windows PowerShell), new-subagent read-candidate hints, and post-compact Main candidate refresh (`SessionStart(source=compact)`).
+- **Not included:** Separate Pack Catalog injection for subagents.
+- Shared session-hint behavior, command env-var prepending, and shell scope are documented in [Agent integration](./agent-setup#why-environment-assignments-appear-before-commands) and [Configuration](./configuration#agent-shell-session-identity). Compare all hosts in the [capability matrix](./agent-setup#host-capabilities).
 
 ## Update
 
@@ -64,15 +44,12 @@ codex plugin marketplace upgrade lorelum-plugins
 codex plugin add lorelum@lorelum-plugins
 ```
 
-Approve changed Hooks if Codex asks, then start a new task.
+Re-approve Hooks if prompted and start a new session.
 
 ## Troubleshoot
 
-If Codex does not appear to use Lorelum:
+1. Confirm `lorelum@lorelum-plugins` is installed and enabled (`codex plugin list`).
+2. Verify `lore --version` in the environment Codex uses.
+3. Re-approve Hooks if prompted and start a new session.
 
-1. Confirm the Plugin is installed and enabled.
-2. Confirm `lore --version` works for the Codex environment.
-3. Re-approve the Hook if Codex shows it needs review.
-4. Start a new task after any installation or update.
-
-For retrieval or model problems, see [Troubleshooting](./troubleshooting).
+For query or model issues, see [Troubleshooting](./troubleshooting).

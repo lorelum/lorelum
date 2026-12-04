@@ -1,50 +1,53 @@
 ---
-title: 检索与应用 Practice
-description: 按任务查找知识，阅读相关指导，再用于实际工作。
+title: 查找与使用 Practice
+description: 已知精确 ID 直接读取，未知问题用自然语言检索，结合实际代码判断应用。
 icon: Search
 ---
 
-有用的查询会同时描述决策和当前工作时刻，而不只是主题。“认证”是一个宽泛领域；“我正在添加登录页面，需要在编码前检查现有认证接口”则提供了可以匹配的任务。
+从 Lorelum 获取指导有两种路径，取决于你是否已经知道确切的 Practice ID。
 
-## 描述眼前的工作
+## 1. 已知精确 ID：直接 `lore get`
 
-```sh
-lore query "我正在添加登录页面，需要在编码前检查现有认证接口。"
-```
-
-在默认配置下，索引完整时，Lorelum 会按问题含义和题面用词两路检索当前范围内生效的 Practice，合并排名后默认返回最多五条摘要。可用 `--top-k` 请求 1–50 条，并阅读 Practice 全文来判断是否适用。
-
-需要更多候选结果时：
+如果 Pack Catalog 描述、会话已读提示或同事已经给出了适用于当前任务的精确 Practice ID（例如某类任务的入口 Practice），直接读取全文，不必先搜索：
 
 ```sh
-lore query "审查数据库迁移和回滚方案" --top-k 10
+lore get code-review.navigation.backend
 ```
 
-## 阅读后再应用
+## 2. 未知 ID：先 `lore query` 再 `lore get`
 
-将结果中的 ID 传给 `get`：
+查询时写清**当前现状**、**要决定的事**以及**关键约束或后果**，不要只丢一个宽泛名词。
+
+- 太宽泛：`lore query "认证"`
+- 更有效：`lore query "订单消费者在扣款前就先确认了队列消息，进程崩溃时如何防止丢单？"`
+
+默认检索会融合语义匹配与关键词信号，返回最多 5 条摘要（可用 `--top-k 1..50` 调整）：
+
+```sh
+lore query "审查数据库迁移与回滚方案" --top-k 10
+```
+
+从摘要里选出相关的 `practiceId`，应用前务必先读完整正文：
 
 ```sh
 lore get <practice-id>
 ```
 
-阅读指导时，也要看适用条件。审查既有设计与选择新架构需要的建议可能不同，应采用符合当前任务的部分。
+对照代码事实和需求范围检查 Practice 的 `applies_when` 与例外情况——Practice 用来辅助判断，而不是机械套用。
 
-Agent 通过 [Lorelum Skill](./agent-setup)执行同样的 query → get 流程。检索用于辅助判断，不能替代检查仓库、设计和验收条件。
+## 浏览本地已安装的 Pack
 
-## 浏览已安装的内容
-
-已经知道需要哪个 Pack 时，浏览目录可能更直接：
+已经知道想看哪个 Pack 时，直接列出本地内容：
 
 ```sh
-lore pack list --details
-lore pack list agentic-coding
+lore pack list --details       # 查看已安装 Pack 与简介
+lore pack list code-review     # 查看某个 Pack 内的所有 Practice
 ```
 
-第一条列出 Pack 元数据，第二条列出某个 Pack 中的 Practice。这里展示的是本地安装内容，不是整个生态的 Pack 列表。
+两条命令只读取本地 Store 数据（不会联网搜索远程目录）。
 
-## 找不到需要的结果
+## 离线关键词查找与异常状态
 
-先确认安装了相关 Pack，再补充具体的任务描述。Lorelum 能检索的知识来自你选择安装的 Pack。
-
-需要明确的离线查找或 semantic runtime 诊断时，才使用 `--mode keyword`；它不需要 Backend 或模型。`preparing`、错误与空结果分别表示不同状态。按[故障排查](./troubleshooting)完成模型准备或恢复 index。详细选项和响应字段见 [query 参考](./reference/query)。
+- 需要刻意做离线关键词搜索（不依赖 Backend 或模型）或排查语义运行时，才使用 `--mode keyword`。
+- 查不到结果时，先用 `lore pack list --details` 确认已安装对应领域的 Pack，再把问题描述写得更具体。
+- 遇到 `preparing`、`indexing` 或报错，见[故障排查](./troubleshooting)；完整选项与字段见 [`query` 参考](./reference/query)。

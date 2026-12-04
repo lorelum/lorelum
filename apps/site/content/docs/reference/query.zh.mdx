@@ -1,63 +1,56 @@
 ---
 title: query
-description: 为 AI coding task 和 moment 找到合适的已安装 Practice。
+description: 按任务和场景检索已安装 Practice 的完整选项、返回状态与错误码参考。
 ---
 
-`query` 搜索当前 query context，返回按相关性排序的 Practice 摘要。默认使用 semantic relevance；`keyword` 是明确指定的离线路径。当前目录或父目录中的有效项目 `.lorelum/` 会按父到子继承并合并；选中的 Store root 永远不是项目 layer。没有有效项目 layer（包括整条路径没有 `.lorelum/` 的普通目录）时，query 只使用 selected Store；`--no-project` 可强制该 Store-only 行为。
-
-Backend 是用户级共享服务。只要内部协议兼容，query 就可以复用由另一个 build 启动的实例。CLI envelope 协议为 `2`，Backend 协议为 `5`。协议不兼容会阻止请求。若开发验证需要选定 worktree 的 Backend build，使用 [`backend start --current-build`](./backend)。
+`lore query` 在当前查询上下文中检索 Practice（包含所选 Store，以及从父目录继承到 `--project-root`/当前目录的有效项目 `.lorelum/`；传 `--no-project` 可强制仅查 Store）。
 
 ```sh
-lore query <text> [--mode semantic|keyword|single-vector|multi-view-vector] [--top-k <n>] [--store-root <path>] [--project-root <path>] [--no-project] [--cache-root <path>] [--verbose] [--json]
+lore query <text> [--mode semantic|keyword|single-vector|multi-view-vector] [--top-k <n>] [--store-root <path>] [--project-root <path>] [--no-project] [--cache-root <path>] [--max-wait-ms <n>] [--min-coverage-percent <n>] [--require-complete] [--verbose] [--json]
 ```
 
-`text` 必填，去除首尾空白后不能为空，最多 4,096 个 Unicode 码点。`--top-k` 接受 1–50 的整数，默认 5。`--mode` 可选 `semantic`（默认）、`keyword`、`single-vector` 或 `multi-view-vector`；后两者仅为本次查询选择向量方法。未知 mode 在连接 Backend 前返回 `usage.invalid`。`--store-root` 选择 Store 基础语料，`--project-root` 选择直接包含项目 `.lorelum/` 的目录，不能指向 selected Store root；`--cache-root` 选择用户级派生 cache（默认 `~/.lorelum/cache`），不会写入项目目录；`--max-wait-ms` 与 `--min-coverage-percent` 覆盖用户级等待/partial 策略，`--require-complete` 只接受完整结果。
+## 常用选项
+
+| 选项 | 默认值 | 说明 |
+| --- | --- | --- |
+| `<text>` | 必填 | 非空自然语言描述（最多 4,096 个 Unicode 码点）。 |
+| `--mode` | `semantic` | `semantic`（遵循 `query.retrievalMethod`，默认 `multi-view-vector` + `rrf60` 融合）、`keyword`（离线词匹配，无需 Backend/模型），或单次指定 `multi-view-vector` / `single-vector`（纯向量排序）。 |
+| `--top-k <n>` | `5` | 返回摘要条数（`1–50`）。 |
+| `--store-root <path>` | 默认 Store | 指定基础 Store 语料。 |
+| `--project-root <path>` / `--no-project` | 当前目录 | 指定项目 `.lorelum/` 根目录或禁用项目层。 |
+| `--cache-root <path>` | `~/.lorelum/cache` | 覆盖派生查询缓存目录。 |
+| `--max-wait-ms` / `--min-coverage-percent` | 配置默认值 | 覆盖本次等待时间与部分结果阈值；`--require-complete` 仅接受完整结果。 |
+| `--verbose` / `--json` | 精简文本 | `--verbose` 输出完整文本字段；`--json` 输出完整单行 JSON envelope。 |
+
+## 示例
 
 ```sh
-lore query "我将为一个小型 UI 改动定义范围和验证方式"
+lore query "订单消费者在扣款前就先确认了队列消息，如何防止进程退出丢单？"
 lore query "授权边界" --require-complete --json
-lore query "授权边界" --mode multi-view-vector --require-complete --json
-lore query "授权边界" --mode single-vector
+lore query "授权边界" --mode multi-view-vector --json
 lore query "token session cookie" --mode keyword
 ```
 
-对同一题面运行上面两条带 `--json` 的命令，等两次查询都返回结果后再比较。在默认配置下，第一条返回 `mode: "semantic"`、`retrievalMethod: "multi-view-vector"`、`coverage: "complete"` 和 `ranking: "rrf60"`。它在同一批生效的 Practice 中分别取多视图向量和关键词匹配的前 50 条，合并排名后再取 `--top-k` 条。关键词未命中时保留向量顺序。显式指定 `--mode multi-view-vector` 的结果则标明 `ranking: "vector"`，可用来查看纯向量顺序。
+## 返回结果与准备态
 
-省略 `--mode` 与指定 `--mode semantic` 都遵循 `query.retrievalMethod`。若配置为 `single-vector`，两者都按单向量排序。显式向量 mode 仅覆盖本次查询的方法，即使原方法值非法也能使用。其他配置错误照常报告。下一次查询会重新读取配置。`--mode keyword` 可离线查询，无需 Backend 或模型。详见 [Semantic 检索方法](../configuration#semantic-检索方法)。
+- **就绪（退出码 `0`）**：返回按相关性排序的摘要（默认文本含 `practiceId`、`title`、`stage`、`appliesWhen`，以及非空 `techStack` 和非默认 `severity`；加 `--verbose` 或 `--json` 查看全部字段）。将选中的 ID 传给 [`lore get`](./get) 读全文。部分覆盖（`coverage: "partial"`）时，需加 `--verbose` 或 `--json` 获取 `operationId`（默认文本不输出 `operationId`）。
+- **空结果（退出码 `0`）**：`data.empty` 包含稳定机读字段 `reason`（`"corpus-empty"` 表示当前无有效 Practice，`"empty"` 表示未命中）、`nextAction: "finish-lookup"` 以及人类可读 `message`（脚本请读字段，不解析 `message`）。`corpus-empty` 需先安装相关 Pack（改写查询无法产生命中）；`empty` 可补充关键约束后改写一次。
+- **准备中（退出码 `1`，`ok: true`）**：
+  - `state: "preparing"` — 本地模型正在准备/加载；运行 `lore model status` / `lore model load` 后重试。
+  - `state: "indexing"` — 索引正在后台构建；用返回的 `operationId` 运行 `lore index operation <id>`，完成后重试。
 
-每种方法有独立的 index。某方法首次用于当前语料时，会为该方法单独启动后台 index 构建，因此该次查询可能返回 `preparing` 或 `indexing`；重新运行同一命令，或通过 `lore index operation <operationId>` 跟踪。已有 single-vector artifact 仍可在显式选择时使用，但不能满足 multi-view 默认方法；兼容的 multi-view artifact 不会仅因默认值切换而重建。`lore index status` 只报告配置的方法，index build/rebuild 和安装后的同步也使用同一选择；`lore cache status` 包含各方法的缓存 artifact。详见 [Index 命令](./indexing)。
+## 错误码（退出码 `2`）
 
-首次完整融合查询可能需要生成本地关键词缓存，后续查询会复用。升级无需重装 Pack、重建向量索引或改配置。排名变化可能让某条 Practice 进入或离开前五条。用返回的 `practiceId` 阅读正文，核对适用条件。详见 [`get`](./get)。
-
-Ready 结果包含 `mode` 和 `results`，每条摘要包含 `practiceId`、`title`、`stage`、`techStack`、`appliesWhen`、`severity` 和 `contentDigest`。语义查询 ready 时，`--verbose` 和 `--json` 还会显示 `retrievalMethod`、`profileId`、`coverage` 及实际使用的 `ranking`。`coverage: "partial"` 始终为 `ranking: "vector"`，仅检索已验证的当前条目，并报告 `indexedPracticeCount`、`totalPracticeCount` 和 `operationId`。只接受完整结果可用 `--require-complete`，尚未完成时会收到准备状态。准备状态包含选定的 `retrievalMethod`，不含 `ranking`。Keyword 结果不含这两个字段。
-
-默认 text 是决策视图：ready 结果显示每个命中的 ID、标题、stage、非空 tech stack 和适用时机，只有非默认 severity 才显示。Keyword 结果标明 mode；partial coverage 保留状态和进度计数，ProjectContext warning 仍可见。默认视图省略 digest、Profile ID 和 ready 结果的 operation ID。使用 `--verbose` 可将完整结果 data 输出为 text。`--json` 无论是否同时传入 `--verbose`，都返回完整 envelope 和 data；机器调用方应使用 JSON，不解析 text。
-
-Ready 查询未返回 Practice 时仍是成功结果（退出码 `0`），data 会增加 `empty` 对象；默认 text 显示说明，`--verbose` 在完整 data 前保留该说明，`--json` 则包含这个对象：
-
-```json
-{
-  "reason": "empty",
-  "nextAction": "finish-lookup",
-  "message": "Query completed successfully but returned no Practices (mode: keyword). No more specific cause is confirmed. Next: proceed with the current decision using other available evidence. Only if important context was missing, try at most one substantive rewrite for this lookup with the decision, constraints, and technology context. If the query was already specific or the rewrite is still empty, end this lookup only. Query Lorelum normally for other topics or new decisions."
-}
-```
-
-`reason` 与 `nextAction` 是稳定的机器字段；程序应读取它们，不要解析 `message`。`reason: "corpus-empty"` 表示本次完整 query context 中没有可检索 Practice；其他情况为 `"empty"`，不推断具体原因，包括 keyword query 没有匹配项。说明会保留原 mode、coverage 与计数，以及 context warnings。`nextAction: "finish-lookup"` 只结束当前问题的检索，不表示整项任务或会话停用 Lorelum；其他主题或新决策仍照常查询。只有 query 缺少重要决策、约束或技术上下文时，本次检索才可实质改写一次；query 已具体或改写后仍空就结束本次检索，后续空响应不会重置次数。已确认空 corpus 时不建议改写，事实仅适用于选定 context 和 snapshot。不要把成功空结果当成模型故障，也不要自动检查 status、安装来源、修改配置或切换 mode。只有用户明确怀疑缺少预期来源时，才检查已安装 Pack。只有用户或 host policy 允许且符合现有 retrieval contract 时才考虑其他 mode；`keyword` 用于明确的离线检索或 semantic runtime 诊断。使用返回的候选前，通过 [`get`](./get) 读取完整 Practice。
-
-模型仍在准备时，data 为 `{ "state": "preparing", "preparationId": "...", "message": "..." }`，进程退出码为 `1`；查看 `lore model status`，用 `lore model load` 等待后重试。若当前 progress 尚未达到所需覆盖率，data 为 `{ "state": "indexing", "operationId": "...", "indexedPracticeCount": 50, "totalPracticeCount": 100 }`，同样退出 `1`。两者都只表示非终态；已确认的模型或 index 失败会以 typed error 和 exit `2` 返回，不会继续显示 `indexing`。等待超时不会取消 operation。
-
-| 错误 | 处理 |
+| 错误码 | 处理方式 |
 | --- | --- |
-| `query.config-invalid` | 修正或删除 `~/.lorelum/config.yaml` 中非法的 `query.retrievalMethod`，使用 `single-vector` 或 `multi-view-vector`。Keyword mode 忽略该字段。 |
-| `semantic.index-not-ready` | 正常 CLI 不会返回它；query 会自动创建或加入 index。 |
-| `semantic.index-incompatible` | 查看 `lore index status`；必要时运行 `lore index rebuild`。 |
-| `embedding.native-resource-invalid` | 重新安装包含 `native/<target>/` 的匹配完整 CLI 包；重新下载模型无效。 |
-| `embedding.resource-invalid` | 查看 `lore model status --json`，修正所报告的缓存或配置模型文件，再重试 `lore model load`。 |
-| `semantic.embedding-failed` 或其他 `embedding.*` | 查看 `lore model status` 和具体错误指引，再决定是否重试。 |
-| `backend.protocol-mismatch` | 按完整错误消息执行 `lore backend stop --if-idle`；只有返回 `state: "stopped"` 才运行 `lore backend start`，启动成功后以相同参数重试原命令。若 stop 返回 `deferred`，保留实例与任务，说明安全拒绝，不后台重试，也不在未经用户明确同意时使用普通 stop。build ID 不同本身不是错误。 |
-| `query.unavailable` / `query.failed` | 自动恢复后仍无法使用关键词索引。若融合查询因此失败，可用相同题面加 `--mode multi-view-vector` 取得纯向量结果。 |
-| `store.busy` / `store.recovery-required` | 等待 Store 操作完成或按文档执行恢复。 |
+| `query.config-invalid` | 修正或删除 `~/.lorelum/config.yaml` 中非法的 `query.retrievalMethod`（仅支持 `single-vector` / `multi-view-vector`）。 |
+| `semantic.index-incompatible` | 查看 `lore index status`，必要时运行 `lore index rebuild`。 |
+| `embedding.native-resource-invalid` | 重新安装完整的匹配 CLI 包（含 `native/<target>/`）。 |
+| `embedding.resource-invalid` | 运行 `lore model status --json` 定位模型文件问题，修正后执行 `lore model load`。 |
+| `semantic.embedding-failed` / `embedding.*` | 运行 `lore model status` 并按提示处理。 |
+| `backend.protocol-mismatch` | 运行 `lore backend stop --if-idle`；仅在 `state: "stopped"` 后执行 `lore backend start` 并重试。返回 `deferred` 时保留运行中实例。 |
+| `query.unavailable` / `query.failed` | 关键词索引不可用：语义融合查询失败时可临时改用 `--mode multi-view-vector` 走纯向量检索（若是刻意离线执行 `--mode keyword`，不要切向量模式以免启动 Backend/模型，应改查缓存或权限）。 |
+| `store.busy` / `store.recovery-required` | 等待并发 Store 操作结束或恢复 Store 后重试。 |
 | `usage.invalid` | 修正查询文本或选项值。 |
 
-成功退出 `0`，准备中退出 `1`，失败退出 `2`。默认 text 与 JSON error.message 使用同一完整消息；failure 保留适用的 resource 与 diagnostics，不包含 Backend 恢复策略。机器调用方按 error.code 分支，不解析 message。完整 schema 与错误允许列表见 `lore describe query`。
+运行 `lore describe query --json` 查看当前安装版本的完整 schema。

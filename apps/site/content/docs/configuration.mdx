@@ -1,42 +1,53 @@
 ---
 title: Configuration
-description: Configure Agent hooks, the Store, local model, and service.
+description: Configure Agent Hooks, Stores, retrieval behavior, local model, Backend timeouts, and logging.
 icon: Settings
 ---
 
-Lorelum runs with defaults. User-level settings live in `~/.lorelum/config.yaml` and apply to every Store.
+Lorelum works out of the box with no config file. User-level settings live in `~/.lorelum/config.yaml` and are shared across Stores.
+
+## Quick reference
+
+| Goal | Key in `~/.lorelum/config.yaml` | Default | Reload |
+| --- | --- | --- | --- |
+| Turn off background CLI update notices | `updates.autoCheck` | `true` | Next call |
+| Pass session ID to indirect shell scripts | `agent.shellSessionInjection` | `lore-only` | Next Hook |
+| Override Oh-My-Pi external shell syntax | `agent.omp.shell` | Auto-detect | Next Hook |
+| Also inject Pack Catalog into subagents (Oh-My-Pi / Antigravity) | `agent.subagentPackCatalog` | `false` | Next subagent / refresh |
+| Switch default vector method | `query.retrievalMethod` | `multi-view-vector` | Next query/index |
+| Bound query wait / allow partial results | `query.maxWaitMs`, `query.minCoveragePercent` | `3000`, `0` | Next query |
+| Use a local model file or HTTPS mirror | `embedding.*` | Auto-download | Restart Backend |
+| Adjust Backend timeouts | `backend.*` or `LORELUM_BACKEND_*_MS` | `10000` / `5000` / `5000` | Restart Backend |
+| Set persistent log level | `logging.level` | `info` (effective) | Next call / restart Backend |
+
+---
 
 ## Automatic update checks
 
-Automatic Lorelum release discovery is enabled for supported Agent session integrations. It runs in a separate, finite background process; normal commands never wait for release-network results. Successful checks are reused for one hour, failures cool down for fifteen minutes, and a changed running CLI version gets independent check eligibility. A ready suggestion is delivered once per running-version/target-version pair, not on every call. See [automatic update notices](./installation#automatic-update-notices-in-agent-sessions) for the interaction and supported entry points.
-
-To disable both automatic checks and notices:
+Disable background release checks and session update notices (explicit `lore update` and `lore update --apply` still work):
 
 ```yaml
 updates:
   autoCheck: false
 ```
 
-This is a boolean, defaulting to `true`. Remove it or set it to `true` to re-enable; doing so does not erase notice history. The next eligible call reads the setting, without a Backend restart. An invalid or unreadable setting skips automatic update work rather than blocking the original command. Explicit `lore update` and `lore update --apply` remain available and always check releases afresh.
+See [Automatic update notices](./installation#automatic-update-notices-in-agent-sessions) for how notices appear.
 
 ## Agent shell session identity
 
-The shared `agent.shellSessionInjection` setting controls when an Agent integration that supports shell session binding passes a conversation identity to its shell commands. The default, `lore-only`, checks whether the outer command text contains `lore` as a separate word. Direct calls, pipelines, and command substitutions containing `lore` match; the Hook does not parse the command or read script files. For example, `sh script.sh` does not match even if that script calls `lore get`, so the read may not be associated with the conversation. Merely mentioning `lore` in the outer text may match without executing it.
+`agent.shellSessionInjection` controls which shell tool commands receive session identity on hosts that support shell session binding (see [Agent integration](./agent-setup#session-read-hints)):
 
-To cover indirect calls inside local scripts, add this to `~/.lorelum/config.yaml`:
+- `lore-only` (default): injects identity only when the outer command text contains a standalone `lore` word.
+- `all-shell`: injects identity into every supported shell tool call (useful when wrapper scripts call `lore get` indirectly).
 
 ```yaml
 agent:
   shellSessionInjection: all-shell
 ```
 
-`all-shell` passes the identity to every supported shell tool command, not to non-shell tools. Remove the field or set it to `lore-only` to restore the default. Supporting Hooks read changes on their next invocation; a Backend restart is not needed. Invalid configuration leaves that Hook call unchanged and does not block the tool. Both modes still run the Hook on each matched shell call; the default reduces command rewriting and variable visibility, not Hook process overhead.
+### Oh-My-Pi external shell override
 
-This is a shared setting for agent integrations, not a Codex-specific one. It only affects a host whose Plugin supports shell session binding; setting the field alone does not add a Hook. See [Agent integration](./agent-setup#session-read-hints) for the shared read-hint behavior and each host's guide for its supported Hooks.
-
-omp's ordinary Bash tool needs no shell configuration, including on Windows. For named services and available local PTYs, Lorelum reads the external shell resolved by omp and recognizes POSIX shells, PowerShell, CMD, and fish.
-
-If detection does not match your actual tool environment, you can override the syntax in `~/.lorelum/config.yaml`:
+Ordinary Oh-My-Pi (`omp`) Bash calls use POSIX syntax automatically (including on Windows). For named services or local PTYs running an external shell that cannot be auto-detected, override the syntax explicitly:
 
 ```yaml
 agent:
@@ -44,80 +55,56 @@ agent:
     shell: powershell # bash, powershell, cmd, or fish
 ```
 
-The override applies to all omp shell calls; it does not change omp's own shell or detect mixed modes. Remove it to restore automatic selection. If an external shell is unknown, Lorelum leaves the command unchanged without adding an identity; set an override if you know its syntax. CMD commands with multiple lines or percent expansion of the two identity variables also remain unchanged to preserve their behavior; a shell override does not change that limitation. Such reads may not be associated. Invalid values skip identity without blocking the command. The next call reads the setting; no Backend restart is needed. Remote client terminals and custom wrappers may not expose their actual shell to the Hook.
+Note: for `cmd`, multi-line commands or commands using `%LORELUM_HOST_*%` expansion skip injection to avoid breaking command semantics.
 
 ## Subagent Pack Catalog
 
-Only the [omp](./omp) and [Antigravity (`agy`)](./agy) integrations read `agent.subagentPackCatalog`. Codex, Claude Code, Cursor, WorkBuddy, and ZCode do not read this setting; changing it does not affect their behavior.
-
-In omp and Antigravity (`agy`), Main always receives the Pack Catalog. Subagents receive only bounded metadata from the originating Main's successful Practice reads by default. To additionally provide the Pack directory to subagents, merge this into the existing `agent` section of `~/.lorelum/config.yaml`:
+Applies only to [Oh-My-Pi](./omp) and [Antigravity](./agy). Main always receives the Pack Catalog; subagents receive originating-Main read hints by default. To also give subagents Pack Catalog routing metadata (never full Practice bodies):
 
 ```yaml
 agent:
   subagentPackCatalog: true
 ```
 
-This boolean defaults to `false`; remove it or set it to `false` to restore the default. It adds only Pack names, descriptions, and applicability metadata, never full Pack or Practice bodies. It does not change Main's Catalog, candidate lookup, or where a subagent's own gets are recorded. Subagents' own reads are not automatically added to Main.
-
-The CLI reads the setting on the next subagent Catalog lookup (the next subagent `SessionStart` in Antigravity, or the next subagent Catalog bridge / session / compaction refresh in omp); no Backend restart is needed. A child without a Catalog does not automatically list Packs to fill it in; independent task-required material discovery remains available.
-
 ## Store scope
 
-Use one `--store-root` consistently for Pack installation, index operations, query, and get:
+Use `--store-root <path>` to isolate a project's Packs and indexes from the default Store:
 
 ```sh
 lore --store-root /path/to/store pack install agentic-coding
-lore --store-root /path/to/store query "how should I verify an authentication change?"
+lore --store-root /path/to/store query "How should auth changes be verified?"
 ```
 
-This option selects Pack data in the Store. It does not select the query cache, model, model cache, Backend address, or runtime directory.
+Pass the same `--store-root` across `install`, `query`, `get`, and `index` commands. Model files, cache, and Backend settings remain user-level.
+
+---
 
 ## Semantic retrieval method
 
-Semantic query uses `multi-view-vector` by default; no configuration is needed. To state the default explicitly for subsequent queries, index commands, and post-install index synchronization, use:
+Default semantic queries use `multi-view-vector` fused with keyword ranking (`rrf60`). You can switch the default to `single-vector` (full-document vector only):
 
 ```yaml
 query:
-  retrievalMethod: multi-view-vector
+  retrievalMethod: multi-view-vector # or single-vector
 ```
 
-`retrievalMethod` selects how Practices and the query are represented as vectors. With `multi-view-vector`, an ordinary query on a complete index combines multi-view matches with keyword matches (`ranking: "rrf60"`). With `single-vector`, it compares one whole-document vector with one query vector (`ranking: "vector"`). Remove the field or set it to `multi-view-vector` to restore the default. Only these two IDs are accepted.
-
-The next semantic query, `index status`, `index build`, `index rebuild`, or post-install index synchronization reads the current selection. No Backend restart is needed. Each method has separate index and progress state. Existing single-vector artifacts remain cached, but the default needs its own multi-view index and may initially return `preparing` or `indexing`. Compatible multi-view artifacts are reused without rebuilding just because the default changed; switching back to either method can also reuse compatible cached work. See [Index commands](./reference/indexing).
-
-Within one query or index command, including post-install index synchronization, logging and retrieval settings share the configuration document first read by that invocation. Logging resolves persistent settings from that document even with `--debug`; the flag sets this invocation's effective level to `debug` rather than skipping `logging.level`. An edit made after that read applies to the next invocation, not partway through the current one. Each consumer still validates only the settings it uses.
-
-An invalid method value reports `query.config-invalid` for commands that read this setting. Correct or remove the field. To compare the default ranking with pure multi-view vectors, run the same query with `--mode multi-view-vector`. Both explicit vector modes use pure vector ranking and override the method for one invocation, including an invalid method value. Other configuration errors still apply. `--mode keyword` remains offline and ignores this setting. See the [query examples](./reference/query).
+Each method keeps its own index artifact. To compare methods on a single call without editing config, pass `--mode multi-view-vector` or `--mode single-vector` (see [`query` reference](./reference/query)).
 
 ## Query cache and wait policy
 
-Derived query data is user-level and rebuildable. Its default root is `~/.lorelum/cache`; it never writes project `.lorelum/`, Git metadata, or LocalStore. Use `--cache-root <path>` to isolate one query, index, or cache command. Within a compatible retrieval method and model configuration, equivalent final Practice corpora reuse artifacts and embedding vectors regardless of directory, Git/worktree, branch, commit, or mtime.
+Derived query caches live under `~/.lorelum/cache` (override per command with `--cache-root <path>`), can be inspected with `lore cache status`, and cleaned with `lore cache prune`.
 
 ```yaml
 query:
-  maxWaitMs: 3000
-  minCoveragePercent: 0
+  maxWaitMs: 3000          # 0–120000 ms
+  minCoveragePercent: 0    # 0–100 %
 ```
 
-These are integer milliseconds from 0 through 120000 and an integer percentage from 0 through 100. A query timeout leaves its accepted operation running; verified current progress that meets the percentage may return a partial result. Use `lore cache status` to inspect cache state and `lore cache prune` to remove unused derived state explicitly.
-
-## Model and Backend
-
-Semantic query and semantic index operations use the fixed local embedding model. The default cache is `~/.lorelum/models/`.
-
-```sh
-lore backend start
-lore model status
-lore model load
-lore model unload
-lore backend status
-lore backend stop
-lore backend start
-```
-
-Semantic commands start Backend when needed. Standalone model commands require it to be running, so start it explicitly when preparing the model in advance. `model load` waits for preparation and loading; `unload` releases the runtime but keeps the cache. Restart Backend after changing model or Backend settings; Agent Hook settings take effect on the next Hook call.
+If indexing exceeds `maxWaitMs`, background indexing continues; when indexed progress meets `minCoveragePercent`, `query` may return a `partial` result (pass `--require-complete` to reject partial results within the wait budget—if still incomplete, `query` returns `preparing` or `indexing`).
 
 ## Embedding settings
+
+Semantic queries use a pinned local Q4_0 embedding model cached in `~/.lorelum/models/` (66,345,216 bytes, SHA-256 `18e8ce8ce834790618e90d26bed465cca87362076f3042eb0d8eee0732596f59`). Manage it explicitly with `lore backend start`, `lore model status`, `lore model load`, and `lore model unload`.
 
 ```yaml
 embedding:
@@ -129,41 +116,39 @@ embedding:
     maxAttempts: 3
 ```
 
-| Field | Default | Contract |
+| Key | Default | Purpose |
 | --- | --- | --- |
-| `embedding.modelPath` | unset | Absolute path to the fixed model; validated, never overwritten. |
-| `embedding.cacheDirectory` | `~/.lorelum/models` | Absolute cache path when `modelPath` is unset. |
-| `embedding.threads` | `4` | Integer from 1 to 64. |
-| `embedding.download.enabled` | `true` | Whether missing model files may be downloaded. |
-| `embedding.download.url` | built-in pinned source | HTTPS mirror for the same file; resumable downloads required. |
-| `embedding.download.connectTimeoutSeconds` | `30` | Connection timeout in seconds. |
-| `embedding.download.stallTimeoutSeconds` | `60` | Maximum time without received bytes. |
-| `embedding.download.maxAttempts` | `3` | Attempts for transient failures. |
+| `embedding.modelPath` | Unset | Absolute path to a pre-placed copy of the pinned model file (validated, never overwritten). |
+| `embedding.cacheDirectory` | `~/.lorelum/models` | Cache directory when `modelPath` is unset. |
+| `embedding.threads` | `4` | CPU thread count (`1–64`). |
+| `embedding.download.enabled` | `true` | Allow automatic download when the model is missing (returns `embedding.not-configured` if `false` and no valid file exists). |
+| `embedding.download.url` | Built-in source | HTTPS mirror serving the exact same pinned model (must support range resume). |
+| `embedding.download.connectTimeoutSeconds` | `30` | Connection timeout per attempt. |
+| `embedding.download.stallTimeoutSeconds` | `60` | Stall timeout with zero bytes received. |
+| `embedding.download.maxAttempts` | `3` | Retries for transient network errors. |
 
-Custom paths or mirrors must provide the fixed Q4_0 file (66,345,216 bytes; SHA-256 `18e8ce8ce834790618e90d26bed465cca87362076f3042eb0d8eee0732596f59`). A different model is rejected. With downloads disabled and no valid file, loading reports `embedding.not-configured`.
+Restart the Backend (`lore backend stop && lore backend start`) after changing `embedding.*` or `backend.*`.
 
 ## Backend timeouts
 
 ```yaml
 backend:
-  startupTimeoutMs: 10000
-  requestTimeoutMs: 5000
-  shutdownTimeoutMs: 5000
+  startupTimeoutMs: 10000   # 1–120000 ms
+  requestTimeoutMs: 5000    # 1–120000 ms
+  shutdownTimeoutMs: 5000   # 1–120000 ms
 ```
 
-Each value is an integer from 1 to 120000 milliseconds. `LORELUM_BACKEND_STARTUP_TIMEOUT_MS`, `LORELUM_BACKEND_REQUEST_TIMEOUT_MS`, and `LORELUM_BACKEND_SHUTDOWN_TIMEOUT_MS` override YAML. Startup covers service and native runtime; request covers one request; shutdown covers unload and stop.
-
-Model-file download time is controlled by the embedding download settings above, not the native-runtime startup budget. Backend reads these settings once when it starts, so changing YAML or environment variables does not change an already-running instance; restart Backend to apply them. `backend status`, `backend stop`, and model commands never write your configuration file.
+Equivalent environment variables override YAML values: `LORELUM_BACKEND_STARTUP_TIMEOUT_MS`, `LORELUM_BACKEND_REQUEST_TIMEOUT_MS`, and `LORELUM_BACKEND_SHUTDOWN_TIMEOUT_MS`. Read once at Backend startup.
 
 ## Configuration errors and logging fallback
 
-A command validates only the settings it uses. A terminal configuration error keeps the existing error code and exit behavior. For a setting failure, its message identifies the actual source, key, and rule; document failures report the known category and a reliable line and column when available. An invalid environment variable is named directly. Lorelum does not print YAML excerpts, and an unknown key is identified without echoing its value. Correct or remove the named setting; Lorelum does not rewrite an existing configuration file.
+Each command validates only the settings it uses; invalid settings fail with a clear field name and rule without modifying your config file.
 
-The optional `logging.level` accepts `error`, `warn`, `info`, or `debug`:
+Set persistent local log verbosity in `~/.lorelum/config.yaml`:
 
 ```yaml
 logging:
-  level: info
+  level: info # error, warn, info, or debug
 ```
 
-A missing `logging` section, `logging: {}`, or a valid level produces no fallback notice. If the logging section or level is invalid or cannot be read, its persistent level falls back to `info`; with `--debug`, the effective level for that invocation is `debug`. One non-blocking notice on stderr states both levels. It remains visible with `--json` and `--log-level error`, while JSON stdout keeps its existing envelope. CLI and Hook processes reread configuration on the next invocation; the Backend daemon reads its logging level at startup.
+If `logging` is invalid or unreadable, Lorelum falls back to persistent `info` (or `debug` when `--debug` is passed for one command) and prints a non-blocking notice to stderr without breaking normal text or `--json` output.
