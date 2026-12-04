@@ -19,7 +19,7 @@ CLI-first 集成的 Skill SHALL 将已提供的 Installed Pack Catalog 作为 ro
 
 Skill MUST 按当前请求及会话确定用户要执行的活动和它的对象。匹配入口不要求固定措辞，也不要求先识别该活动内的具体问题或领域。请求包含多项活动时，Skill MUST 分别选择指导，不得以其中一项的指导替代另一项的适用入口。读取入口后，再按正文和实际任务选择后续指导。入口不可用时，Skill SHALL 继续使用任务证据，仅就仍待判断的具体问题检索。
 
-Cursor 的 `sessionStart` Hook 是 fire-and-forget，宿主不保证注入的 Catalog 在首个 turn 前可见。因此 Cursor 集成的 Skill SHALL 复用实际可见的 Catalog。需要发现 Pack 而 Catalog 缺失或不可见时，按 generic Skill 规则执行一次 `lore pack list --details`。
+Cursor 的 `sessionStart` Hook 是 fire-and-forget，宿主不保证注入的 Catalog 在首个 turn 前可见。因此 Cursor 集成的 Skill SHALL 复用实际可见的 Catalog。需要发现 Pack 而 Catalog 缺失或不可见时，按 generic Skill 规则执行一次 `lore pack list --details`，且该行为 MUST NOT 被判定为违反复用纪律。
 
 #### Scenario: Generic Skill establishes a missing Catalog once
 - **WHEN** generic Skill 的当前任务上下文没有可用的 Installed Pack Catalog，且需要发现相关 Pack
@@ -32,6 +32,10 @@ Cursor 的 `sessionStart` Hook 是 fire-and-forget，宿主不保证注入的 Ca
 #### Scenario: An activity is clear before its specific questions
 - **WHEN** 根据当前请求及会话可确定用户要执行的活动，且 Catalog 声明了适用入口，但尚未识别该活动中的具体工程问题
 - **THEN** Skill MUST 直接读取该入口，不得先构造领域问题来检索入口，并应依据入口及任务证据确定后续需要的指导
+
+#### Scenario: A matching entry is unavailable
+- **WHEN** Skill 按确切 ID 读取适用入口，但未能获得 Practice 正文
+- **THEN** Skill SHALL 继续使用已有任务证据。只有仍有具体问题需要指导时，才定向检索该问题，不得以泛化的任务查询替代入口
 
 #### Scenario: Entry guidance is relevant to a delegated task
 - **WHEN** Agent 委派一项适用入口 Practice 的任务，而接收者看不到 Catalog
