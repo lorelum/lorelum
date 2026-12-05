@@ -1,0 +1,589 @@
+/* ============================================================================
+   Lorelum Landing — Cinema Chapters 01 & 02
+   Unified Transparent Stage · Optically-Paired Light & Dark Liquid Glass
+   Scoped strictly under `.landing-c12`.
+   ============================================================================ */
+
+.landing-c12 {
+  --lc-ink: #11161a;
+  --lc-ink-2: #3b4650;
+  --lc-ink-muted: #64707c;
+  --lc-ink-subtle: #8a95a0;
+  --lc-emerald-deep: #0f6b53;
+  --lc-emerald: #168263;
+  --lc-emerald-bright: #35b88f;
+  --lc-emerald-glow: #65d5a5;
+  --lc-amber: #d97706;
+  color-scheme: light;
+  color: var(--lc-ink);
+}
+
+.dark .landing-c12 {
+  color-scheme: dark;
+  color: #e8f1ed;
+}
+
+/* Pause all descendant CSS motion cleanly when chapter is inactive/offscreen */
+.landing-c12[data-active="false"] * {
+  animation-play-state: paused !important;
+}
+
+/* ---------- CHAPTER 01: TRANSPARENT UNIFIED STAGE & LIQUID GLASS ---------- */
+
+.landing-c12 .landing-c12-aperture-stage {
+  background: transparent;
+}
+
+/* Seamless horizontal alpha edge feathering (melts cleanly into both light & #0C1310 dark stages) */
+.landing-c12 .landing-c12-fan-mask {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    #000 7%,
+    #000 93%,
+    transparent 100%
+  );
+  mask-image: linear-gradient(to right, transparent 0%, #000 7%, #000 93%, transparent 100%);
+}
+
+/* 3 lush drifting GPU radial-gradient mint caustic bokeh orbs (ZERO filter:blur, ZERO RAF) */
+@keyframes landing-c12-bokeh-drift-1 {
+  0%,
+  100% {
+    opacity: 0.82;
+    transform: translate3d(-10px, -6px, 0) scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(14px, 8px, 0) scale(1.06);
+  }
+}
+
+@keyframes landing-c12-bokeh-drift-2 {
+  0%,
+  100% {
+    opacity: 0.76;
+    transform: translate3d(10px, 8px, 0) scale(0.98);
+  }
+  50% {
+    opacity: 1;
+    transform: translate3d(-12px, -10px, 0) scale(1.07);
+  }
+}
+
+@keyframes landing-c12-bokeh-drift-3 {
+  0%,
+  100% {
+    opacity: 0.68;
+    transform: translate3d(-8px, 10px, 0) scale(1.02);
+  }
+  50% {
+    opacity: 0.96;
+    transform: translate3d(12px, -8px, 0) scale(0.96);
+  }
+}
+
+.landing-c12 .landing-c12-bokeh-orb-1 {
+  background: radial-gradient(
+    circle,
+    rgba(101, 213, 165, 0.42) 0%,
+    rgba(53, 184, 143, 0.18) 40%,
+    rgba(53, 184, 143, 0) 72%
+  );
+  animation: landing-c12-bokeh-drift-1 8.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.landing-c12 .landing-c12-bokeh-orb-2 {
+  background: radial-gradient(
+    circle,
+    rgba(110, 231, 183, 0.38) 0%,
+    rgba(53, 184, 143, 0.12) 48%,
+    rgba(53, 184, 143, 0) 74%
+  );
+  animation: landing-c12-bokeh-drift-2 10.5s ease-in-out -3.4s infinite;
+  will-change: transform, opacity;
+}
+
+.landing-c12 .landing-c12-bokeh-orb-3 {
+  background: radial-gradient(
+    circle,
+    rgba(167, 243, 208, 0.44) 0%,
+    rgba(101, 213, 165, 0.14) 46%,
+    rgba(101, 213, 165, 0) 72%
+  );
+  animation: landing-c12-bokeh-drift-3 12s ease-in-out -5.8s infinite;
+  will-change: transform, opacity;
+}
+
+.dark .landing-c12 .landing-c12-bokeh-orb-1 {
+  background: radial-gradient(
+    circle,
+    rgba(53, 184, 143, 0.28) 0%,
+    rgba(22, 130, 99, 0.12) 44%,
+    rgba(16, 185, 129, 0) 74%
+  );
+}
+
+.dark .landing-c12 .landing-c12-bokeh-orb-2 {
+  background: radial-gradient(
+    circle,
+    rgba(76, 224, 179, 0.24) 0%,
+    rgba(22, 130, 99, 0.08) 48%,
+    rgba(22, 130, 99, 0) 74%
+  );
+}
+
+.dark .landing-c12 .landing-c12-bokeh-orb-3 {
+  background: radial-gradient(
+    circle,
+    rgba(52, 211, 153, 0.2) 0%,
+    rgba(16, 130, 99, 0.07) 46%,
+    rgba(16, 130, 99, 0) 72%
+  );
+}
+
+/* Soft radiant emerald aura hugging the centered focal glass card */
+.landing-c12 .landing-c12-focal-aura {
+  background: radial-gradient(
+    ellipse 62% 58% at 52% 56%,
+    rgba(53, 184, 143, 0.32) 0%,
+    rgba(101, 213, 165, 0.14) 48%,
+    rgba(101, 213, 165, 0) 76%
+  );
+}
+
+.dark .landing-c12 .landing-c12-focal-aura {
+  background: radial-gradient(
+    ellipse 62% 58% at 52% 56%,
+    rgba(53, 184, 143, 0.26) 0%,
+    rgba(22, 130, 99, 0.1) 50%,
+    rgba(22, 130, 99, 0) 76%
+  );
+}
+
+/* Pure flat 2D fanned peripheral rule card (NO backdrop-filter, NO position override) */
+.landing-c12 .landing-c12-fan-card {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(250, 253, 252, 0.92) 65%,
+    rgba(243, 248, 247, 0.88) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 0 0 1px rgba(15, 28, 24, 0.05),
+    0 12px 28px -14px rgba(15, 32, 27, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.dark .landing-c12 .landing-c12-fan-card {
+  background: linear-gradient(
+    180deg,
+    rgba(22, 33, 29, 0.9) 0%,
+    rgba(18, 28, 24, 0.88) 65%,
+    rgba(14, 22, 19, 0.86) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow:
+    0 14px 32px -14px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* Centerpiece Pure-Flat Apple Liquid-Glass Focal Card (ONLY backdrop-filter surface) */
+.landing-c12 .landing-c12-focal-glass {
+  background: linear-gradient(
+    134deg,
+    rgba(255, 255, 255, 0.9) 0%,
+    rgba(252, 255, 254, 0.82) 52%,
+    rgba(220, 249, 237, 0.86) 100%
+  );
+  backdrop-filter: blur(18px) saturate(1.5);
+  -webkit-backdrop-filter: blur(18px) saturate(1.5);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 0 0 1px rgba(22, 130, 99, 0.14),
+    0 26px 56px -18px rgba(15, 40, 32, 0.16),
+    0 18px 44px -10px rgba(53, 184, 143, 0.3),
+    inset 0 1.5px 0 rgba(255, 255, 255, 1),
+    inset 0 -1.5px 0 rgba(101, 213, 165, 0.36);
+}
+
+.dark .landing-c12 .landing-c12-focal-glass {
+  background: linear-gradient(
+    134deg,
+    rgba(20, 35, 29, 0.88) 0%,
+    rgba(16, 29, 24, 0.84) 54%,
+    rgba(22, 46, 37, 0.86) 100%
+  );
+  backdrop-filter: blur(18px) saturate(1.45);
+  -webkit-backdrop-filter: blur(18px) saturate(1.45);
+  border: 1px solid rgba(101, 213, 165, 0.28);
+  box-shadow:
+    0 28px 60px -18px rgba(0, 0, 0, 0.65),
+    0 16px 42px -12px rgba(53, 184, 143, 0.24),
+    inset 0 1px 0 rgba(167, 243, 208, 0.2),
+    inset 0 -1px 0 rgba(53, 184, 143, 0.22);
+}
+
+/* Crisp diagonal specular light sheen sweep across glass on milestone focus switch */
+@keyframes landing-c12-sheen-glide {
+  0% {
+    transform: translate3d(-135%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+  28% {
+    opacity: 0.88;
+  }
+  100% {
+    transform: translate3d(240%, 0, 0) skewX(-22deg);
+    opacity: 0;
+  }
+}
+
+.landing-c12 .landing-c12-sheen-bar {
+  width: 44%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 255, 255, 0.86) 48%,
+    rgba(167, 243, 208, 0.36) 68%,
+    transparent 100%
+  );
+  animation: landing-c12-sheen-glide 660ms cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+.dark .landing-c12 .landing-c12-sheen-bar {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(167, 243, 208, 0.24) 48%,
+    rgba(76, 224, 179, 0.14) 68%,
+    transparent 100%
+  );
+}
+
+/* Tiny luminous pulse dot inside the query bar emerald badge */
+@keyframes landing-c12-dot-pulse {
+  0%,
+  100% {
+    opacity: 0.72;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.22);
+  }
+}
+
+.landing-c12 .landing-c12-pulse-dot {
+  animation: landing-c12-dot-pulse 2.2s ease-in-out infinite;
+}
+
+/* Floating Query Capsule */
+.landing-c12 .landing-c12-query-pill {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(249, 253, 251, 0.95) 100%);
+  border: 1px solid rgba(255, 255, 255, 1);
+  box-shadow:
+    0 0 0 1px rgba(15, 28, 24, 0.06),
+    0 14px 34px -12px rgba(15, 36, 30, 0.13),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.dark .landing-c12 .landing-c12-query-pill {
+  background: linear-gradient(180deg, rgba(18, 29, 25, 0.94) 0%, rgba(13, 22, 19, 0.92) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    0 16px 38px -14px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Quiet airy comparison pill */
+.landing-c12 .landing-c12-soft-pill {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.92) 0%, rgba(247, 250, 251, 0.86) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.048),
+    0 4px 12px -8px rgba(15, 23, 42, 0.1);
+}
+
+.dark .landing-c12 .landing-c12-soft-pill {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: none;
+}
+
+/* ---------- CHAPTER 02: TRANSPARENT UNIFIED STAGE & FIBER OPTICS ---------- */
+
+.landing-c12 .landing-c12-skills-stage {
+  background: transparent;
+}
+
+/* Feather-light flat translucent floating Skill tile */
+.landing-c12 .landing-c12-skill-float {
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.93) 0%, rgba(244, 250, 248, 0.82) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.95);
+  box-shadow:
+    0 0 0 1px rgba(15, 38, 30, 0.048),
+    0 10px 22px -12px rgba(15, 38, 30, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+  transition:
+    box-shadow 260ms ease,
+    border-color 260ms ease;
+}
+
+.landing-c12 .landing-c12-skill-float-busy {
+  box-shadow:
+    0 0 0 1px rgba(217, 119, 6, 0.2),
+    0 10px 24px -12px rgba(217, 119, 6, 0.16),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.dark .landing-c12 .landing-c12-skill-float {
+  background: #16201d;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    0 12px 26px -14px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+.dark .landing-c12 .landing-c12-skill-float-busy {
+  border-color: rgba(251, 191, 36, 0.26);
+  box-shadow:
+    0 12px 26px -12px rgba(217, 119, 6, 0.24),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Minimal flat frosted step chip along legacy dotted detour */
+.landing-c12 .landing-c12-detour-chip {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.93) 0%, rgba(248, 250, 251, 0.89) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.96);
+  box-shadow:
+    0 0 0 1px rgba(15, 23, 42, 0.055),
+    0 6px 14px -10px rgba(15, 23, 42, 0.1);
+  transition:
+    transform 220ms cubic-bezier(0.22, 0.61, 0.36, 1),
+    background-color 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease,
+    color 220ms ease;
+}
+
+.landing-c12 .landing-c12-detour-chip-active {
+  background: linear-gradient(180deg, rgba(255, 252, 245, 0.99) 0%, rgba(255, 246, 228, 0.96) 100%);
+  box-shadow:
+    0 0 0 1px rgba(217, 119, 6, 0.38),
+    0 0 0 4px rgba(245, 158, 11, 0.12),
+    0 12px 22px -10px rgba(217, 119, 6, 0.26);
+}
+
+.landing-c12 .landing-c12-detour-chip-passed {
+  background: linear-gradient(180deg, rgba(255, 254, 250, 0.95) 0%, rgba(254, 249, 240, 0.9) 100%);
+  box-shadow:
+    0 0 0 1px rgba(217, 119, 6, 0.2),
+    0 6px 14px -10px rgba(15, 23, 42, 0.08);
+}
+
+.dark .landing-c12 .landing-c12-detour-chip {
+  background: rgba(20, 30, 27, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.45);
+}
+
+.dark .landing-c12 .landing-c12-detour-chip-active {
+  background: rgba(45, 33, 16, 0.82);
+  border-color: rgba(251, 191, 36, 0.34);
+  box-shadow:
+    0 0 0 3px rgba(245, 158, 11, 0.12),
+    0 12px 24px -10px rgba(217, 119, 6, 0.34);
+}
+
+.dark .landing-c12 .landing-c12-detour-chip-passed {
+  background: rgba(45, 33, 16, 0.62);
+  border-color: rgba(251, 191, 36, 0.22);
+  box-shadow: 0 8px 18px -10px rgba(0, 0, 0, 0.4);
+}
+
+/* Minimal flat frosted uncertain endpoint pill */
+.landing-c12 .landing-c12-detour-end {
+  background: rgba(255, 255, 255, 0.74);
+  border: 1px dashed rgba(100, 116, 139, 0.42);
+  transition:
+    opacity 260ms ease,
+    background-color 260ms ease,
+    border-color 260ms ease,
+    box-shadow 260ms ease;
+}
+
+.landing-c12 .landing-c12-detour-end-warn {
+  background: rgba(255, 250, 240, 0.95);
+  border-color: rgba(217, 119, 6, 0.52);
+  box-shadow: 0 8px 22px -12px rgba(217, 119, 6, 0.28);
+}
+
+.dark .landing-c12 .landing-c12-detour-end {
+  background: rgba(18, 28, 25, 0.66);
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.dark .landing-c12 .landing-c12-detour-end-warn {
+  background: rgba(45, 33, 16, 0.78);
+  border-color: rgba(251, 191, 36, 0.38);
+  box-shadow: 0 10px 24px -12px rgba(217, 119, 6, 0.3);
+}
+
+/* Radiant emerald caustic glow halo resting behind the Lorelum bar */
+.landing-c12 .landing-c12-lorelum-aura {
+  background: radial-gradient(
+    ellipse 68% 95% at 50% 60%,
+    rgba(53, 184, 143, 0.34) 0%,
+    rgba(101, 213, 165, 0.14) 52%,
+    transparent 78%
+  );
+}
+
+.dark .landing-c12 .landing-c12-lorelum-aura {
+  background: radial-gradient(
+    ellipse 68% 95% at 50% 60%,
+    rgba(53, 184, 143, 0.24) 0%,
+    rgba(22, 130, 99, 0.09) 52%,
+    transparent 78%
+  );
+}
+
+/* Signature v2-02b Flat Translucent Lorelum Bar */
+.landing-c12 .landing-c12-lorelum-glassbar {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.95) 0%,
+    rgba(246, 253, 250, 0.91) 60%,
+    rgba(232, 251, 243, 0.93) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.98);
+  box-shadow:
+    0 0 0 1px rgba(22, 130, 99, 0.15),
+    0 24px 52px -18px rgba(16, 72, 54, 0.2),
+    0 14px 36px -10px rgba(53, 184, 143, 0.28),
+    inset 0 1.5px 0 rgba(255, 255, 255, 1),
+    inset 0 -1.5px 0 rgba(101, 213, 165, 0.36);
+}
+
+.dark .landing-c12 .landing-c12-lorelum-glassbar {
+  background: linear-gradient(
+    180deg,
+    rgba(18, 32, 27, 0.9) 0%,
+    rgba(15, 27, 23, 0.88) 60%,
+    rgba(17, 34, 28, 0.9) 100%
+  );
+  border: 1px solid rgba(53, 184, 143, 0.28);
+  box-shadow:
+    0 24px 54px -18px rgba(0, 0, 0, 0.65),
+    0 14px 36px -12px rgba(53, 184, 143, 0.22),
+    inset 0 1px 0 rgba(167, 243, 208, 0.16),
+    inset 0 -1px 0 rgba(53, 184, 143, 0.22);
+}
+
+/* Crisp flat emerald-tinted hit pill inside the Lorelum bar */
+.landing-c12 .landing-c12-hit-pill {
+  background: linear-gradient(145deg, rgba(236, 253, 245, 0.92) 0%, rgba(220, 250, 237, 0.84) 100%);
+  border: 1px solid rgba(22, 130, 99, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 6px 16px -10px rgba(22, 130, 99, 0.22);
+  transition:
+    opacity 260ms ease,
+    border-color 260ms ease,
+    box-shadow 280ms ease;
+}
+
+.landing-c12 .landing-c12-hit-pill-locked {
+  background: linear-gradient(145deg, rgba(231, 253, 243, 0.99) 0%, rgba(209, 249, 231, 0.93) 100%);
+  border-color: rgba(22, 130, 99, 0.42);
+  box-shadow:
+    0 0 0 3px rgba(101, 213, 165, 0.2),
+    0 14px 28px -12px rgba(22, 130, 99, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+}
+
+.dark .landing-c12 .landing-c12-hit-pill {
+  background: rgba(16, 185, 129, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.26);
+  box-shadow: inset 0 1px 0 rgba(167, 243, 208, 0.12);
+}
+
+.dark .landing-c12 .landing-c12-hit-pill-locked {
+  background: rgba(16, 185, 129, 0.16);
+  border-color: rgba(52, 211, 153, 0.38);
+  box-shadow:
+    0 0 0 3px rgba(52, 211, 153, 0.14),
+    0 14px 28px -12px rgba(16, 185, 129, 0.28),
+    inset 0 1px 0 rgba(167, 243, 208, 0.18);
+}
+
+/* Expanding translucent emerald ripple ring on hit */
+@keyframes landing-c12-soft-ripple {
+  0% {
+    transform: scale(0.95);
+    opacity: 0.86;
+  }
+  100% {
+    transform: scale(1.09, 1.2);
+    opacity: 0;
+  }
+}
+
+.landing-c12 .landing-c12-soft-ripple {
+  border: 1.5px solid rgba(53, 184, 143, 0.65);
+  box-shadow: 0 0 24px rgba(101, 213, 165, 0.48);
+  animation: landing-c12-soft-ripple 760ms cubic-bezier(0.16, 0.84, 0.44, 1) forwards;
+}
+
+/* ---------- PURE GPU SVG OPTICAL ANIMATIONS (ZERO RAF, ZERO SVG BLUR) ---------- */
+
+@keyframes landing-c12-stroke-draw {
+  from {
+    stroke-dashoffset: 100;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes landing-c12-dash-drift {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: -18;
+  }
+}
+
+@keyframes landing-c12-filament-pulse {
+  0%,
+  100% {
+    opacity: 0.78;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.landing-c12 .landing-c12-svg-dash-drift {
+  animation: landing-c12-dash-drift 1.7s linear infinite;
+}
+
+.landing-c12 .landing-c12-svg-legacy-trace {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: landing-c12-stroke-draw 1.95s cubic-bezier(0.37, 0, 0.63, 1) 0.15s forwards;
+}
+
+.landing-c12 .landing-c12-svg-lorelum-beam {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  animation: landing-c12-stroke-draw 0.45s cubic-bezier(0.22, 0.61, 0.36, 1) forwards;
+}
+
+.landing-c12 .landing-c12-filament-glow {
+  animation: landing-c12-filament-pulse 3.2s ease-in-out infinite;
+}

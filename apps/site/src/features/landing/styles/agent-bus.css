@@ -1,0 +1,283 @@
+/* ==========================================================================
+   Lorelum Landing — 100svh Optical Agent Constellation Around Lorelum
+   Scoped strictly under `.landing-bus`. Optically paired Light + Dark palettes
+   synchronized with `html.dark`. Zero JS RAF, zero feGaussianBlur/blur,
+   zero transition-all.
+   ========================================================================== */
+
+.landing-bus {
+  --nb-bg: #ffffff;
+  --nb-ink: #11181e;
+  --nb-ink-secondary: #54606b;
+  --nb-ink-muted: #6c7884;
+  --nb-emerald-deep: #0f624b;
+  --nb-emerald: #168263;
+  --nb-emerald-bright: #35b88f;
+  --nb-emerald-mint: #65d5a5;
+  color-scheme: light;
+  position: relative;
+  background-color: var(--nb-bg);
+  color: var(--nb-ink);
+  isolation: isolate;
+}
+
+.dark .landing-bus {
+  --nb-bg: #0a0f0d;
+  --nb-ink: #f2f7f4;
+  --nb-ink-secondary: #96a8a0;
+  --nb-ink-muted: #869991;
+  color-scheme: dark;
+}
+
+/* ==========================================================================
+   Hero Constellation Architectural Stage (Light + Dark Optically Paired)
+   ========================================================================== */
+
+.landing-bus-stage {
+  position: relative;
+  border-radius: 28px;
+  background:
+    radial-gradient(
+      36% 54% at 50% 48%,
+      rgba(53, 184, 143, 0.19) 0%,
+      rgba(101, 213, 165, 0.085) 36%,
+      rgba(22, 130, 99, 0.025) 62%,
+      transparent 78%
+    ),
+    radial-gradient(68% 58% at 50% 18%, rgba(22, 130, 99, 0.05) 0%, transparent 72%),
+    linear-gradient(180deg, #fafcfb 0%, #f4f9f7 50%, #f7fbf9 100%);
+  border: 1px solid rgba(15, 23, 42, 0.075);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 24px 60px -30px rgba(14, 96, 72, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.98);
+  overflow: hidden;
+}
+
+.dark .landing-bus-stage {
+  background:
+    radial-gradient(
+      38% 56% at 50% 48%,
+      rgba(53, 184, 143, 0.22) 0%,
+      rgba(53, 184, 143, 0.085) 38%,
+      rgba(22, 130, 99, 0.025) 64%,
+      transparent 80%
+    ),
+    radial-gradient(68% 56% at 50% 16%, rgba(53, 184, 143, 0.06) 0%, transparent 70%),
+    linear-gradient(180deg, #101815 0%, #0c1310 52%, #0e1613 100%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 28px 64px -26px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* Concentric SVG Orbital Ellipses & Fiber Halo Adaptations */
+.landing-bus-orbit-inner {
+  stroke: rgba(22, 130, 99, 0.14);
+}
+
+.landing-bus-orbit-mid {
+  stroke: rgba(15, 23, 42, 0.055);
+}
+
+.landing-bus-orbit-outer {
+  stroke: rgba(15, 23, 42, 0.038);
+}
+
+.landing-bus-orbit-tick {
+  stroke: rgba(22, 130, 99, 0.24);
+}
+
+.landing-bus-fiber-halo-primary {
+  stroke: rgba(53, 184, 143, 0.18);
+}
+
+.landing-bus-fiber-halo-secondary {
+  stroke: rgba(53, 184, 143, 0.12);
+}
+
+.landing-bus-compass-ring {
+  stroke: rgba(22, 130, 99, 0.22);
+}
+
+.dark .landing-bus-orbit-inner {
+  stroke: rgba(53, 184, 143, 0.26);
+}
+
+.dark .landing-bus-orbit-mid {
+  stroke: rgba(255, 255, 255, 0.075);
+}
+
+.dark .landing-bus-orbit-outer {
+  stroke: rgba(255, 255, 255, 0.055);
+}
+
+.dark .landing-bus-orbit-tick {
+  stroke: rgba(53, 184, 143, 0.36);
+}
+
+.dark .landing-bus-fiber-halo-primary {
+  stroke: rgba(53, 184, 143, 0.26);
+}
+
+.dark .landing-bus-fiber-halo-secondary {
+  stroke: rgba(53, 184, 143, 0.16);
+}
+
+.dark .landing-bus-compass-ring {
+  stroke: rgba(53, 184, 143, 0.34);
+}
+
+/* Top-Center Architectural Status Pill (Zero Conduit Collision) */
+.landing-bus-hub-pill {
+  border-radius: 9999px;
+  background-color: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(22, 130, 99, 0.16);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 8px 20px -12px rgba(14, 96, 72, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.dark .landing-bus-hub-pill {
+  background-color: rgba(18, 29, 25, 0.9);
+  border-color: rgba(53, 184, 143, 0.3);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    0 10px 24px -12px rgba(53, 184, 143, 0.22),
+    inset 0 1px 0 rgba(167, 243, 208, 0.12);
+}
+
+/* ==========================================================================
+   Central Lorelum Multi-Ring Orbital Core Housing
+   ========================================================================== */
+
+.landing-bus-core-aura {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(53, 184, 143, 0.28) 0%,
+    rgba(101, 213, 165, 0.12) 42%,
+    rgba(22, 130, 99, 0.03) 68%,
+    transparent 80%
+  );
+  animation: landing-bus-core-breathe 4.4s ease-in-out infinite;
+}
+
+.dark .landing-bus-core-aura {
+  background: radial-gradient(
+    circle at 50% 50%,
+    rgba(53, 184, 143, 0.34) 0%,
+    rgba(53, 184, 143, 0.14) 42%,
+    rgba(22, 130, 99, 0.04) 68%,
+    transparent 82%
+  );
+}
+
+.landing-bus-core-compass {
+  animation: landing-bus-compass-spin 42s linear infinite;
+}
+
+/* ==========================================================================
+   Sculptural Floating macOS App-Icon Medallions (Pure Solid-Fill Squircles)
+   ========================================================================== */
+
+.landing-bus-medallion {
+  background: transparent;
+  box-shadow:
+    0 12px 28px -12px rgba(15, 23, 42, 0.22),
+    0 2px 6px -2px rgba(15, 23, 42, 0.08);
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    translate 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dark .landing-bus-medallion {
+  box-shadow:
+    0 14px 32px -10px rgba(0, 0, 0, 0.72),
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    0 0 0 1px rgba(255, 255, 255, 0.1);
+}
+
+.group:hover .landing-bus-medallion {
+  box-shadow:
+    0 18px 36px -12px rgba(22, 130, 99, 0.32),
+    0 0 0 4px rgba(53, 184, 143, 0.14);
+}
+
+.dark .group:hover .landing-bus-medallion {
+  box-shadow:
+    0 18px 38px -10px rgba(53, 184, 143, 0.38),
+    0 0 0 4px rgba(53, 184, 143, 0.2);
+}
+
+/* ==========================================================================
+   Lower 3-Column Capability Cards (Clean Flat Studio Architectural Surfaces)
+   ========================================================================== */
+
+.landing-bus-cap-card {
+  border-radius: 20px;
+  background-color: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.075);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.025),
+    0 12px 30px -22px rgba(15, 23, 42, 0.1);
+  transition:
+    border-color 180ms ease,
+    box-shadow 220ms ease;
+}
+
+.landing-bus-cap-card:hover {
+  border-color: rgba(22, 130, 99, 0.3);
+  box-shadow:
+    0 2px 4px rgba(15, 23, 42, 0.03),
+    0 18px 38px -22px rgba(22, 130, 99, 0.16);
+}
+
+.dark .landing-bus-cap-card {
+  background-color: #121a17;
+  border-color: rgba(255, 255, 255, 0.085);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.35),
+    0 18px 40px -24px rgba(0, 0, 0, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+.dark .landing-bus-cap-card:hover {
+  border-color: rgba(53, 184, 143, 0.35);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.42),
+    0 20px 44px -22px rgba(53, 184, 143, 0.22),
+    inset 0 1px 0 rgba(167, 243, 208, 0.1);
+}
+
+/* ==========================================================================
+   GPU-Composited Ambient Orbital Animations (Paused Automatically Offscreen)
+   ========================================================================== */
+
+@keyframes landing-bus-compass-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes landing-bus-core-breathe {
+  0%,
+  100% {
+    transform: scale(0.96);
+    opacity: 0.82;
+  }
+  50% {
+    transform: scale(1.06);
+    opacity: 1;
+  }
+}
+
+.landing-bus-paused .landing-bus-core-compass,
+.landing-bus-paused .landing-bus-core-aura {
+  animation-play-state: paused;
+}

@@ -34,6 +34,8 @@ interface LandingNavbarProps {
    * hero-driven behaviour, or no collapse at all when there is no hero either.
    */
   readonly collapseTrigger?: HTMLElement | null;
+  /** Force light-surface presentation (used while landing dark mode is deferred). */
+  readonly appearance?: "auto" | "light";
 }
 
 /**
@@ -45,6 +47,7 @@ export function LandingNavbar({
   withLanguageToggle = true,
   languageHref,
   collapseTrigger,
+  appearance = "auto",
 }: LandingNavbarProps) {
   const homePath = lang === i18n.defaultLanguage ? "/" : `/${lang}`;
   const { pathname } = useLocation();
@@ -53,11 +56,12 @@ export function LandingNavbar({
   const onHome = isCurrentDestination(pathname, "home", i18n.languages);
   const navRef = useRef<HTMLElement>(null);
   useLandingNavbarMorph(navRef, heroId, collapseTrigger);
+  const lightOnly = appearance === "light";
 
   return (
     <nav
       ref={navRef}
-      className="landing-navbar fixed inset-x-0 top-0 z-50"
+      className={`landing-navbar fixed inset-x-0 top-0 z-50 ${lightOnly ? "landing-navbar--light" : ""}`}
       aria-label="Main navigation"
     >
       <div className="landing-navbar__panel">
@@ -70,7 +74,7 @@ export function LandingNavbar({
               aria-current={onHome ? "page" : undefined}
               className="inline-flex h-9 items-center rounded-lg text-fd-foreground transition-opacity hover:opacity-75"
             >
-              <BrandLockup />
+              <BrandLockup forceTone={lightOnly ? "light" : undefined} />
             </Link>
           </div>
 
@@ -78,7 +82,7 @@ export function LandingNavbar({
 
           <div className="flex items-center justify-self-end gap-1">
             {withLanguageToggle ? <LanguageToggle lang={lang} href={languageHref} /> : null}
-            <ThemeToggle lang={lang} />
+            {lightOnly ? null : <ThemeToggle lang={lang} />}
             <GitHubLink />
           </div>
         </div>

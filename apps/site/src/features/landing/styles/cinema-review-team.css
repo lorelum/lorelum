@@ -1,0 +1,519 @@
+/* Lorelum Landing — Unified Cinema Stage + Chapters 03 & 04
+   Optically-paired Light & Dark Liquid-Glass craft engineered for locked 120fps:
+   one unified architectural stage frame across all 4 chapters, zero filter:blur blobs,
+   zero JS RAF, GPU-composited animations gated by data-active.
+   Strictly scoped under .landing-c34. */
+
+.landing-c34 {
+  --lc-ink: #0f1514;
+  --lc-ink-muted: #556069;
+  --lc-ink-subtle: #838e97;
+  --lc-emerald: #168263;
+  --lc-emerald-bright: #35b88f;
+  --lc-emerald-glow: #65d5a5;
+  --lc-emerald-mint: #a7f3d0;
+
+  /* Optically-paired twin-beam SVG tokens (Light: rich jewel emerald & rose) */
+  --lc-beam-guide: rgba(15, 28, 24, 0.12);
+  --lc-beam-em-start: #12785b;
+  --lc-beam-em-mid: #24a87e;
+  --lc-beam-em-end: #168263;
+  --lc-beam-rose-mid: #35b88f;
+  --lc-beam-rose-end: #e11d48;
+  --lc-beam-ribbon-em: #22b588;
+  --lc-beam-ribbon-rose: #f43f5e;
+  --lc-pearl-em-core: #ffffff;
+  --lc-pearl-em-mid: #35b88f;
+  --lc-pearl-em-outer: #168263;
+  --lc-pearl-rose-mid: #fb7185;
+  --lc-pearl-rose-outer: #e11d48;
+
+  /* Ch04 3-branch fiber-optic sync tree tokens (Light) */
+  --lc-tree-rail: rgba(22, 130, 99, 0.26);
+  --lc-tree-glow: rgba(53, 184, 143, 0.18);
+  --lc-tree-stream-start: #168263;
+  --lc-tree-stream-mid: #35b88f;
+  --lc-tree-stream-end: #86efac;
+  --lc-tree-dot: #168263;
+  --lc-tree-pearl-mid: #35b88f;
+  --lc-tree-pearl-outer: #168263;
+}
+
+.dark .landing-c34 {
+  color-scheme: dark;
+
+  /* Dark mode: luminous mint-white & coral-rose filaments */
+  --lc-beam-guide: rgba(255, 255, 255, 0.09);
+  --lc-beam-em-start: #ecfdf5;
+  --lc-beam-em-mid: #6ee7b7;
+  --lc-beam-em-end: #d1fae5;
+  --lc-beam-rose-mid: #a7f3d0;
+  --lc-beam-rose-end: #fda4af;
+  --lc-beam-ribbon-em: #48cd9e;
+  --lc-beam-ribbon-rose: #fb7185;
+  --lc-pearl-em-core: #ffffff;
+  --lc-pearl-em-mid: #a7f3d0;
+  --lc-pearl-em-outer: #35b88f;
+  --lc-pearl-rose-mid: #fecdd3;
+  --lc-pearl-rose-outer: #fb7185;
+
+  /* Ch04 3-branch fiber-optic sync tree tokens (Dark) */
+  --lc-tree-rail: rgba(76, 224, 179, 0.26);
+  --lc-tree-glow: rgba(76, 224, 179, 0.16);
+  --lc-tree-stream-start: #35b88f;
+  --lc-tree-stream-mid: #a7f3d0;
+  --lc-tree-stream-end: #ffffff;
+  --lc-tree-dot: #4ce0b3;
+  --lc-tree-pearl-mid: #a7f3d0;
+  --lc-tree-pearl-outer: #35b88f;
+}
+
+/* ==========================================================================
+   UNIFIED ARCHITECTURAL LIQUID-GLASS STAGE FRAME (Shared by ALL 4 Chapters)
+   ========================================================================== */
+
+.landing-c34 .landing-cinema-unified-stage {
+  background:
+    radial-gradient(
+      62% 58% at 50% 48%,
+      rgba(101, 213, 165, 0.16) 0%,
+      rgba(53, 184, 143, 0.05) 46%,
+      transparent 76%
+    ),
+    linear-gradient(180deg, #f6faf9 0%, #eef5f2 54%, #eaf2ef 100%);
+  border: 1px solid rgba(15, 28, 24, 0.08);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 2px 6px rgba(15, 23, 42, 0.03),
+    0 24px 56px -26px rgba(15, 38, 30, 0.14);
+}
+
+.dark .landing-c34 .landing-cinema-unified-stage {
+  background:
+    radial-gradient(
+      58% 60% at 50% 48%,
+      rgba(34, 152, 114, 0.18) 0%,
+      rgba(14, 46, 36, 0.22) 48%,
+      transparent 78%
+    ),
+    linear-gradient(180deg, #101815 0%, #0c1310 52%, #0e1613 100%);
+  border: 1px solid rgba(255, 255, 255, 0.085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 22px 56px -24px rgba(0, 0, 0, 0.62);
+}
+
+/* ==========================================================================
+   CHAPTER 03 — Twin-Beam Optics Harmonized Inside Unified Stage (Light + Dark)
+   ========================================================================== */
+
+@keyframes landing-ambient-breathe {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+.landing-c34 .landing-silk-ribbon-primary {
+  background: radial-gradient(
+    52% 48% at 50% 50%,
+    rgba(53, 184, 143, 0.2) 0%,
+    rgba(22, 130, 99, 0.07) 44%,
+    transparent 74%
+  );
+}
+
+.dark .landing-c34 .landing-silk-ribbon-primary {
+  background: radial-gradient(
+    52% 48% at 50% 50%,
+    rgba(92, 224, 174, 0.26) 0%,
+    rgba(36, 160, 122, 0.11) 42%,
+    transparent 74%
+  );
+}
+
+.landing-c34 .landing-review-canvas[data-active="true"] .landing-silk-ribbon-primary {
+  animation: landing-ambient-breathe 6.5s ease-in-out infinite;
+}
+
+.landing-c34 .landing-silk-ribbon-secondary {
+  background: radial-gradient(
+    52% 48% at 50% 50%,
+    rgba(53, 184, 143, 0.16) 0%,
+    rgba(22, 130, 99, 0.05) 46%,
+    transparent 74%
+  );
+}
+
+.dark .landing-c34 .landing-silk-ribbon-secondary {
+  background: radial-gradient(
+    52% 48% at 50% 50%,
+    rgba(74, 210, 162, 0.22) 0%,
+    rgba(30, 148, 112, 0.09) 44%,
+    transparent 74%
+  );
+}
+
+/* Rich luminous emerald refraction corona behind Center Practice Prism */
+.landing-c34 .landing-prism-corona {
+  background: radial-gradient(
+    54% 54% at 50% 50%,
+    rgba(53, 184, 143, 0.34) 0%,
+    rgba(101, 213, 165, 0.16) 40%,
+    rgba(22, 130, 99, 0.05) 64%,
+    transparent 78%
+  );
+  transition: opacity 0.6s ease;
+}
+
+.dark .landing-c34 .landing-prism-corona {
+  background: radial-gradient(
+    54% 54% at 50% 50%,
+    rgba(76, 224, 179, 0.34) 0%,
+    rgba(53, 184, 143, 0.16) 40%,
+    rgba(22, 130, 99, 0.06) 64%,
+    transparent 78%
+  );
+}
+
+.landing-c34 .landing-review-canvas[data-active="true"] .landing-prism-corona {
+  animation: landing-ambient-breathe 5.2s ease-in-out infinite;
+}
+
+/* Sleek smoked dark-editor glass panes (IDE + PR Review) in both Light & Dark */
+.landing-c34 .landing-smoked-ide {
+  position: relative;
+  background: linear-gradient(156deg, #131d1a 0%, #0d1513 58%, #0a100e 100%);
+  border: 1px solid rgba(15, 28, 24, 0.24);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 2px 6px rgba(15, 23, 42, 0.08),
+    0 20px 44px -18px rgba(8, 22, 18, 0.38);
+}
+
+.dark .landing-c34 .landing-smoked-ide {
+  background: linear-gradient(156deg, #0b1210 0%, #090f0d 60%, #070c0a 100%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 20px 46px -18px rgba(0, 0, 0, 0.72);
+}
+
+.landing-c34 .landing-smoked-ide::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    136deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(167, 243, 208, 0.025) 26%,
+    transparent 54%
+  );
+}
+
+/* Focal Practice Prism — Apple Liquid-Glass backdrop-filter: blur(18px) saturate(1.45) */
+.landing-c34 .landing-prism-jewel {
+  position: relative;
+  background: linear-gradient(
+    156deg,
+    rgba(255, 255, 255, 0.96) 0%,
+    rgba(240, 253, 248, 0.92) 54%,
+    rgba(218, 248, 235, 0.9) 100%
+  );
+  backdrop-filter: blur(18px) saturate(1.45);
+  -webkit-backdrop-filter: blur(18px) saturate(1.45);
+  border: 1px solid rgba(22, 130, 99, 0.28);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 1),
+    inset 0 -1px 0 rgba(22, 130, 99, 0.12),
+    0 18px 46px -16px rgba(22, 130, 99, 0.28),
+    0 4px 12px -4px rgba(15, 28, 24, 0.08);
+}
+
+.dark .landing-c34 .landing-prism-jewel {
+  background: linear-gradient(
+    156deg,
+    rgba(22, 40, 34, 0.9) 0%,
+    rgba(18, 32, 27, 0.86) 56%,
+    rgba(13, 25, 21, 0.9) 100%
+  );
+  border: 1px solid rgba(76, 224, 179, 0.3);
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(76, 224, 179, 0.14),
+    0 22px 54px -14px rgba(16, 128, 97, 0.36),
+    0 0 64px -18px rgba(76, 224, 179, 0.28);
+}
+
+/* Crisp luminous anchor dot */
+.landing-c34 .landing-anchor-dot {
+  background: #168263;
+  box-shadow:
+    0 0 0 2.5px rgba(53, 184, 143, 0.28),
+    0 0 10px 1.5px rgba(53, 184, 143, 0.65);
+}
+
+.dark .landing-c34 .landing-anchor-dot {
+  background: #f0fdf8;
+  box-shadow:
+    0 0 0 2.5px rgba(101, 213, 165, 0.34),
+    0 0 12px 2px rgba(101, 213, 165, 0.8);
+}
+
+/* Highlighted active code line */
+.landing-c34 .landing-code-line-locked {
+  background: linear-gradient(
+    90deg,
+    rgba(53, 184, 143, 0.22) 0%,
+    rgba(53, 184, 143, 0.13) 78%,
+    rgba(101, 213, 165, 0.18) 100%
+  );
+  border: 1px solid rgba(101, 213, 165, 0.42);
+  box-shadow:
+    inset 2.5px 0 0 #65d5a5,
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+/* Pure CSS SVG Twin-Beam Draw-In + Native animateMotion Pearl Fade-In */
+.landing-c34 .landing-beam-draw {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  opacity: 0;
+  transition:
+    stroke-dashoffset 0.85s cubic-bezier(0.22, 0.61, 0.36, 1) 0.1s,
+    opacity 0.28s ease 0.06s;
+}
+
+.landing-c34 .landing-review-canvas[data-active="true"] .landing-beam-draw {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+
+@keyframes landing-pearl-appear {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.landing-c34 .landing-photon-pearl {
+  opacity: 0;
+  animation: landing-pearl-appear 0.4s ease forwards 0.65s;
+}
+
+/* ==========================================================================
+   CHAPTER 04 — Team Layered Knowledge Inside Unified Stage (Light + Dark)
+   ========================================================================== */
+
+/* Vivid breathing emerald atmospheric aura behind the 3 layered cards */
+.landing-c34 .landing-team-aura {
+  background:
+    radial-gradient(
+      52% 58% at 30% 48%,
+      rgba(72, 208, 160, 0.28) 0%,
+      rgba(53, 184, 143, 0.12) 40%,
+      rgba(101, 213, 165, 0.04) 64%,
+      transparent 78%
+    ),
+    radial-gradient(40% 38% at 14% 22%, rgba(101, 213, 165, 0.2) 0%, transparent 68%);
+}
+
+.dark .landing-c34 .landing-team-aura {
+  background:
+    radial-gradient(
+      52% 58% at 30% 48%,
+      rgba(53, 184, 143, 0.22) 0%,
+      rgba(22, 130, 99, 0.09) 42%,
+      transparent 76%
+    ),
+    radial-gradient(40% 38% at 14% 22%, rgba(76, 224, 179, 0.14) 0%, transparent 68%);
+}
+
+.landing-c34 .landing-repo-canvas[data-active="true"] .landing-team-aura {
+  animation: landing-ambient-breathe 5.8s ease-in-out infinite;
+}
+
+/* 3 Main Layered Glass Cards — Apple Liquid-Glass backdrop-filter: blur(16px) saturate(1.35) */
+.landing-c34 .landing-flat-glass {
+  position: relative;
+  backdrop-filter: blur(16px) saturate(1.35);
+  -webkit-backdrop-filter: blur(16px) saturate(1.35);
+}
+
+.landing-c34 .landing-flat-glass::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    132deg,
+    rgba(255, 255, 255, 0.78) 0%,
+    rgba(255, 255, 255, 0.18) 32%,
+    transparent 62%
+  );
+}
+
+.dark .landing-c34 .landing-flat-glass::before {
+  background: linear-gradient(
+    132deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(101, 213, 165, 0.03) 34%,
+    transparent 64%
+  );
+}
+
+.landing-c34 .landing-flat-glass-emerald {
+  background: linear-gradient(
+    148deg,
+    rgba(255, 255, 255, 0.92) 0%,
+    rgba(239, 252, 246, 0.86) 60%,
+    rgba(222, 249, 237, 0.82) 100%
+  );
+  border: 1px solid rgba(22, 130, 99, 0.28);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 1),
+    0 2px 5px rgba(15, 23, 42, 0.03),
+    0 18px 38px -14px rgba(22, 130, 99, 0.18);
+}
+
+.dark .landing-c34 .landing-flat-glass-emerald {
+  background:
+    linear-gradient(148deg, rgba(22, 130, 99, 0.22) 0%, rgba(22, 130, 99, 0.14) 100%),
+    rgba(16, 28, 24, 0.88);
+  border: 1px solid rgba(53, 184, 143, 0.38);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 18px 38px -16px rgba(0, 0, 0, 0.55);
+}
+
+.landing-c34 .landing-flat-glass-pearl {
+  background: rgba(255, 255, 255, 0.82);
+  border: 1px solid rgba(15, 23, 42, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 14px 30px -14px rgba(15, 23, 42, 0.09);
+}
+
+.dark .landing-c34 .landing-flat-glass-pearl {
+  background: rgba(18, 28, 24, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    0 14px 32px -16px rgba(0, 0, 0, 0.52);
+}
+
+.landing-c34 .landing-flat-glass-base {
+  background: rgba(255, 255, 255, 0.76);
+  border: 1px solid rgba(15, 23, 42, 0.085);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 12px 26px -14px rgba(15, 23, 42, 0.08);
+}
+
+.dark .landing-c34 .landing-flat-glass-base {
+  background: rgba(16, 25, 21, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.095);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 12px 28px -16px rgba(0, 0, 0, 0.48);
+}
+
+/* Ch04 3-branch SVG tree entry draw-in (zero JS RAF, zero feGaussianBlur) */
+.landing-c34 .landing-tree-rail-draw {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  opacity: 0;
+  transition:
+    stroke-dashoffset 0.7s cubic-bezier(0.22, 0.61, 0.36, 1) 0.08s,
+    opacity 0.25s ease 0.05s;
+}
+
+.landing-c34 .landing-repo-canvas[data-active="true"] .landing-tree-rail-draw {
+  stroke-dashoffset: 0;
+  opacity: 1;
+}
+
+/* Live-sync emerald ping pulse ring beside Sarah & Alex avatars */
+@keyframes landing-live-ping {
+  0% {
+    transform: scale(1);
+    opacity: 0.75;
+  }
+  75%,
+  100% {
+    transform: scale(2.5);
+    opacity: 0;
+  }
+}
+
+.landing-c34 .landing-live-ping-ring {
+  opacity: 0;
+  will-change: transform, opacity;
+}
+
+.landing-c34 .landing-repo-canvas[data-active="true"] .landing-live-ping-ring {
+  animation: landing-live-ping 2.2s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+/* Sleek flat smoked-glass Continuous Eval & Evolution Card (Light + Dark) */
+.landing-c34 .landing-console-dark {
+  position: relative;
+  background:
+    radial-gradient(82% 62% at 15% 0%, rgba(53, 184, 143, 0.16) 0%, transparent 56%),
+    linear-gradient(164deg, #121917 0%, #0a0f0e 100%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    0 18px 44px -18px rgba(8, 20, 16, 0.38);
+}
+
+.dark .landing-c34 .landing-console-dark {
+  background:
+    radial-gradient(82% 62% at 15% 0%, rgba(53, 184, 143, 0.15) 0%, transparent 56%), #080d0b;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 20px 48px -18px rgba(0, 0, 0, 0.65);
+}
+
+.landing-c34 .landing-metric-tile {
+  background: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.06) 0%,
+    rgba(255, 255, 255, 0.025) 100%
+  );
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Luminous glass highlight sweep across the 94% and 1 Edit metric progress bars */
+@keyframes landing-bar-sweep {
+  0% {
+    transform: translateX(-130%);
+  }
+  100% {
+    transform: translateX(340%);
+  }
+}
+
+.landing-c34 .landing-metric-sweep {
+  opacity: 0;
+  will-change: transform;
+}
+
+.landing-c34 .landing-repo-canvas[data-active="true"] .landing-metric-sweep {
+  opacity: 1;
+  animation: landing-bar-sweep 2.8s cubic-bezier(0.4, 0, 0.2, 1) infinite 0.9s;
+}
+
+.landing-c34 .landing-repo-canvas[data-active="true"] .landing-metric-sweep-delay {
+  animation-delay: 1.45s;
+}

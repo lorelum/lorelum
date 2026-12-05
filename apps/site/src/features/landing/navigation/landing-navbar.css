@@ -121,3 +121,41 @@
 .dark .landing-navbar__github-stars {
   border-left-color: color-mix(in oklab, currentColor 60%, transparent);
 }
+
+/* Explicit light-mode scope for the light-first landing surface even when
+   `<html class="dark">` is active from Docs/Blog preferences. */
+.landing-navbar--light {
+  --color-fd-background: #ffffff;
+  --color-fd-foreground: #14171a;
+  --color-fd-muted-foreground: #5f6770;
+  --color-fd-primary: #168263;
+  --color-fd-border: rgba(15, 23, 42, 0.08);
+  --site-link: #137c65;
+  color-scheme: light;
+}
+
+.landing-navbar--light .landing-navbar__surface,
+.dark .landing-navbar--light .landing-navbar__surface {
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(12px) saturate(1.12);
+  box-shadow:
+    inset 0 0 0 1px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 0.9);
+}
+
+.landing-navbar--light .landing-navbar__panel--detached {
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 12px 32px -8px rgba(15, 23, 42, 0.1);
+}
+
+.dark .landing-navbar--light .landing-navbar__link[aria-current="page"] {
+  background: rgba(22, 130, 99, 0.09);
+  color: #137c65;
+}
+
+.dark .landing-navbar--light .landing-navbar__link:hover,
+.dark .landing-navbar--light .landing-navbar__github-link:hover {
+  background: rgba(22, 130, 99, 0.09);
+  color: #137c65;
+}

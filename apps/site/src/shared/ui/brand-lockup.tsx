@@ -1,7 +1,28 @@
 import { appName } from "@/shared/brand/config";
 
 /** Official Lorelum horizontal brand lockup with an explicit dark-theme variant. */
-export function BrandLockup({ suffix, className }: { suffix?: string; className?: string }) {
+export function BrandLockup({
+  suffix,
+  className,
+  forceTone,
+}: {
+  suffix?: string;
+  className?: string;
+  forceTone?: "light" | "dark";
+}) {
+  const lightClass =
+    forceTone === "light"
+      ? "block h-5 w-auto shrink-0"
+      : forceTone === "dark"
+        ? "hidden h-5 w-auto shrink-0"
+        : "block h-5 w-auto shrink-0 dark:hidden";
+  const darkClass =
+    forceTone === "dark"
+      ? "block h-5 w-auto shrink-0"
+      : forceTone === "light"
+        ? "hidden h-5 w-auto shrink-0"
+        : "hidden h-5 w-auto shrink-0 dark:block";
+
   return (
     <span className={`inline-flex items-center gap-2 leading-none ${className ?? ""}`}>
       <span className="sr-only">{appName}</span>
@@ -11,7 +32,7 @@ export function BrandLockup({ suffix, className }: { suffix?: string; className?
         aria-hidden="true"
         width={403.32}
         height={96}
-        className="block h-5 w-auto shrink-0 dark:hidden"
+        className={lightClass}
       />
       <img
         src="/brand/lorelum-horizontal-dark.svg"
@@ -19,7 +40,7 @@ export function BrandLockup({ suffix, className }: { suffix?: string; className?
         aria-hidden="true"
         width={403.32}
         height={96}
-        className="hidden h-5 w-auto shrink-0 dark:block"
+        className={darkClass}
       />
       {suffix ? (
         <span className="font-mono text-[11px] font-medium uppercase tracking-[0.14em] text-fd-muted-foreground">

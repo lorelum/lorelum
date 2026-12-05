@@ -32,15 +32,15 @@ export interface LandingMeta {
  *  the default language's entry via `getLandingMeta`. */
 const landingMeta: Record<string, LandingMeta> = {
   en: {
-    title: "Lorelum — the right Practice for the right task and moment",
+    title: "Lorelum — One Knowledge Layer. Every Coding Agent.",
     description:
-      "Lorelum is a local retrieval layer for engineering knowledge. Install Knowledge Packs and let your agent retrieve Practices for the current task and decision.",
+      "Retrieve the right engineering Practice at the exact moment of decision. Replace bloated AGENTS.md files, colliding knowledge Skills, and disconnected code-review tools.",
     ogLocale: "en_US",
   },
   zh: {
-    title: "Lorelum —— 在正确的任务、正确的时刻，提供正确的工程 Practice",
+    title: "Lorelum —— 一套工程知识层，让每个 Agent 在决策瞬间做对",
     description:
-      "Lorelum 是工程知识的本地检索层。安装 Knowledge Pack，让 Agent 围绕当前任务和判断检索相关 Practice，并按适用条件应用指导。",
+      "在做出决定的那一刻按需检索对的工程 Practice。告别膨胀的静态规则、冲突难查的知识型 Skill 与割裂的评审工具，原生支持 7 大编码 Agent。",
     ogLocale: "zh_CN",
   },
 };

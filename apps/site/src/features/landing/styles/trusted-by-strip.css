@@ -1,0 +1,29 @@
+/* Pure GPU-composited infinite horizontal company marquee (zero JS RAF, zero overflow). */
+
+.landing-trusted-viewport {
+  position: relative;
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 9%, #000 91%, transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0%, #000 9%, #000 91%, transparent 100%);
+}
+
+.landing-trusted-track {
+  display: flex;
+  width: max-content;
+  align-items: center;
+  will-change: transform;
+  animation: landingTrustedMarquee 36s linear infinite;
+}
+
+.landing-trusted-viewport:hover .landing-trusted-track {
+  animation-play-state: paused;
+}
+
+@keyframes landingTrustedMarquee {
+  0% {
+    transform: translate3d(0, 0, 0);
+  }
+  100% {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
