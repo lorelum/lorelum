@@ -30,7 +30,8 @@ export const Route = createFileRoute("/blog/")({
     indexLoader({
       data: { lang: i18n.defaultLanguage, category: deps.category, sort: deps.sort, q: deps.q },
     }),
-  head: () => blogIndexHead(i18n.defaultLanguage),
+  head: ({ match }) =>
+    blogIndexHead(i18n.defaultLanguage, { hasSearchQuery: Boolean(match.search.q) }),
 });
 
 const indexLoader = createServerFn({ method: "GET" })

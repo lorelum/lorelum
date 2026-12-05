@@ -11,10 +11,34 @@ export function getRootHead() {
     ],
     links: [
       { rel: "stylesheet", href: appCss },
+      { rel: "icon", href: "/favicon.ico", sizes: "48x48" },
       {
         rel: "icon",
         type: "image/svg+xml",
         href: "/brand/lorelum-icon.svg",
+      },
+      {
+        rel: "icon",
+        type: "image/png",
+        sizes: "192x192",
+        href: "/icon-192.png",
+      },
+      {
+        rel: "apple-touch-icon",
+        sizes: "180x180",
+        href: "/apple-touch-icon.png",
+      },
+      {
+        rel: "alternate",
+        type: "application/rss+xml",
+        title: "Lorelum Blog (English)",
+        href: "/rss.xml",
+      },
+      {
+        rel: "alternate",
+        type: "application/rss+xml",
+        title: "Lorelum 博客 (中文)",
+        href: "/zh/rss.xml",
       },
       { rel: "preconnect", href: "https://fonts.googleapis.com" },
       {

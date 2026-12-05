@@ -9,6 +9,9 @@ function CompanyLogoItem({ company }: { readonly company: TrustedCompanyItem }) 
         src={company.logoSrc}
         alt={company.textLabel ? "" : company.name}
         aria-hidden={company.textLabel ? true : undefined}
+        height={company.opticalHeight}
+        loading="lazy"
+        decoding="async"
         draggable={false}
         style={{ height: `${company.opticalHeight}px` }}
         className="w-auto max-w-[148px] shrink-0 select-none object-contain"

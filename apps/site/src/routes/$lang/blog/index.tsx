@@ -32,7 +32,10 @@ export const Route = createFileRoute("/$lang/blog/")({
       data: { lang: params.lang, category: deps.category, sort: deps.sort, q: deps.q },
     });
   },
-  head: ({ params }) => blogIndexHead(params.lang),
+  head: ({ params, match }) =>
+    isSupportedBlogLocale(params.lang)
+      ? blogIndexHead(params.lang, { hasSearchQuery: Boolean(match.search.q) })
+      : { meta: [], links: [], scripts: [] },
 });
 
 const indexLoader = createServerFn({ method: "GET" })

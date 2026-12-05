@@ -174,9 +174,14 @@ function RotatingAgentSlot({
             className="relative z-10 inline-flex items-center justify-center gap-[0.18em] whitespace-nowrap"
           >
             {item.hostId === null ? (
-              <LorelumMark variant="gradient" className="size-[0.66em] shrink-0" />
+              <LorelumMark variant="gradient" loading="eager" className="size-[0.66em] shrink-0" />
             ) : (
-              <AgentIcon hostId={item.hostId} flat className="size-[0.68em] shrink-0" />
+              <AgentIcon
+                hostId={item.hostId}
+                flat
+                loading="eager"
+                className="size-[0.68em] shrink-0"
+              />
             )}
             <span
               className={`py-[0.08em] text-[0.86em] font-semibold leading-[1.15] tracking-[-0.03em] ${item.textClass}`}
@@ -587,7 +592,7 @@ export function HeroSection() {
               {/* Locked Top Header Row with Official 45° Gradient LorelumMark */}
               <div className="relative z-10 flex h-5 items-center justify-between gap-3">
                 <div className="inline-flex items-center gap-2 text-[12px] font-medium text-[#A7F3D0]">
-                  <LorelumMark variant="gradient" className="size-4 shrink-0" />
+                  <LorelumMark variant="gradient" loading="eager" className="size-4 shrink-0" />
                   <span>{hero.queryHeaderLabel}</span>
                 </div>
 
@@ -768,6 +773,7 @@ export function HeroSection() {
                   <div key={host.id} className="group flex flex-col items-center">
                     <AgentIcon
                       hostId={host.id}
+                      loading="eager"
                       className="size-10 transition-transform duration-200 group-hover:-translate-y-1 sm:size-11"
                     />
                     <span className="mt-2 whitespace-nowrap text-[10.5px] font-medium leading-none tracking-[-0.025em] text-[#3B4752] dark:text-[#C4D3CC] xl:text-[11px]">

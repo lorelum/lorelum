@@ -4,7 +4,11 @@ import { i18n } from "@/shared/i18n/config";
 import { AppProviders } from "./providers";
 
 export function RootDocument({ children }: { children: ReactNode }) {
-  const { lang = i18n.defaultLanguage } = useParams({ strict: false });
+  const { lang: rawLang } = useParams({ strict: false });
+  const lang =
+    rawLang && (i18n.languages as readonly string[]).includes(rawLang)
+      ? rawLang
+      : i18n.defaultLanguage;
 
   return (
     <html lang={lang} suppressHydrationWarning>
