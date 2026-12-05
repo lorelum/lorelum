@@ -6,7 +6,8 @@ import {
   type JsonSchema,
   type JsonValue,
 } from "./output/protocol.js";
-import { renderHelpText, renderVersionText } from "./output/presentation.js";
+import { commandUsageLine, positionalSyntax } from "./command-path.js";
+import { renderVersionText } from "./output/presentation.js";
 import type { TextRenderer } from "./output/render.js";
 import type { LogEmitter, TraceId } from "@lorelum/log";
 import {
@@ -77,6 +78,24 @@ export interface CommandOption {
   }>;
   readonly defaultValue?: string;
   readonly values?: readonly string[];
+  /** Compact invocation hint shown only in Help and generated docs, never in `describe --json`. */
+  readonly helpHint?: string;
+}
+
+export interface CommandExample {
+  /** Optional stable ID referenced by root Help navigation so examples are declared once. */
+  readonly id?: string;
+  /** Arguments after the command path, shell-escaped when rendered. */
+  readonly args: readonly string[];
+}
+
+export interface CommandHelp {
+  /** Short invocation notes keyed by positional argument name. */
+  readonly argumentNotes?: Readonly<Record<string, string>>;
+  /** Concise constraints or prerequisites shown in leaf Help and generated docs. */
+  readonly notes?: readonly string[];
+  /** Minimal copy-pasteable invocation examples for this command. */
+  readonly examples?: readonly CommandExample[];
 }
 
 export interface PositionalArgument {
@@ -100,6 +119,8 @@ export interface CommandDefinition {
   readonly errorCodes: readonly string[];
   /** Must contain framework exits 0 and 2; domain commands may additionally declare 1. */
   readonly exitCodes: readonly number[];
+  /** Static presentation metadata for Help and docs; excluded from `describe --json`. */
+  readonly help?: CommandHelp;
   readonly handler: CommandHandler;
 }
 
@@ -167,7 +188,7 @@ const globalOptions: readonly CommandOption[] = [
   {
     longFlag: "--help",
     shortFlag: "-h",
-    description: "Return machine-readable command capabilities.",
+    description: "Show command help (add --json for machine metadata).",
     optionRequired: false,
     behavior: "help",
     scope: "global",
@@ -347,6 +368,14 @@ const discoveryCommandDefinition = {
   resultSchema: discoveryResultSchema,
   errorCodes: frameworkErrorCodes,
   exitCodes: [0, 2],
+  help: {
+    argumentNotes: {
+      command:
+        "Dotted capability ID such as pack.list; omit to inspect every public command contract.",
+    },
+    notes: ["Pass --json for machine discovery; run lore describe --json to list all command IDs."],
+    examples: [{ args: ["pack.list", "--json"] }, { args: ["--json"] }],
+  },
   handler: (invocation) => ({
     data: requireCommandDescription(invocation.describeCommand, invocation.positionals[0]),
   }),
@@ -358,12 +387,34 @@ export const rootCommand = snapshotCommandDefinition({
   summary: "Engineering knowledge tooling for AI coding agents.",
   positionals: [],
   options: globalOptions,
-  textRenderer: renderHelpText,
   resultSchema: rootCapabilitySchema,
   errorCodes: frameworkErrorCodes,
   exitCodes: [0, 2],
   handler: (invocation) => ({ data: requireCommandDescription(invocation.describeCommand) }),
 });
+
+/**
+ * Ordinary commands that actually consume `--store-root` via `resolveInvocationStorageRoot`.
+ * Runtime parsing still accepts `--store-root` globally for compatibility, while Help only
+ * advertises it on commands whose behavior depends on the selected Store.
+ */
+export const storeRootHelpCommands: ReadonlySet<string> = new Set([
+  "pack.install",
+  "pack.list",
+  "pack.outdated",
+  "pack.update",
+  "pack.remove",
+  "pack.migrate",
+  "query",
+  "get",
+  "index.status",
+  "index.build",
+  "index.rebuild",
+  "context.status",
+]);
+
+/** Tracks arrays already validated and deeply frozen by `snapshotCommandDefinitions`. */
+const validatedRegistrySnapshots = new WeakSet<readonly CommandDefinition[]>();
 
 // Commands in one CLI invocation share the same cheap LocalStore facade and
 // default root. Individual operations still open their selected root per call.
@@ -463,7 +514,7 @@ export function positionalValues(
 export function requireCommandDescription(describe: DescribeCommand, command?: string): JsonValue {
   const description = describe(command);
   if (description === undefined)
-    throw invalidInvocationError("Unknown command. Run lore describe --help to list commands.");
+    throw invalidInvocationError("Unknown command. Run lore describe --json to list commands.");
   return description;
 }
 
@@ -476,6 +527,24 @@ interface CommandOptionDescription {
   readonly response?: Readonly<{ command: string; resultSchema: JsonSchema }>;
   readonly defaultValue?: string;
   readonly values?: readonly string[];
+  /** Compact invocation hint shown only in Help and generated docs, never in `describe --json`. */
+  readonly helpHint?: string;
+}
+
+export interface CommandExample {
+  /** Optional stable ID referenced by root Help navigation so examples are declared once. */
+  readonly id?: string;
+  /** Arguments after the command path, shell-escaped when rendered. */
+  readonly args: readonly string[];
+}
+
+export interface CommandHelp {
+  /** Short invocation notes keyed by positional argument name. */
+  readonly argumentNotes?: Readonly<Record<string, string>>;
+  /** Concise constraints or prerequisites shown in leaf Help and generated docs. */
+  readonly notes?: readonly string[];
+  /** Minimal copy-pasteable invocation examples for this command. */
+  readonly examples?: readonly CommandExample[];
 }
 
 type CommandDescription = Omit<CommandDefinition, "handler" | "options"> & {
@@ -528,8 +597,11 @@ function materializeCommandDefinition(
 export function snapshotCommandDefinitions(
   definitions: readonly CommandDefinition[],
 ): readonly CommandDefinition[] {
+  if (validatedRegistrySnapshots.has(definitions)) return definitions;
   assertRegistryMetadata(definitions);
-  return Object.freeze(definitions.map(snapshotCommandDefinition));
+  const frozen = Object.freeze(definitions.map(snapshotCommandDefinition));
+  validatedRegistrySnapshots.add(frozen);
+  return frozen;
 }
 
 export function commandOptionKey(option: CommandOption): string {
@@ -591,9 +663,31 @@ function snapshotCommandDefinition(definition: CommandDefinition): CommandDefini
       ),
     ),
     ...(definition.textRenderer === undefined ? {} : { textRenderer: definition.textRenderer }),
+    ...(definition.help === undefined ? {} : { help: freezeCommandHelp(definition.help) }),
     resultSchema: deepFreeze(structuredClone(definition.resultSchema)),
     errorCodes: Object.freeze([...definition.errorCodes]),
     exitCodes: Object.freeze([...definition.exitCodes]),
+  });
+}
+
+function freezeCommandHelp(help: CommandHelp): CommandHelp {
+  return Object.freeze({
+    ...(help.argumentNotes === undefined
+      ? {}
+      : { argumentNotes: Object.freeze({ ...help.argumentNotes }) }),
+    ...(help.notes === undefined ? {} : { notes: Object.freeze([...help.notes]) }),
+    ...(help.examples === undefined
+      ? {}
+      : {
+          examples: Object.freeze(
+            help.examples.map((example) =>
+              Object.freeze({
+                ...(example.id === undefined ? {} : { id: example.id }),
+                args: Object.freeze([...example.args]),
+              }),
+            ),
+          ),
+        }),
   });
 }
 
@@ -739,7 +833,7 @@ function assertRegistryMetadata(definitions: readonly CommandDefinition[]): void
   }
 }
 
-function commandOptionFlags(option: CommandOption): string[] {
+export function commandOptionFlags(option: CommandOption): readonly string[] {
   return option.shortFlag === undefined ? [option.longFlag] : [option.shortFlag, option.longFlag];
 }
 
@@ -753,13 +847,9 @@ function deepFreeze<T>(value: T): T {
 }
 
 export function positionalDeclaration(positional: PositionalArgument): string {
-  const name = positional.name + (positional.variadic ? "..." : "");
-  return positional.required ? `<${name}>` : `[${name}]`;
+  return positionalSyntax(positional);
 }
 
 function commandUsage(definition: CommandDefinition): string {
-  return [
-    definition.name.replaceAll(".", " "),
-    ...definition.positionals.map(positionalDeclaration),
-  ].join(" ");
+  return commandUsageLine(definition.name, definition.positionals);
 }

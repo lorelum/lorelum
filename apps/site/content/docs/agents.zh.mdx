@@ -45,6 +45,7 @@ lore get <practice-id>
 - **已知精确 Practice ID**：若 Pack Catalog、已读提示或用户已提供适用的精确 ID，直接运行 `lore get <practice-id>`（该次读取跳过 `lore query` 与 `lore pack list --details`）。
 - **未知 ID**：用自然语言运行 `lore query`（写清现状、要做的判断与关键约束），应用前务必用 `lore get <practice-id>` 读完整正文。
 - **输出格式**：直接阅读默认文本（`--verbose` 看全字段，`--json` 仅用于程序解析或协议排查），不要解析文本排版。
+- **命令语法**：已写明的命令直接执行，不要先查 `--help`。仅当任务需要未列出的命令或参数时，运行最窄的 `lore <command> --help`。
 - **`resource:` 链接**：按 `lore get` 返回的对应 Store source 的 `packRoot` 解析；修改 `assets/` 前先拷入工作区，仅在获授权时运行 `scripts/`。
 - **准备态与报错**：不要在首次 `lore query` 前预检状态，不要静默降级 `--mode keyword`。
 
@@ -55,4 +56,4 @@ lore get <practice-id>
 | 空结果（退出码 `0`） | 确认已安装相关 Pack（`lore pack list --details`），若遗漏关键上下文可实质改写查询一次。 |
 | 阻塞性失败（退出码 `2`） | 用报错中的 `diagnostics.traceId` 运行 `lore logs --trace-id <id>`，并按[故障排查](./troubleshooting)处理。 |
 
-自动化脚本查精确 schema 请用 `lore describe <command> --json`（见 [CLI 参考](./cli)）。
+自动化脚本查精确 schema 请用 `lore describe <command> --json`（纯 Markdown 参考：[CLI 参考](./cli.md) · [全部命令与参数速查](./reference/commands.md)）。

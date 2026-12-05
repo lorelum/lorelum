@@ -6,6 +6,7 @@ import {
   commandRegistry,
   describeCommand,
   snapshotCommandDefinitions,
+  storeRootHelpCommands,
   type CommandDefinition,
 } from "./registry.js";
 import { CliError, cliErrorCodes, frameworkErrorCodes } from "./runtime/errors.js";
@@ -756,4 +757,40 @@ test("registers parent and nested commands from dotted command names", async () 
     command: "describe",
     data: { name: "config.path", usage: "config path" },
   });
+});
+
+test("reuses already-validated registry snapshots in O(1) without trusting unvalidated frozen arrays", () => {
+  expect(snapshotCommandDefinitions(commandRegistry)).toBe(commandRegistry);
+
+  const customSnapshot = snapshotCommandDefinitions([...commandRegistry, futureCommand]);
+  expect(snapshotCommandDefinitions(customSnapshot)).toBe(customSnapshot);
+
+  const externallyFrozenInvalid = Object.freeze([
+    Object.freeze({
+      ...futureCommand,
+      name: "Invalid Name",
+    }),
+  ]);
+  expect(() => snapshotCommandDefinitions(externallyFrozenInvalid)).toThrow(
+    'Command name "Invalid Name" must be a dotted kebab-case id.',
+  );
+});
+
+test("keeps Help metadata out of describe JSON and validates Store-root Help targets", () => {
+  const queryDescription = describeCommand("query") as Record<string, unknown>;
+  expect(queryDescription.help).toBeUndefined();
+  const options = queryDescription.options as Array<Record<string, unknown>>;
+  for (const option of options) {
+    expect(option.helpHint).toBeUndefined();
+  }
+
+  const registeredNames = new Set(commandRegistry.map((definition) => definition.name));
+  for (const commandName of storeRootHelpCommands) {
+    expect(registeredNames.has(commandName)).toBe(true);
+  }
+  expect(storeRootHelpCommands.has("query")).toBe(true);
+  expect(storeRootHelpCommands.has("pack.install")).toBe(true);
+  expect(storeRootHelpCommands.has("backend.start")).toBe(false);
+  expect(storeRootHelpCommands.has("model.status")).toBe(false);
+  expect(storeRootHelpCommands.has("logs")).toBe(false);
 });

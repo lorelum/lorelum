@@ -450,6 +450,15 @@ export function createInstallCommand(services: InstallCommandServices): CommandD
     resultSchema: installResultSchema,
     errorCodes: installErrorCodes,
     exitCodes: [0, 2],
+    help: {
+      notes: [
+        "Provide either <pack[@version]> (optionally with --registry) or --path <directory>, not both.",
+      ],
+      examples: [
+        { id: "root-install", args: ["agentic-coding"] },
+        { args: ["--path", "./my-pack"] },
+      ],
+    },
     async handler(invocation) {
       try {
         const directory = optionString(invocation.options, "path");

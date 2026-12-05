@@ -2,7 +2,9 @@
 
 import { hasDaemonLaunchEnvironment } from "@lorelum/backend/config";
 import { sessionRefSchema } from "@lorelum/backend/client";
+import { commandHelpInvocation, commandShellPath } from "./command-path.js";
 import { createProgram, type CliRuntime } from "./create-program.js";
+import { writeHelpResponse } from "./help/render.js";
 import {
   createHookEndpoint,
   hookStartEvents,
@@ -12,18 +14,18 @@ import {
 import { runHook } from "./hook/runner.js";
 import type { TextInput } from "./hook/types.js";
 import { resolveOutputFormat } from "./output/format-selection.js";
-import { renderHelpText } from "./output/presentation.js";
 import { renderResult, type OutputFormat } from "./output/render.js";
 import type { OutputWriter } from "./output/protocol.js";
 import {
   commandRegistry,
-  describeCommand,
+  discoveryCommandName,
   rootCommand,
   snapshotCommandDefinitions,
   type CommandDefinition,
   type KnownCommand,
 } from "./registry.js";
-import { toVisibleCliError } from "./runtime/errors.js";
+import { invalidInvocationError, toVisibleCliError } from "./runtime/errors.js";
+import type { LogLevel } from "./runtime/logger.js";
 import { configurationFailureFrom } from "./runtime/config-failure.js";
 import { createProcessLogRuntime } from "./log/runtime.js";
 import { createTraceId, noopEmitter, type TraceId } from "@lorelum/log";
@@ -117,88 +119,75 @@ export async function run(arguments_: string[], options: RunOptions = {}): Promi
     invocationId,
   });
   try {
-    const definitions = snapshotCommandDefinitions(options.registry ?? commandRegistry);
+    const definitions =
+      options.registry === undefined
+        ? commandRegistry
+        : snapshotCommandDefinitions(options.registry);
     const selection = resolveOutputFormat(arguments_, definitions);
     if (selection.definition !== rootCommand || selection.response !== undefined) {
       command = selection.commandName as KnownCommand | "unknown";
+    } else if (selection.helpTarget?.kind === "group" && selection.canShortCircuitHelp) {
+      command = discoveryCommandName;
     }
     outputFormat = selection.format;
     visibleErrorCodes = selection.definition?.errorCodes ?? rootCommand.errorCodes;
-    if (
-      selection.helpRequested &&
-      selection.helpCanBypassArgumentValidation &&
-      selection.response === undefined &&
-      selection.definition !== undefined
-    ) {
-      const data = describeCommand(selection.definition.name, definitions);
-      if (data === undefined) throw new Error("Selected command description is missing.");
-      renderResult(stdout, outputFormat, {
-        kind: "success",
-        command: "describe",
-        data,
-        textRenderer: renderHelpText,
-        diagnostics: { traceId },
-      });
-      diagnostics.emit({
-        time: new Date().toISOString(),
-        level: "info",
-        component: "cli",
-        event: "cli.command.completed",
-        traceId,
-        invocationId,
-        command,
-        durationMs: Date.now() - startedAt,
-        exitCode: 0,
-      });
-      await processRuntime?.flush();
-      return 0;
+    if (selection.groupJsonRequested && selection.helpTarget?.kind === "group") {
+      throw invalidInvocationError(
+        `lore ${commandShellPath(selection.helpTarget.prefix)} is a command group with no JSON contract. Run ${commandHelpInvocation(selection.helpTarget.prefix)} to list subcommands, or lore describe --json for all commands.`,
+      );
     }
-    const program = createProgram(
-      runtime,
-      stdout,
-      {
-        selectCommand(definition) {
-          command = definition.name as KnownCommand;
-          visibleErrorCodes = definition.errorCodes;
+    if (selection.canShortCircuitHelp && selection.helpTarget !== undefined) {
+      if (selection.logLevel !== undefined) runtime.logger.setLevel(selection.logLevel as LogLevel);
+      if (selection.helpTarget.kind === "group") command = discoveryCommandName;
+      writeHelpResponse(stdout, outputFormat, selection.helpTarget, definitions, traceId);
+    } else {
+      const program = createProgram(
+        runtime,
+        stdout,
+        {
+          selectCommand(definition) {
+            command = definition.name as KnownCommand;
+            visibleErrorCodes = definition.errorCodes;
+          },
+          setExitCode(exitCode) {
+            commandExitCode = exitCode;
+          },
+          async updateNotice(name, format, commandOptions) {
+            if (!agentUpdateCommands.has(name)) return undefined;
+            // Use the parsed option so keyword never enters the automatic sidecar.
+            if (name === "query" && commandOptions.mode === "keyword") return undefined;
+            const environment = options.environment ?? process.env;
+            const session = sessionRefSchema.safeParse({
+              hostKey: environment.LORELUM_HOST_KEY,
+              sessionId: environment.LORELUM_HOST_SESSION_ID,
+            });
+            if (!session.success) return undefined;
+            return (
+              options.autoUpdate ??
+              createAutoUpdateService(
+                runtime.readConfig === undefined ? {} : { readConfig: runtime.readConfig },
+              )
+            ).poll(format === "text");
+          },
         },
-        setExitCode(exitCode) {
-          commandExitCode = exitCode;
-        },
-        async updateNotice(name, format, commandOptions) {
-          if (!agentUpdateCommands.has(name)) return undefined;
-          // Use the parsed option so keyword never enters the automatic sidecar.
-          if (name === "query" && commandOptions.mode === "keyword") return undefined;
-          const environment = options.environment ?? process.env;
-          const session = sessionRefSchema.safeParse({
-            hostKey: environment.LORELUM_HOST_KEY,
-            sessionId: environment.LORELUM_HOST_SESSION_ID,
-          });
-          if (!session.success) return undefined;
-          return (
-            options.autoUpdate ??
-            createAutoUpdateService(
-              runtime.readConfig === undefined ? {} : { readConfig: runtime.readConfig },
-            )
-          ).poll(format === "text");
-        },
-      },
-      definitions,
-      outputFormat,
-      traceId,
-    );
-    // Omp pipes its approved literal through stdin so the Windows .cmd shim
-    // sees only fixed arguments. Parse the text as one positional, even when
-    // it begins with a CLI option. Ordinary query/get never consume stdin.
-    const boundLookup =
-      (command === "query" || command === "get") &&
-      arguments_.at(-3) === command &&
-      arguments_.at(-2) === "--json" &&
-      arguments_.at(-1) === "--omp-reminder-stdin" &&
-      !!(options.environment ?? process.env).PI_TOOL_CALL_ID;
-    const argv = boundLookup
-      ? [...arguments_.slice(0, -1), "--", await (options.stdin ?? standardInput).text()]
-      : arguments_;
-    await program.parseAsync(argv, { from: "user" });
+        definitions,
+        outputFormat,
+        traceId,
+      );
+      // Omp pipes its approved literal through stdin so the Windows .cmd shim
+      // sees only fixed arguments. Parse the text as one positional, even when
+      // it begins with a CLI option. Ordinary query/get never consume stdin.
+      const boundLookup =
+        (command === "query" || command === "get") &&
+        arguments_.at(-3) === command &&
+        arguments_.at(-2) === "--json" &&
+        arguments_.at(-1) === "--omp-reminder-stdin" &&
+        !!(options.environment ?? process.env).PI_TOOL_CALL_ID;
+      const argv = boundLookup
+        ? [...arguments_.slice(0, -1), "--", await (options.stdin ?? standardInput).text()]
+        : arguments_;
+      await program.parseAsync(argv, { from: "user" });
+    }
     diagnostics.emit({
       time: new Date().toISOString(),
       level: "info",

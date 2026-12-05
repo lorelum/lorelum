@@ -77,6 +77,14 @@ export function createGetCommand(services: GetCommandServices): CommandDefinitio
       cliErrorCodes.storeRecoveryRequired,
     ],
     exitCodes: [0, 2],
+    help: {
+      examples: [
+        {
+          id: "root-get",
+          args: ["agentic-coding.delivery.lead-with-engineering-conclusion"],
+        },
+      ],
+    },
     async handler(invocation) {
       if (invocation.options.verbose !== undefined && invocation.options.verbose !== true)
         throw invalidInvocationError("--verbose is a flag and takes no value.");
