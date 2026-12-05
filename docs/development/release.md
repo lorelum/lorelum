@@ -53,7 +53,11 @@ Do not restore whole files containing other edits. Repeated targets leave files 
 
 Before the version-preparation PR is ready for review, take the **complete commit range from the previous published version tag to the proposed release commit**. Read every commit subject and body, including merge, fixup, documentation, test, and CI commits; inspect the associated PR descriptions, linked Issues, and relevant verification or benchmark records. Account for every commit in the review, even when several commits belong to one user-facing change or a maintainer-only fixup does not deserve its own note. Recheck the range if the candidate commit moves before running the Release workflow.
 
-Write [`scripts/release/release-notes.md`](../../scripts/release/release-notes.md) as a reader-facing summary of that evidence, not a list of `feat` commits or a copy of the Git log. Cover the categories that actually changed:
+Write [`scripts/release/release-notes.md`](../../scripts/release/release-notes.md) as a scannable, reader-facing summary of that evidence—not a list of `feat` commits, a copy of the Git log, or dense OpenSpec/review prose. Follow the same user-facing tone as `apps/site/AGENTS.md` (short paragraphs, bullets or tables, full product names for AI agents, and concrete commands without internal implementation trivia or repetitive defensive disclaimers).
+
+Start every release note right at the top with a short, copy-pasteable coding-agent upgrade prompt pointing to `https://github.com/lorelum/lorelum/releases/tag/__RELEASE_TAG__` and `https://lorelum.com/en/docs/agents.md`, instructing the agent to follow the `Upgrading` steps, handle required Backend restarts safely with `--if-idle`, and ask before running optional migrations or changing user config.
+
+Cover the categories that actually changed:
 
 - New capabilities, with host-specific availability where it differs.
 - Changes to existing behavior, such as defaults or text output.
