@@ -6,6 +6,8 @@ interface AgentIconProps {
   readonly className?: string;
   /** Render with a lighter contact shadow for compact inline surfaces (e.g. Hero rotator pill). */
   readonly flat?: boolean;
+  /** Image loading strategy; defaults to "lazy" to avoid unnecessary below-the-fold SSR preloads. */
+  readonly loading?: "eager" | "lazy";
 }
 
 interface AgentIconMeta {
@@ -63,7 +65,12 @@ const AGENT_ICON_META: Record<AgentHostId, AgentIconMeta> = {
   },
 };
 
-export function AgentIcon({ hostId, className = "size-11", flat = false }: AgentIconProps) {
+export function AgentIcon({
+  hostId,
+  className = "size-11",
+  flat = false,
+  loading = "lazy",
+}: AgentIconProps) {
   const meta = AGENT_ICON_META[hostId];
   const shadowClass = flat
     ? "shadow-[0_1px_2px_rgba(15,23,42,0.12)]"
@@ -79,6 +86,8 @@ export function AgentIcon({ hostId, className = "size-11", flat = false }: Agent
         aria-hidden="true"
         width={64}
         height={64}
+        loading={loading}
+        decoding="async"
         draggable={false}
         className={meta.imgClass}
       />
@@ -99,9 +108,11 @@ const LORELUM_MARK_SRC: Record<LorelumMarkVariant, string> = {
 export function LorelumMark({
   className = "size-6",
   variant = "green",
+  loading = "lazy",
 }: {
   readonly className?: string;
   readonly variant?: LorelumMarkVariant;
+  readonly loading?: "eager" | "lazy";
 }) {
   return (
     <img
@@ -110,6 +121,8 @@ export function LorelumMark({
       aria-hidden="true"
       width={64}
       height={64}
+      loading={loading}
+      decoding="async"
       draggable={false}
       className={`${className} object-contain`}
     />
