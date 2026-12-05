@@ -32,7 +32,7 @@ interface CollaboratorPinProps {
   readonly pointerDirection: "down-left" | "up-left";
 }
 
-/** Figma/Linear-grade editorial collaborator presence pill with 22px external dart cursor. */
+/** Figma/Linear-grade editorial collaborator presence pill with bold 26px high-contrast dart cursor. */
 function CollaboratorPin({
   name,
   action,
@@ -44,23 +44,30 @@ function CollaboratorPin({
 
   return (
     <div className="relative inline-flex">
-      {/* Crisp 22px colored vector dart cursor cleanly outside the pill's diagonal corner */}
+      {/* Bold 26px Figma-grade dart cursor: crisp saturated body & dark-tinted edge in Light Mode
+          (never eaten away by a thick white stroke on white cards), bright crisp rim in Dark Mode. */}
       <svg
         viewBox="0 0 24 24"
         aria-hidden="true"
-        className={`pointer-events-none absolute z-30 size-[22px] drop-shadow-[0_3px_6px_rgba(15,23,42,0.22)] ${
-          isDownLeft ? "-bottom-4 -left-5 -scale-y-100" : "-top-4 -left-5"
+        className={`pointer-events-none absolute z-30 size-[26px] ${
+          isDownLeft ? "-bottom-5 -left-6 -scale-y-100" : "-top-5 -left-6"
+        } ${
+          isPrimary
+            ? "drop-shadow-[0_4px_8px_rgba(14,116,84,0.34)] dark:drop-shadow-[0_4px_10px_rgba(52,211,153,0.42)]"
+            : "drop-shadow-[0_4px_8px_rgba(37,99,235,0.34)] dark:drop-shadow-[0_4px_10px_rgba(96,165,250,0.42)]"
         }`}
       >
         <path
-          d="M 4 3 L 20.5 9.8 L 13 12.6 L 9.8 20.5 Z"
+          d="M 3.2 2.4 L 21.4 9.6 L 13.5 13.5 L 9.6 21.4 Z"
           className={
-            isPrimary ? "fill-[#16A37A] dark:fill-[#35B88F]" : "fill-[#3B82F6] dark:fill-[#60A5FA]"
+            isPrimary
+              ? "fill-[#10966F] stroke-[#0A5E46]/35 dark:fill-[#34D399] dark:stroke-white/85"
+              : "fill-[#2563EB] stroke-[#1E3A8A]/35 dark:fill-[#60A5FA] dark:stroke-white/85"
           }
-          stroke="#ffffff"
-          strokeWidth="2.2"
+          strokeWidth="1.15"
           strokeLinejoin="round"
         />
+        <path d="M 5.4 4.4 L 18.2 9.5 L 12.6 12.1 Z" fill="#ffffff" fillOpacity="0.22" />
       </svg>
 
       <div
@@ -80,13 +87,21 @@ function CollaboratorPin({
             decoding="async"
             className="relative z-10 size-7 rounded-full object-cover ring-1 ring-slate-900/[0.06] dark:ring-white/15"
           />
-          {/* Live-sync emerald ping pulse indicator on avatar rim */}
+          {/* Color-matched live-sync ping pulse indicator on avatar rim */}
           <span
             aria-hidden="true"
             className="absolute -top-0.5 -right-0.5 z-20 flex size-2.5 items-center justify-center"
           >
-            <span className="landing-live-ping-ring absolute inset-0 rounded-full bg-[#35b88f]" />
-            <span className="relative size-2 rounded-full border border-white bg-[#168263] dark:border-[#131F1A] dark:bg-[#4CE0B3]" />
+            <span
+              className={`landing-live-ping-ring absolute inset-0 rounded-full ${
+                isPrimary ? "bg-[#35b88f]" : "bg-[#3B82F6] dark:bg-[#60A5FA]"
+              }`}
+            />
+            <span
+              className={`relative size-2 rounded-full border border-white dark:border-[#131F1A] ${
+                isPrimary ? "bg-[#168263] dark:bg-[#4CE0B3]" : "bg-[#2563EB] dark:bg-[#60A5FA]"
+              }`}
+            />
           </span>
         </div>
 

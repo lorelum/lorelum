@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentType,
+  type PointerEvent,
+} from "react";
 import { Link } from "@tanstack/react-router";
 import {
   AlertTriangle,
@@ -364,6 +372,20 @@ export function HeroSection() {
     }
   };
 
+  const handleStagePointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    el.style.setProperty("--hx", `${(event.clientX - rect.left).toFixed(1)}px`);
+    el.style.setProperty("--hy", `${(event.clientY - rect.top).toFixed(1)}px`);
+    el.style.setProperty("--hg", "1");
+  }, []);
+
+  const handleStagePointerLeave = useCallback(() => {
+    stageRef.current?.style.setProperty("--hg", "0");
+  }, []);
+
   return (
     <section
       ref={sectionRef}
@@ -461,8 +483,12 @@ export function HeroSection() {
       {/* Centerpiece Flagship Flat 2.5D Apple Liquid-Glass Stage */}
       <div
         ref={stageRef}
+        onPointerMove={handleStagePointerMove}
+        onPointerLeave={handleStagePointerLeave}
         className="lh-optical-stage mx-auto mt-7 w-full overflow-hidden rounded-[30px] px-5 py-7 sm:px-7 lg:mt-8 lg:px-8 lg:py-8"
       >
+        <div aria-hidden="true" className="lh-stage-cursor-glow" />
+
         {/* Living 2-Layer Diagonal Emerald Wash + Layered Glowing SVG Fibers & Photon Orbs */}
         <HeroCanvas
           points={canvasPoints}

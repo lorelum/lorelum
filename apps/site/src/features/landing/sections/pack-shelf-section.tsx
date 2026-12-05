@@ -62,7 +62,7 @@ function FlatGlassArtifactCard({ variant, className = "", children }: FlatGlassA
       onPointerLeave={handlePointerLeave}
       className={`landing-pf-card ${surfaceClass} group relative flex flex-col justify-between overflow-hidden rounded-[26px] ${className}`}
     >
-      <div aria-hidden="true" className="landing-pf-card-sheen z-20" />
+      <div aria-hidden="true" className="landing-pf-card-sheen z-[1]" />
       <div aria-hidden="true" className="landing-pf-card-fresnel z-20" />
       {children}
     </article>
@@ -646,18 +646,14 @@ export function PackShelfSection() {
                   variant="obsidian"
                   className="h-full p-6 text-white lg:row-span-2"
                 >
-                  {/* Silky Flat Architectural Emerald Glass Light Panes */}
+                  {/* Seamless Soft Volumetric Emerald Glass Caustic Glow (Zero hard vertical seam) */}
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-0"
                     style={{
                       background:
-                        "linear-gradient(90deg, rgba(255,255,255,0.03) 0%, transparent 18%, rgba(53,184,143,0.07) 48%, rgba(255,255,255,0.05) 48.3%, transparent 64%, rgba(122,230,186,0.11) 100%)",
+                        "radial-gradient(85% 58% at 78% 12%, rgba(92, 224, 174, 0.16) 0%, rgba(34, 160, 122, 0.06) 45%, transparent 76%), radial-gradient(64% 48% at 14% 88%, rgba(53, 184, 143, 0.12) 0%, transparent 72%)",
                     }}
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-y-0 left-[48%] w-px bg-gradient-to-b from-emerald-200/20 via-emerald-300/10 to-transparent"
                   />
 
                   {/* Top Official Brand Badge Row (Official white reverse Lorelum mark) */}
@@ -682,7 +678,7 @@ export function PackShelfSection() {
                       <h3 className="font-mono text-[22px] font-semibold leading-tight tracking-[-0.025em] text-white">
                         {item.name}
                       </h3>
-                      <p className="mt-1.5 line-clamp-2 text-[13.5px] leading-relaxed text-emerald-50/75">
+                      <p className="mt-1.5 text-[13.5px] leading-relaxed text-emerald-50/78">
                         {item.tagline}
                       </p>
                     </div>
