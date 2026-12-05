@@ -37,6 +37,20 @@ lore --version
 
 ## 更新 Lorelum
 
+### 让编码 Agent 自动升级
+
+想一次性升级 CLI 和当前宿主集成，最省事的方式是把下面这段提示复制给你的编码 Agent：
+
+```text
+请先查看 Lorelum 最新版本的 release notes（https://github.com/lorelum/lorelum/releases）以及 https://lorelum.com/zh/docs/agents.md，然后按 Upgrading 步骤帮我把本地 Lorelum 升级到最新版本：
+1. 更新 `lore` CLI，如需切换协议则用 `--if-idle` 安全重启 Backend。
+2. 更新我当前宿主的 Lorelum 集成：更新对应官方插件；如果当前宿主新增了官方插件而我之前装的是通用 `lorelum` Skill，帮我迁移到官方插件；如果没有官方插件，则更新通用 Skill。
+3. 执行可选迁移、删除自定义配置或修改我的配置文件前，先向我确认。
+4. 完成后，简要总结你做了哪些更新、哪些新变化真正影响我当前环境，以及还有哪些需要我手动完成的步骤（例如新开会话或授权宿主 Hook）。
+```
+
+### 手动检查新版
+
 只读检查是否有新版（不会改动任何文件）：
 
 ```sh
