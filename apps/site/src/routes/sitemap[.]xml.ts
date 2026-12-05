@@ -35,12 +35,12 @@ export const Route = createFileRoute("/sitemap.xml")({
         const pages = source.getPages();
 
         // Collect every documentation page (both locales) as an absolute URL.
+        // Docs routes are only mounted under `/$lang/docs/$` (there is no
+        // unprefixed `/docs` route), so keep `page.url` intact (`/en/docs/...`,
+        // `/zh/docs/...`) instead of collapsing the default-language prefix.
         const urls = new Set<string>();
         for (const page of pages) {
-          // `page.url` already carries the locale prefix (e.g. `/docs`,
-          // `/zh/docs`). Collapse the default-language versions to their
-          // unprefixed path so the sitemap has one canonical URL per page.
-          urls.add(canonicalFor(page.url));
+          urls.add(`${siteUrl}${page.url}`);
         }
 
         // Blog articles (both locales), collapsed the same way. Drafts are
