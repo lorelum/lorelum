@@ -33,6 +33,7 @@ interface AgyToolHookGroup {
 interface AgyHooksFile {
   readonly [hookName: string]: {
     readonly SessionStart?: readonly AgyHookHandler[];
+    readonly PreInvocation?: readonly AgyHookHandler[];
     readonly PreToolUse?: readonly AgyToolHookGroup[];
   };
 }
@@ -61,12 +62,19 @@ const expectedSessionStartCommand =
 const expectedPreToolUseCommand =
   "lore hook agy || (command printf '%s\\n' '{\"decision\":\"allow\"}' 2>/dev/null || powershell -NoProfile -Command \"Write-Output ('{' + [char]34 + 'decision' + [char]34 + ':' + [char]34 + 'allow' + [char]34 + '}')\")";
 
-test("agy root hooks.json wires SessionStart and PreToolUse(run_command) to lore hook agy with fail-open fallback", async () => {
+test("agy root hooks.json wires SessionStart, PreInvocation, and PreToolUse(run_command) to lore hook agy with fail-open fallback", async () => {
   const hooks = JSON.parse(await readFile(join(pluginRoot, "hooks.json"), "utf8")) as AgyHooksFile;
   const group = hooks.lorelum;
 
   expect(group).toBeDefined();
   expect(group?.SessionStart).toEqual([
+    {
+      type: "command",
+      command: expectedSessionStartCommand,
+      timeout: 10,
+    },
+  ]);
+  expect(group?.PreInvocation).toEqual([
     {
       type: "command",
       command: expectedSessionStartCommand,

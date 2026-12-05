@@ -31,14 +31,13 @@ icon: Bot
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | Skill 与 CLI `get` / `query` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | 主会话自动注入 Pack Catalog | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ |
-| 将成功 `lore get` 关联到会话 | ✓ | ✓ | △ | ✓ | ✓ | ✓ | ✓ |
+| 将成功 `lore get` 关联到会话 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | 向新子 Agent 提供已读候选 | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | 向子 Agent 提供 Pack Catalog（可选） | ✗ | △ | △ | ✗ | ✗ | ✗ | ✗ |
-| compact 后刷新主会话已读候选 | ✓ | ✓ | ✗ | ✓ | ✗ | ✓ | ✗ |
+| compact 后刷新主会话已读候选 | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
 
 </div>
 
-- **Antigravity 会话已读记录（`△`）**：支持 macOS/Linux（Windows 跳过命令改写，`lore query`/`get` 照常可用）。
 - **Cursor Catalog（`△`）**：Cursor 的启动 Hook 异步执行，首轮可能尚不可见；看不到 Catalog 且需要发现 Pack 时，Skill 会自动列一次本地 Pack（已知精确 ID 直读时会跳过）。
 - **子 Agent Pack Catalog（`△`）**：在 Oh-My-Pi 和 Antigravity 中，子 Agent 默认只收主会话的已读候选、不收 Pack Catalog。如需同时注入目录元数据，在[配置](./configuration#子-agent-pack-目录)中设 `agent.subagentPackCatalog: true`。
 - **Oh-My-Pi todo 提醒**：在 Oh-My-Pi 中可在 todo 步骤写 `[query: 具体问题]` 或 `[get: 精确.practice.id]`，用独立的 Bash 命令 `lore query "..." --todo P1` / `lore get <id> --todo P2` 执行，不再适用时运行 `lore reminder dismiss P2`。

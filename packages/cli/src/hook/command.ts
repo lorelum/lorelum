@@ -17,6 +17,7 @@ import { createCatalogReader } from "./services/catalog.js";
 import { createShellAssociator } from "./services/shell-association.js";
 import { createReadHintReader } from "./services/read-hints.js";
 import { createAgyEndpoint } from "./hosts/agy.js";
+import { createAgyCompactTracker, type AgyCompactTracker } from "./hosts/agy-compact-cursor.js";
 import { createCodexEndpoint } from "./hosts/codex.js";
 import { createClaudeEndpoint } from "./hosts/claude.js";
 import { createCursorEndpoint } from "./hosts/cursor.js";
@@ -35,6 +36,7 @@ export interface HookServiceOverrides {
   readonly agentHookSettings?: () => Promise<AgentHookSettings>;
   readonly subagentPackCatalog?: () => Promise<boolean>;
   readonly autoUpdate?: AutoUpdatePoller;
+  readonly agyCompactTracker?: AgyCompactTracker;
   readonly platform?: NodeJS.Platform;
 }
 
@@ -138,6 +140,9 @@ export function createHookEndpoint(
     ...createReadHintReader(hints),
     autoUpdate: overrides.autoUpdate ?? createAutoUpdateService(),
     isSubagentCatalogEnabled: overrides.subagentPackCatalog ?? loadSubagentPackCatalogSetting,
+    ...(host === "agy"
+      ? { compactTracker: overrides.agyCompactTracker ?? createAgyCompactTracker() }
+      : {}),
   };
   return endpointFactories[host](services, overrides.platform ?? process.platform, log);
 }

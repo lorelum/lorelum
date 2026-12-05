@@ -123,6 +123,13 @@ export async function ensureSessionDirectory(
 ): Promise<string> {
   const directory = sessions.sessionDirectory(session);
   const hostDirectory = resolve(directory, "..");
+  if (
+    (await checkDirectory(directory)) &&
+    (await checkDirectory(hostDirectory)) &&
+    (await checkDirectory(sessions.sessionsDirectory))
+  ) {
+    return directory;
+  }
   await checkDirectory(sessions.sessionsDirectory, true);
   await checkDirectory(hostDirectory, true);
   await checkDirectory(directory, true);
@@ -135,9 +142,9 @@ export async function existingSessionDirectory(
   session: SessionRef,
 ): Promise<string | undefined> {
   const directory = sessions.sessionDirectory(session);
-  const hostDirectory = resolve(directory, "..");
-  if (!(await checkDirectory(sessions.sessionsDirectory))) return undefined;
-  if (!(await checkDirectory(hostDirectory))) return undefined;
   if (!(await checkDirectory(directory))) return undefined;
+  const hostDirectory = resolve(directory, "..");
+  if (!(await checkDirectory(hostDirectory))) return undefined;
+  if (!(await checkDirectory(sessions.sessionsDirectory))) return undefined;
   return directory;
 }

@@ -7,6 +7,13 @@
         "timeout": 10
       }
     ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "lore hook agy || (command printf '%s\\n' '{}' 2>/dev/null || powershell -NoProfile -Command \"Write-Output '{}'\")",
+        "timeout": 10
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "run_command",

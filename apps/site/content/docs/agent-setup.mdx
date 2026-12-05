@@ -31,14 +31,13 @@ Every official Plugin uses the same Lorelum Skill alongside your installed `lore
 | --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
 | Skill and CLI `get` / `query` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Main Pack Catalog injection | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ |
-| Session read recording | ✓ | ✓ | △ | ✓ | ✓ | ✓ | ✓ |
+| Session read recording | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Subagent read-candidate hints | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
 | Subagent Pack Catalog (opt-in) | ✗ | △ | △ | ✗ | ✗ | ✗ | ✗ |
-| Refresh Main read candidates after compact | ✓ | ✓ | ✗ | ✓ | ✗ | ✓ | ✗ |
+| Refresh Main read candidates after compact | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
 
 </div>
 
-- **Antigravity session read recording (`△`):** Supported on macOS/Linux (Windows skips command rewriting while keeping `lore query`/`get` working).
 - **Cursor Catalog (`△`):** Cursor runs `sessionStart` asynchronously, so the first turn may not see the Catalog yet; when absent and guidance discovery is needed, the Skill lists installed Packs once (skipped for known exact-ID reads).
 - **Subagent Pack Catalog (`△`):** In Oh-My-Pi and Antigravity, subagents receive originating-Main read hints by default and no Pack Catalog. Set `agent.subagentPackCatalog: true` in [Configuration](./configuration#subagent-pack-catalog) to also inject Pack routing metadata.
 - **Oh-My-Pi todo reminders:** In Oh-My-Pi, mark deferred lookups on a todo step as `[query: specific question]` or `[get: exact.practice.id]`, run them as a standalone Bash command with `--todo P1`, or cancel with `lore reminder dismiss P2`.

@@ -7,12 +7,20 @@ import type {
   ReadHintReader,
   ShellAssociator,
 } from "../types.js";
-import { readCatalogWithUpdateNotice } from "../services/catalog.js";
+import { readCatalogWithReadHints, readCatalogWithUpdateNotice } from "../services/catalog.js";
+import type { AgyCompactTracker } from "./agy-compact-cursor.js";
 
 interface AgySessionStartInput {
   readonly hookEventName: "SessionStart";
   readonly conversationId?: unknown;
   readonly rootConversationId?: unknown;
+}
+
+interface AgyPreInvocationInput {
+  readonly hookEventName: "PreInvocation";
+  readonly conversationId?: unknown;
+  readonly rootConversationId?: unknown;
+  readonly transcriptPath?: unknown;
 }
 
 interface AgyPreToolUseInput {
@@ -21,7 +29,7 @@ interface AgyPreToolUseInput {
   readonly toolCall?: unknown;
 }
 
-type AgyInput = AgySessionStartInput | AgyPreToolUseInput;
+type AgyInput = AgySessionStartInput | AgyPreInvocationInput | AgyPreToolUseInput;
 
 interface AgySystemMessageStep {
   readonly systemMessage: {
@@ -57,24 +65,35 @@ function systemMessageStep(text: string): AgySystemMessageStep {
 }
 
 /**
- * Antigravity native camelCase Hook ABI (`SessionStart` and `PreToolUse`).
+ * Antigravity native camelCase Hook ABI (`SessionStart`, `PreInvocation`, and `PreToolUse`).
  *
  * PreToolUse MUST always return `{ decision: "allow" }` on no-op or degraded
  * paths because Antigravity denies a tool call when PreToolUse returns `{}`.
  */
 export function createAgyEndpoint(
   services: CatalogReader & { readonly autoUpdate: AutoUpdatePoller } & ShellAssociator &
-    ReadHintReader & { readonly isSubagentCatalogEnabled: () => Promise<boolean> },
+    ReadHintReader & {
+      readonly isSubagentCatalogEnabled: () => Promise<boolean>;
+      readonly compactTracker?: AgyCompactTracker | undefined;
+    },
   platform: NodeJS.Platform,
   log?: Logger,
 ): HookEndpoint {
+  function isSubagentConversation(input: {
+    readonly conversationId?: unknown;
+    readonly rootConversationId?: unknown;
+  }): boolean {
+    return (
+      typeof input.rootConversationId === "string" &&
+      input.rootConversationId.length > 0 &&
+      input.rootConversationId !== input.conversationId
+    );
+  }
+
   async function respond(input: AgyInput): Promise<AgyResponse> {
     switch (input.hookEventName) {
       case "SessionStart": {
-        const isSubagent =
-          typeof input.rootConversationId === "string" &&
-          input.rootConversationId.length > 0 &&
-          input.rootConversationId !== input.conversationId;
+        const isSubagent = isSubagentConversation(input);
 
         if (!isSubagent) {
           const mainSession = sessionRefSchema.safeParse({
@@ -122,6 +141,31 @@ export function createAgyEndpoint(
         return steps.length === 0 ? {} : { injectSteps: steps };
       }
 
+      case "PreInvocation": {
+        if (
+          isSubagentConversation(input) ||
+          services.compactTracker === undefined ||
+          typeof input.transcriptPath !== "string" ||
+          input.transcriptPath.length === 0
+        ) {
+          return {};
+        }
+        const mainSession = sessionRefSchema.safeParse({
+          hostKey: "agy",
+          sessionId: input.conversationId,
+        });
+        if (!mainSession.success) {
+          return {};
+        }
+        const check = await services.compactTracker.check(mainSession.data, input.transcriptPath);
+        if (!check.needsRecovery || check.nextCursor === undefined) {
+          return {};
+        }
+        const context = await readCatalogWithReadHints(services, mainSession.data);
+        await services.compactTracker.commit(mainSession.data, check.nextCursor);
+        return { injectSteps: [systemMessageStep(context)] };
+      }
+
       case "PreToolUse": {
         const toolCall = input.toolCall;
         if (!isRecord(toolCall) || toolCall.name !== "run_command") {
@@ -163,7 +207,10 @@ export function createAgyEndpoint(
       return response;
     },
     fallback(payload) {
-      if (isRecord(payload) && payload.hookEventName === "SessionStart") {
+      if (
+        isRecord(payload) &&
+        (payload.hookEventName === "SessionStart" || payload.hookEventName === "PreInvocation")
+      ) {
         return {};
       }
       return { decision: "allow" };

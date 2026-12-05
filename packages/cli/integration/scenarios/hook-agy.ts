@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import type { InstalledPacksFixture } from "../fixtures/installed-packs.js";
@@ -84,6 +84,113 @@ export async function verifyAgyHookScenario(
   } else {
     assert.equal("overwrite" in preToolResponse, false);
   }
+
+  const transcriptPath = join(workingDirectory, "agy-transcript.jsonl");
+  await writeFile(
+    transcriptPath,
+    `${JSON.stringify({ step_index: 0, type: "USER_INPUT", content: "hello" })}\n`,
+    "utf8",
+  );
+  const preInvNoCompact = await runAgyHook(
+    compiledBinary,
+    fixture.storageRoot,
+    {
+      hookEventName: "PreInvocation",
+      conversationId: "main-session",
+      rootConversationId: "main-session",
+      transcriptPath,
+    },
+    environment,
+  );
+  assert.equal(preInvNoCompact.exitCode, 0);
+  assert.equal(preInvNoCompact.stderr, "");
+  assert.equal(preInvNoCompact.stdout, "{}\n");
+  const cursorPath = join(
+    isolatedHome,
+    ".lorelum",
+    "sessions",
+    "agy",
+    "main-session",
+    "compact-cursor.json",
+  );
+  await assert.rejects(stat(cursorPath));
+
+  await appendFile(
+    transcriptPath,
+    `${JSON.stringify({ step_index: 12, type: "CHECKPOINT", content: "summary" })}\n`,
+    "utf8",
+  );
+  const preInvSubagent = await runAgyHook(
+    compiledBinary,
+    fixture.storageRoot,
+    {
+      hookEventName: "PreInvocation",
+      conversationId: "sub-session",
+      rootConversationId: "main-session",
+      transcriptPath,
+    },
+    environment,
+  );
+  assert.equal(preInvSubagent.exitCode, 0);
+  assert.equal(preInvSubagent.stderr, "");
+  assert.equal(preInvSubagent.stdout, "{}\n");
+
+  const preInvRecover = await runAgyHook(
+    compiledBinary,
+    fixture.storageRoot,
+    {
+      hookEventName: "PreInvocation",
+      conversationId: "main-session",
+      rootConversationId: "main-session",
+      transcriptPath,
+    },
+    environment,
+  );
+  assert.equal(preInvRecover.exitCode, 0);
+  assert.equal(preInvRecover.stderr, "");
+  const recoverResponse = parseSingleResponse(preInvRecover.stdout);
+  assert(Array.isArray(recoverResponse.injectSteps));
+  assert.equal(recoverResponse.injectSteps.length, 1);
+  const recoverStep = recoverResponse.injectSteps[0];
+  assert(isRecord(recoverStep) && isRecord(recoverStep.systemMessage));
+  assert.match(String(recoverStep.systemMessage.systemMessage), /integration-pack/);
+  await stat(cursorPath);
+
+  const preInvRepeat = await runAgyHook(
+    compiledBinary,
+    fixture.storageRoot,
+    {
+      hookEventName: "PreInvocation",
+      conversationId: "main-session",
+      rootConversationId: "main-session",
+      transcriptPath,
+    },
+    environment,
+  );
+  assert.equal(preInvRepeat.exitCode, 0);
+  assert.equal(preInvRepeat.stderr, "");
+  assert.equal(preInvRepeat.stdout, "{}\n");
+
+  await appendFile(
+    transcriptPath,
+    `${JSON.stringify({ step_index: 25, type: "CHECKPOINT", content: "summary 2" })}\n`,
+    "utf8",
+  );
+  const preInvSecondCompact = await runAgyHook(
+    compiledBinary,
+    fixture.storageRoot,
+    {
+      hookEventName: "PreInvocation",
+      conversationId: "main-session",
+      rootConversationId: "main-session",
+      transcriptPath,
+    },
+    environment,
+  );
+  assert.equal(preInvSecondCompact.exitCode, 0);
+  assert.equal(preInvSecondCompact.stderr, "");
+  const secondRecover = parseSingleResponse(preInvSecondCompact.stdout);
+  assert(Array.isArray(secondRecover.injectSteps) && secondRecover.injectSteps.length === 1);
 
   const malformed = await runAgyHook(compiledBinary, fixture.storageRoot, "{", environment);
   assert.equal(malformed.exitCode, 0);
