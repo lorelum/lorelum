@@ -52,7 +52,7 @@ const modelStatusResultSchema: JsonSchema = {
         attempt: { type: "integer" },
       },
     },
-    device: { const: modelStatusSchema.shape.device.value },
+    device: { enum: modelStatusSchema.shape.device.options },
     dimensions: { const: modelStatusSchema.shape.dimensions.value },
     error: { enum: embeddingErrorCodes },
   },

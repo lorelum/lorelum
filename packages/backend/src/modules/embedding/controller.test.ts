@@ -14,6 +14,7 @@ import { DIAGNOSTIC_LEVEL_HEADER, TRACE_ID_HEADER } from "../../protocol/constan
 import { createBackendService } from "../backend/service";
 import { createEmbeddingService } from "./service";
 import { EmbeddingError } from "./errors";
+import { EMBEDDING_MODEL } from "./model";
 import { embeddingController } from "./controller";
 import { createContentAddressedSemanticRuntimeStub } from "../query/content-addressed-semantic-runtime.test-helper";
 
@@ -303,13 +304,14 @@ test("unknown model load fields are rejected", async () => {
   );
 });
 
-test.each([{ inputs: [] }, { inputs: ["  \n"] }, { inputs: Array<string>(9).fill("text") }])(
-  "invalid embedding input is rejected at HTTP ingress: %p",
-  async ({ inputs }) => {
-    const f = fixture();
-    expect((await f.request("/embeddings", "POST", { kind: "query", inputs })).status).toBe(400);
-  },
-);
+test.each([
+  { inputs: [] },
+  { inputs: ["  \n"] },
+  { inputs: Array<string>(EMBEDDING_MODEL.maxInputs + 1).fill("text") },
+])("invalid embedding input is rejected at HTTP ingress: %p", async ({ inputs }) => {
+  const f = fixture();
+  expect((await f.request("/embeddings", "POST", { kind: "query", inputs })).status).toBe(400);
+});
 
 test("only configured preparation routes are exposed", async () => {
   const f = fixture();

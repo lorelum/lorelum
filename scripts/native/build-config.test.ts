@@ -5,19 +5,43 @@ import darwinTrusted from "../../packages/backend/src/runtime/native/embedding/d
 import linuxTrusted from "../../packages/backend/src/runtime/native/embedding/linux-x64.json";
 import win32Trusted from "../../packages/backend/src/runtime/native/embedding/win32-x64.json";
 import { stableSha256 } from "./cache-paths";
+import { EMPTY_SHA256, resolveEmbedSourceIdentity } from "./embed-source";
 import { VerifiedNativePatch } from "./source-tree";
 
 const repositoryRoot = resolve(import.meta.dir, "../..");
 
 type Target = "darwin-arm64" | "linux-x64" | "win32-x64";
 
+function targetSource(target: Target) {
+  const cfg = buildConfig.targets[target] as { engine?: string; version?: string };
+  if (cfg.engine === "lore-embed") {
+    return resolveEmbedSourceIdentity(repositoryRoot, cfg.version ?? "0.1.0");
+  }
+  return buildConfig.source;
+}
+
+function targetPatchSha256(target: Target): string {
+  const cfg = buildConfig.targets[target] as { engine?: string };
+  return cfg.engine === "lore-embed" ? EMPTY_SHA256 : buildConfig.patch.sha256;
+}
+
 function expandedCmakeFlags(target: Target): readonly string[] {
-  return buildConfig.targets[target].cmakeFlags.map((flag) =>
+  const cfg = buildConfig.targets[target] as {
+    engine?: string;
+    version?: string;
+    cmakeFlags: readonly string[];
+  };
+  const isEmbed = cfg.engine === "lore-embed";
+  const src = targetSource(target);
+  return cfg.cmakeFlags.map((flag) =>
     flag
       .replace("@BUILD_NUMBER@", buildConfig.source.tag.slice(1))
+      .replace("@EMBED_VERSION@", cfg.version ?? "0.1.0")
       .replace(
         "@BUILD_COMMIT@",
-        `${buildConfig.source.commit.slice(0, 8)}-lorelum.${buildConfig.patch.sha256.slice(0, 8)}`,
+        isEmbed
+          ? src.commit.slice(0, 12)
+          : `${buildConfig.source.commit.slice(0, 8)}-lorelum.${buildConfig.patch.sha256.slice(0, 8)}`,
       ),
   );
 }
@@ -26,8 +50,8 @@ function expandedCmakeFlags(target: Target): readonly string[] {
 function recipeIdentity(target: Target): string {
   return stableSha256({
     schemaVersion: buildConfig.schemaVersion,
-    source: buildConfig.source,
-    patchSha256: buildConfig.patch.sha256,
+    source: targetSource(target),
+    patchSha256: targetPatchSha256(target),
     cmakeFlags: expandedCmakeFlags(target),
     model: buildConfig.model,
   });

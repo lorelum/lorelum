@@ -49,7 +49,7 @@ export async function verifyNativeEmbeddingResources(
     readonly developmentDirectory?: string;
     readonly diagnostics?: LogEmitter;
   } = {},
-): Promise<Pick<PreparedEmbeddingResources, "executable" | "buildIdentity">> {
+): Promise<Pick<PreparedEmbeddingResources, "executable" | "buildIdentity" | "protocol">> {
   const diagnostics = options.diagnostics ?? noopEmitter;
   const artifact = resolveEmbeddingNativeArtifact(process.platform, process.arch);
   if (artifact === undefined) throw new EmbeddingError("embedding.native-resource-invalid");
@@ -116,6 +116,7 @@ export async function verifyNativeEmbeddingResources(
     return {
       executable: join(directory, actual.executable),
       buildIdentity: actual.buildIdentity,
+      protocol: actual.source.tag.startsWith("lore-embed") ? "stdio-pipe" : "llama-http",
     };
   } catch (error) {
     if (signal.aborted) throw new EmbeddingError("embedding.deadline-exceeded");
