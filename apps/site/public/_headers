@@ -1,15 +1,52 @@
 # Production Cloudflare Workers Static Assets can serve prerendered HTML and
 # Markdown without a charset parameter (`text/html`, `text/markdown`), even
 # when local `wrangler dev` includes one. Match document paths without
-# overriding MIME types for JS, CSS, image, or SVG assets.
+# overriding MIME types for JS, CSS, image, SVG, XML, or TXT assets.
 /
   Content-Type: text/html; charset=utf-8
 
+/en
+  Content-Type: text/html; charset=utf-8
+
+/zh
+  Content-Type: text/html; charset=utf-8
+
+/en/docs
+  Content-Type: text/html; charset=utf-8
+
+/en/docs/*
+  Content-Type: text/html; charset=utf-8
+
+/zh/docs
+  Content-Type: text/html; charset=utf-8
+
+/zh/docs/*
+  Content-Type: text/html; charset=utf-8
+
+/blog/:slug
+  Content-Type: text/html; charset=utf-8
+
+/en/blog/:slug
+  Content-Type: text/html; charset=utf-8
+
+/zh/blog/:slug
+  Content-Type: text/html; charset=utf-8
+
 /*/
+  ! Content-Type
   Content-Type: text/html; charset=utf-8
 
 /*.html
+  ! Content-Type
   Content-Type: text/html; charset=utf-8
 
 /*.md
+  ! Content-Type
   Content-Type: text/markdown; charset=utf-8
+  X-Robots-Tag: noindex
+
+/rss.xml
+  Content-Type: application/rss+xml; charset=utf-8
+
+/zh/rss.xml
+  Content-Type: application/rss+xml; charset=utf-8

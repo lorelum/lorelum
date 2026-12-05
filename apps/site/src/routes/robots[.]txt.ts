@@ -7,6 +7,7 @@ export const Route = createFileRoute("/robots.txt")({
       GET() {
         const body = `User-agent: *
 Allow: /
+Disallow: /api/
 
 Sitemap: ${siteUrl}/sitemap.xml
 `;

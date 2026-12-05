@@ -10,7 +10,7 @@ const page = (
   category: "benchmark" | "packs" = "benchmark",
 ) => ({
   slugs: [slug],
-  path: `content/blog/${slug}.mdx`,
+  path: locale === "en" ? `content/blog/${slug}.mdx` : `content/blog/${slug}.${locale}.mdx`,
   locale,
   url: locale === "en" ? `/blog/${slug}` : `/${locale}/blog/${slug}`,
   data: {

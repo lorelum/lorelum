@@ -535,6 +535,8 @@ export function FinaleFooterSection() {
                   alt="Lorelum"
                   width={403}
                   height={96}
+                  loading="lazy"
+                  decoding="async"
                   draggable={false}
                   className="h-6 w-auto dark:hidden"
                 />
@@ -543,6 +545,8 @@ export function FinaleFooterSection() {
                   alt="Lorelum"
                   width={403}
                   height={96}
+                  loading="lazy"
+                  decoding="async"
                   draggable={false}
                   className="hidden h-6 w-auto dark:block"
                 />
@@ -663,17 +667,23 @@ export function FinaleFooterSection() {
             <div className="relative z-10 mx-auto max-w-[1280px] px-5 sm:px-8">
               <img
                 src="/brand/lorelum-horizontal-flow-light.svg"
-                alt="Lorelum"
+                alt=""
+                aria-hidden="true"
                 width={403}
                 height={96}
+                loading="lazy"
+                decoding="async"
                 draggable={false}
                 className="mx-auto block h-auto w-full max-w-[680px] select-none opacity-92 dark:hidden"
               />
               <img
                 src="/brand/lorelum-horizontal-flow-dark.svg"
-                alt="Lorelum"
+                alt=""
+                aria-hidden="true"
                 width={403}
                 height={96}
+                loading="lazy"
+                decoding="async"
                 draggable={false}
                 className="landing-pf-colophon-wordmark mx-auto hidden h-auto w-full max-w-[680px] select-none opacity-96 dark:block"
               />

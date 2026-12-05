@@ -80,7 +80,8 @@ function CollaboratorPin({
         <div className="relative size-7 shrink-0">
           <img
             src={avatar}
-            alt={name}
+            alt=""
+            aria-hidden="true"
             width={28}
             height={28}
             loading="lazy"

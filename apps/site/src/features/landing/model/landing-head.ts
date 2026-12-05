@@ -1,5 +1,19 @@
-import { i18n } from "@/shared/i18n/config";
+import { appName } from "@/shared/brand/config";
+import { gitConfig } from "@/shared/config/git";
 import { siteUrl } from "@/shared/config/site";
+import { i18n } from "@/shared/i18n/config";
+import {
+  DEFAULT_OG_IMAGE_PATH,
+  OG_IMAGE_HEIGHT,
+  OG_IMAGE_WIDTH,
+  type HeadLink,
+  type HeadMetaEntry,
+  type JsonLdScript,
+  canonicalUrl,
+  hreflangLinks,
+  jsonLdScript,
+  ogLocaleFor,
+} from "@/shared/seo/seo";
 
 /**
  * Site-wide SEO metadata for the marketing/landing surface, keyed by locale.
@@ -50,6 +64,10 @@ export function getLandingMeta(locale: string): LandingMeta {
   return landingMeta[locale] ?? landingMeta[i18n.defaultLanguage];
 }
 
+function landingPath(locale: string): string {
+  return locale === i18n.defaultLanguage ? "/" : `/${locale}`;
+}
+
 /**
  * Build the per-language `<head>` block for the landing routes.
  *
@@ -59,35 +77,95 @@ export function getLandingMeta(locale: string): LandingMeta {
  * at the `/lang` path otherwise.
  */
 export function landingHead(lang: string): {
-  meta: Record<string, string>[];
-  links: Array<{ rel: string; href: string }>;
+  meta: HeadMetaEntry[];
+  links: HeadLink[];
+  scripts: JsonLdScript[];
 } {
-  const meta = getLandingMeta(lang);
-  const isDefault = lang === i18n.defaultLanguage;
-  const path = isDefault ? "/" : `/${lang}`;
-  const canonical = `${siteUrl}${path === "/" ? "" : path}`;
+  const resolvedLang =
+    i18n.languages.find((candidate) => candidate === lang) ?? i18n.defaultLanguage;
+  const alternateLang = i18n.languages.find((candidate) => candidate !== resolvedLang);
+  const meta = getLandingMeta(resolvedLang);
+  const canonical = canonicalUrl(landingPath(lang));
   const title = meta.title;
+  const ogTitle = meta.ogTitle ?? title;
+  const ogDescription = meta.ogDescription ?? meta.description;
+  const ogImage = canonicalUrl(DEFAULT_OG_IMAGE_PATH);
+  const repoUrl = `https://github.com/${gitConfig.user}/${gitConfig.repo}`;
+  const orgId = `${siteUrl}/#organization`;
+  const websiteId = `${siteUrl}/#website`;
+  const softwareId = `${siteUrl}/#software`;
+
+  const variants = i18n.languages.map((locale) => ({
+    lang: locale,
+    path: landingPath(locale),
+  }));
 
   return {
     meta: [
       { title },
       { name: "description", content: meta.description },
-      { property: "og:site_name", content: "Lorelum" },
+      { property: "og:site_name", content: appName },
       { property: "og:type", content: "website" },
-      { property: "og:locale", content: meta.ogLocale },
-      { property: "og:title", content: meta.ogTitle ?? title },
-      {
-        property: "og:description",
-        content: meta.ogDescription ?? meta.description,
-      },
+      { property: "og:locale", content: ogLocaleFor(resolvedLang) },
+      ...(alternateLang
+        ? [{ property: "og:locale:alternate", content: ogLocaleFor(alternateLang) }]
+        : []),
+      { property: "og:title", content: ogTitle },
+      { property: "og:description", content: ogDescription },
       { property: "og:url", content: canonical },
-      { name: "twitter:card", content: "summary" },
-      { name: "twitter:title", content: meta.ogTitle ?? title },
-      {
-        name: "twitter:description",
-        content: meta.ogDescription ?? meta.description,
-      },
+      { property: "og:image", content: ogImage },
+      { property: "og:image:width", content: OG_IMAGE_WIDTH },
+      { property: "og:image:height", content: OG_IMAGE_HEIGHT },
+      { property: "og:image:alt", content: ogTitle },
+      { name: "twitter:card", content: "summary_large_image" },
+      { name: "twitter:title", content: ogTitle },
+      { name: "twitter:description", content: ogDescription },
+      { name: "twitter:image", content: ogImage },
     ],
-    links: [{ rel: "canonical", href: canonical }],
+    links: [{ rel: "canonical", href: canonical }, ...hreflangLinks(variants, "/")],
+    scripts: [
+      jsonLdScript({
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "@id": orgId,
+            name: appName,
+            url: canonicalUrl("/"),
+            logo: canonicalUrl("/icon-192.png"),
+            sameAs: [repoUrl],
+          },
+          {
+            "@type": "WebSite",
+            "@id": websiteId,
+            name: appName,
+            url: canonical,
+            inLanguage: resolvedLang,
+            description: meta.description,
+            publisher: { "@id": orgId },
+          },
+          {
+            "@type": "SoftwareApplication",
+            "@id": softwareId,
+            name: appName,
+            applicationCategory: "DeveloperApplication",
+            operatingSystem: "macOS, Linux, Windows",
+            description: meta.description,
+            url: canonical,
+            inLanguage: resolvedLang,
+            license: "https://www.apache.org/licenses/LICENSE-2.0",
+            isAccessibleForFree: true,
+            downloadUrl: `${repoUrl}/releases`,
+            sameAs: [repoUrl],
+            offers: {
+              "@type": "Offer",
+              price: "0",
+              priceCurrency: "USD",
+            },
+            author: { "@id": orgId },
+          },
+        ],
+      }),
+    ],
   };
 }

@@ -2,6 +2,7 @@ import { createFileRoute, notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { preloadDocsPage } from "@/features/docs/content/client";
 import { DocsScreen } from "@/features/docs";
+import { docsHead } from "@/features/docs/model/docs-head";
 import { loadDocsPage } from "@/features/docs/server/load-doc-page";
 
 export const Route = createFileRoute("/$lang/docs/$")({
@@ -13,14 +14,7 @@ export const Route = createFileRoute("/$lang/docs/$")({
     await preloadDocsPage(data.path);
     return data;
   },
-  head: ({ loaderData }) => {
-    const title = loaderData ? `${loaderData.title} | Lorelum` : "Docs | Lorelum";
-    const description = loaderData?.description;
-
-    return {
-      meta: [{ title }, ...(description ? [{ name: "description", content: description }] : [])],
-    };
-  },
+  head: ({ params, loaderData }) => docsHead(params.lang, loaderData),
 });
 
 const serverLoader = createServerFn({

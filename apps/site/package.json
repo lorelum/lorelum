@@ -6,10 +6,11 @@
   "sideEffects": false,
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build",
+    "build": "vite build && bun scripts/generate-seo-assets.ts --out dist/client",
     "preview": "vite preview",
     "typecheck": "../../node_modules/.bin/tsc --noEmit",
-    "test": "bun test"
+    "test": "bun test",
+    "seo:assets": "bun scripts/generate-seo-assets.ts"
   },
   "dependencies": {
     "@fumadocs/language": "0.2.2",

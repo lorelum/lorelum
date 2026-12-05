@@ -1,3 +1,4 @@
+import { i18n } from "@/shared/i18n/config";
 import { encodeMarkdownUrl } from "../content/markdown-url";
 import { source } from "./source";
 
@@ -8,6 +9,10 @@ export interface LoadDocsPageInput {
 
 export interface DocsPageData {
   readonly path: string;
+  readonly locale: string;
+  readonly url: string;
+  readonly slugs: string[];
+  readonly alternateLocale?: string;
   readonly title: string;
   readonly description: string;
   readonly markdownUrl: string;
@@ -26,8 +31,21 @@ export async function loadDocsPage({
   const page = source.getPage(slugs, lang);
   if (!page) return undefined;
 
+  const locale = page.locale ?? lang ?? i18n.defaultLanguage;
+  const alternateLocale = i18n.languages.find((candidate) => {
+    if (candidate === locale) return false;
+    const candidatePage = source.getPage(page.slugs, candidate);
+    // Fumadocs inherits fallback-locale files when a translation is absent,
+    // keeping the same source `path`; compare paths so only real translations match.
+    return candidatePage !== undefined && candidatePage.path !== page.path;
+  });
+
   return {
     path: page.path,
+    locale,
+    url: page.url,
+    slugs: [...page.slugs],
+    ...(alternateLocale === undefined ? {} : { alternateLocale }),
     title: page.data.title,
     description: page.data.description ?? "",
     markdownUrl: encodeMarkdownUrl(page.slugs, page.locale),
