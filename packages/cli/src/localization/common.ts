@@ -13,6 +13,8 @@ export function visibleLocalizationError(error: unknown): never {
   throw new CliError(
     cliErrorCodes.localizationInvalid,
     "Localization source could not be processed.",
+    undefined,
+    { cause: error },
   );
 }
 export function mirrorPath(locale: string, path: string): string | undefined {

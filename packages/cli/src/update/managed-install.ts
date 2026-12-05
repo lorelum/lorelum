@@ -2,6 +2,8 @@ import { lstat, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve, sep, win32 } from "node:path";
 
+import { normalizeVersion } from "./version-catalog.js";
+
 export interface ManagedInstall {
   readonly entry: string;
   readonly executable: string;
@@ -86,8 +88,13 @@ export function installerEnvironment(
 }
 
 export class InstallerFailure extends Error {
-  constructor(readonly reason: "backend" | "download" | "archive" | "conflict" | "unknown") {
-    super("The bundled installer failed.");
+  constructor(
+    readonly reason: "backend" | "download" | "archive" | "conflict" | "unknown",
+    readonly exitCode?: number,
+    options?: ErrorOptions,
+  ) {
+    super("The bundled installer failed.", options);
+    this.name = "InstallerFailure";
   }
 }
 
@@ -146,7 +153,7 @@ export async function runInstaller(
     return diagnostic;
   })();
   const [diagnostic, exit] = await Promise.all([diagnosticPromise, child.exited]);
-  if (exit !== 0) throw new InstallerFailure(installerFailureReason(diagnostic));
+  if (exit !== 0) throw new InstallerFailure(installerFailureReason(diagnostic), exit);
   return true;
 }
 
@@ -158,7 +165,10 @@ export async function readEntryVersion(install: ManagedInstall): Promise<string 
   try {
     const child = Bun.spawn([install.entry, "--version"], { stdout: "pipe", stderr: "ignore" });
     const [output, exit] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-    return exit === 0 ? /^Lorelum (\S+) \(protocol \d+\)\s*$/.exec(output)?.[1] : undefined;
+    if (exit !== 0) return undefined;
+    const firstLine = output.split(/\r?\n/, 1)[0]?.trim() ?? "";
+    const match = /^Lorelum (\S+)(?: \(protocol \d+\))?$/.exec(firstLine);
+    return match?.[1] ? normalizeVersion(match[1]) : undefined;
   } catch {
     return undefined;
   }

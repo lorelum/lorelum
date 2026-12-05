@@ -1,5 +1,6 @@
 import type { StorageRoot } from "@lorelum/engine";
 import { createInterface } from "node:readline";
+import type { Logger } from "@lorelum/log";
 import type { CommandDefinition } from "../registry.js";
 import { CliError, cliErrorCodes, invalidInvocationError } from "../runtime/errors.js";
 import { resolveInvocationStorageRoot } from "../store/storage-root.js";
@@ -70,6 +71,7 @@ async function updateBatch(
   selector: string | undefined,
   named: boolean,
   interactive: boolean,
+  log?: Logger,
 ) {
   const releases = new RegistryReleases(services);
   const previews: CheckedUpdate[] = [];
@@ -98,6 +100,15 @@ async function updateBatch(
     }
     const check = previews[index] ?? (await checkUpdate(releases, target, selector, "pack.update"));
     if (check.kind === "failed") {
+      log?.warn(
+        "pack.update.item-failed",
+        {
+          pack: target.name,
+          code: check.error.code,
+          ...(check.source === undefined ? {} : { source: check.source }),
+        },
+        check.error,
+      );
       items.push(
         failedItem(
           { ...base, ...(check.source === undefined ? {} : { source: check.source }) },
@@ -161,6 +172,11 @@ async function updateBatch(
       items.push(item);
     } catch (error) {
       const visible = visiblePackError(error, "pack.update");
+      log?.warn(
+        "pack.update.item-failed",
+        { pack: target.name, code: visible.code, source: selected.label },
+        visible,
+      );
       items.push(failedItem(summary, visible));
       stopped =
         visible.code === cliErrorCodes.storeBusy ||
@@ -192,7 +208,7 @@ export function createUpdateCommand(services: InstallCommandServices): CommandDe
     resultSchema: { oneOf: [singleUpdateResultSchema, reportSchema("update")] },
     errorCodes: updateErrorCodes,
     exitCodes: [0, 1, 2],
-    async handler({ options, positionals }) {
+    async handler({ options, positionals, log }) {
       try {
         const selector = optionString(options, "registry");
         const path = optionString(options, "path");
@@ -221,7 +237,7 @@ export function createUpdateCommand(services: InstallCommandServices): CommandDe
           return { data: await mutateDirectoryPack(resolved, root, path, "update") };
         const targets = await installedTargets(resolved, root, specs);
         if (positionals.length !== 1)
-          return await updateBatch(resolved, root, targets, selector, named, interactive);
+          return await updateBatch(resolved, root, targets, selector, named, interactive, log);
         const check = await checkUpdate(
           new RegistryReleases(resolved),
           targets[0]!,
@@ -232,7 +248,12 @@ export function createUpdateCommand(services: InstallCommandServices): CommandDe
           throw new CliError(cliErrorCodes.sourceUnavailable, directoryGuidance);
         if (check.kind === "failed") {
           if (check.source === undefined) throw check.error;
-          throw new CliError(check.error.code, `${check.error.message} Registry: ${check.source}.`);
+          throw new CliError(
+            check.error.code,
+            `${check.error.message} Registry: ${check.source}.`,
+            undefined,
+            { cause: check.error },
+          );
         }
         const { selected, installed } = check;
         const data = await withRegistryRelease(resolved, selected, async (decoded, provenance) => {

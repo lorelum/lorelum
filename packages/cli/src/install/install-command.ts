@@ -56,12 +56,17 @@ import {
   syncSemanticIndexAfterInstall,
 } from "./sync-semantic-index.js";
 
+import type { Logger, TraceId } from "@lorelum/log";
+
 export interface InstallCommandServices {
   /** Core storage dependencies are supplied by the CLI composition root. */
   readonly store: Pick<LocalStore, "install" | "upgrade" | "readInstalledPackVersions">;
   readonly storageRoot: StorageRoot;
   /** Install submits derived-index synchronization after its canonical commit. */
-  readonly createIndexRuntimeClient: () => Promise<IndexRuntimeClient>;
+  readonly createIndexRuntimeClient: (
+    traceId?: TraceId,
+    debug?: boolean,
+  ) => Promise<IndexRuntimeClient>;
   readonly progressWriter?: OutputWriter;
   readonly loadSemanticSettings?: (readConfig?: ConfigReader) => Promise<SemanticRetrievalSettings>;
   /** Ancillary dependencies default to the production implementations. */
@@ -281,10 +286,12 @@ async function resolveLocalPackDirectory(directory: string): Promise<string> {
     const handle = await opendir(resolved);
     await handle.close();
     return resolved;
-  } catch {
+  } catch (error) {
     throw new CliError(
       cliErrorCodes.sourceUnavailable,
       "The local Pack directory is unavailable. Confirm the directory and retry.",
+      undefined,
+      { cause: error },
     );
   }
 }
@@ -294,6 +301,8 @@ export function visiblePackError(error: unknown, command: string): CliError {
     return new CliError(
       cliErrorCodes.sourceUnavailable,
       "The installed Pack changed update source; check it again.",
+      undefined,
+      { cause: error },
     );
   }
   if (
@@ -301,30 +310,45 @@ export function visiblePackError(error: unknown, command: string): CliError {
     error instanceof PackValidationError ||
     error instanceof InvalidSourcePathError
   ) {
-    return new CliError(cliErrorCodes.packInvalid, "The selected Pack is invalid.");
+    return new CliError(cliErrorCodes.packInvalid, "The selected Pack is invalid.", undefined, {
+      cause: error,
+    });
   }
   if (error instanceof UpgradeRequiredError) {
     return new CliError(
       cliErrorCodes.packUpdateRequired,
       "The selected Pack has changed; use `lore pack update` to replace it.",
+      undefined,
+      { cause: error },
     );
   }
   if (error instanceof PackNotInstalledError) {
-    return new CliError(cliErrorCodes.packNotInstalled, "The specified Pack is not installed.");
+    return new CliError(
+      cliErrorCodes.packNotInstalled,
+      "The specified Pack is not installed.",
+      undefined,
+      { cause: error },
+    );
   }
   if (error instanceof PracticeConflictError) {
     return new CliError(
       cliErrorCodes.practiceConflict,
       `Practice "${error.practiceId}" conflicts with an installed Pack.`,
+      undefined,
+      { cause: error },
     );
   }
   if (error instanceof StoreBusyError) {
-    return new CliError(cliErrorCodes.storeBusy, "The local Pack store is busy.");
+    return new CliError(cliErrorCodes.storeBusy, "The local Pack store is busy.", undefined, {
+      cause: error,
+    });
   }
   if (error instanceof StoreRecoveryRequiredError) {
     return new CliError(
       cliErrorCodes.storeRecoveryRequired,
       "The local Pack store requires recovery.",
+      undefined,
+      { cause: error },
     );
   }
   return toVisibleCliError(
@@ -365,15 +389,19 @@ async function synchronizeIndex(
   services: ResolvedInstallCommandServices,
   root: StorageRoot,
   readConfig?: ConfigReader,
+  traceId?: TraceId,
+  debug?: boolean,
+  log?: Logger,
 ): Promise<InstallIndexSync> {
   try {
     const settings = await services.loadSemanticSettings(readConfig);
     return await syncSemanticIndexAfterInstall(
       root,
-      await services.createIndexRuntimeClient(),
+      await services.createIndexRuntimeClient(traceId, debug),
       settings.retrievalMethod,
     );
   } catch (error) {
+    log?.warn("pack.install.index-sync-failed", { storageRoot: root.rootPath }, error);
     return failedInstallIndexSync(error);
   }
 }
@@ -455,7 +483,14 @@ export function createInstallCommand(services: InstallCommandServices): CommandD
             return { ...packMutationData(decoded, result), ...provenance };
           });
         }
-        const indexSync = await synchronizeIndex(resolved, root, invocation.readConfig);
+        const indexSync = await synchronizeIndex(
+          resolved,
+          root,
+          invocation.readConfig,
+          invocation.traceId,
+          invocation.options.debug === true,
+          invocation.log,
+        );
         if (indexSync.state === "failed") {
           try {
             resolved.progressWriter.write(
