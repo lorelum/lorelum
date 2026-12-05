@@ -32,15 +32,23 @@ test("shared retrieval, resource, and recovery contracts are present for every p
     expect(rendered.skill).toContain("lore query ");
     expect(rendered.skill).toContain("lore pack list <pack-name>");
     expect(rendered.skill).toContain("`packRoot`");
-    expect(rendered.skill).toContain("references/semantic-query-recovery.md");
-    expect(rendered.skill).toContain("instead of falling back to `--mode keyword`");
+    expect(rendered.skill).toContain(
+      "Read [recovery reference](references/semantic-query-recovery.md) only when",
+    );
+    expect(rendered.skill).toContain("never fall back to `--mode keyword` automatically");
+    expect(rendered.skill).toContain(
+      "offer a local feedback draft only if an original `traceId` is available",
+    );
     expect(rendered.skill).toContain("Backend lease");
     expect(rendered.skill).not.toContain("lore backend lease acquire");
 
+    expect(rendered.recovery).not.toContain("Read this reference only when");
     expect(rendered.recovery).toContain("lore logs --trace-id <traceId>");
     expect(rendered.recovery).toContain("missingEvidence");
     expect(rendered.recovery).toContain("externalReview");
     expect(rendered.recovery).toContain('state: "indexing"');
+    expect(rendered.recovery).toContain("waiting-for-source");
+    expect(rendered.recovery).toContain("reinstalling the matching complete CLI build");
     expect(rendered.recovery).toContain("lore --debug <command>");
     expect(rendered.recovery).toContain("lore model status --json");
     expect(rendered.recovery).toContain("lore model load --json");

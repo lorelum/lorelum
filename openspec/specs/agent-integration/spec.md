@@ -140,7 +140,7 @@ generic Skill 以及 Codex、ZCode、Cursor、WorkBuddy 的宿主 Skill SHALL �
 
 #### Scenario: A non-blocking candidate is deferred
 - **WHEN** Agent 发现清晰的 Lorelum bug、retrieval/guidance gap 或用户请求的缺失能力，但主任务可以继续且用户未要求诊断
-- **THEN** Agent MUST 完成主任务，在最终总结或用户可见里程碑最多一次说明候选事实并询问是否需要本地反馈草稿，且不得自动读取额外日志或写 artifact
+- **THEN** Agent MUST 完成主任务，在最终总结或用户可见里程碑最多一次说明候选事实，仅在存在可用原始 trace 时询问是否需要本地反馈草稿，且不得自动读取额外日志或写 artifact
 
 #### Scenario: A Lorelum failure blocks the task
 - **WHEN** 当前 Lorelum failure 阻塞 Agent 完成已授权任务，且该 failure 提供当前调用的 trace

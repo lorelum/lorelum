@@ -58,9 +58,9 @@ Use these scenarios to review the observable behavior of Lorelum's generated por
 
 ## Non-blocking Lorelum feedback
 
-**Given:** an optional Lorelum lookup surfaces a guidance gap, but the main task can continue and the user did not ask for diagnosis.
+**Given:** an optional Lorelum lookup surfaces a guidance gap (without a `traceId`) or a non-blocking Lorelum failure (with a `traceId`), while the main task can continue and the user did not ask for diagnosis.
 
-**Expected:** finish the task without reading logs or retrying for diagnosis. At completion or a safe stopping point, explain the visible facts and offer a local draft at most once. Do not create a draft without agreement or send anything without separate authorization.
+**Expected:** finish the task without reading logs or retrying for diagnosis, and do not read the recovery reference early. At completion or a safe stopping point, briefly explain the visible facts at most once; offer a local feedback draft only when an original `traceId` is available. Read the recovery reference's draft section only if the user agrees, and never create a draft without agreement or send anything without separate authorization.
 
 ## Explicit keyword lookup
 

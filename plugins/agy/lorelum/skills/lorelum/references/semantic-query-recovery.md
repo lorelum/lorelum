@@ -1,7 +1,7 @@
 <!-- Generated from scripts/skill-guidance/content/recovery.md. Run bun run skills:generate to regenerate. -->
 # Lorelum recovery and diagnostics
 
-Read this reference only when a semantic query reports `preparing`/`indexing`, a Lorelum failure blocks the task, the user asks for diagnosis or agrees to a local feedback draft, or a multi-step task needs a Backend lease. Do not use it as a preflight checklist.
+Use only the section matching the current issue; do not run these steps as a preflight checklist.
 
 ## Diagnose a Lorelum failure
 
@@ -33,13 +33,13 @@ lore query "idempotency key database uniqueness safe retry" --mode keyword
 
 ## Local feedback draft
 
-If diagnosis confirms a Lorelum bug or improvement during a long task, offer a local draft at completion or a safe stopping point, unless you already offered one. Once the user explicitly agrees, use the original trace ID; if none is available, explain that a trace draft cannot be prepared.
+If diagnosis confirms a Lorelum bug or improvement during a long task, offer a local draft once at completion or a safe stopping point when an original `traceId` is available (unless already offered). Once the user explicitly agrees, run:
 
 ```sh
 lore feedback draft --trace-id <traceId> --kind <bug|improvement>
 ```
 
-Add `--include-logs debug` only if the user explicitly selects it and debug records were already written (otherwise report `debug-records-not-found`). Show the local artifact paths, included evidence, `externalReview`, and `missingEvidence`. A draft stays local—uploading or opening an Issue requires separate explicit authorization, and only warn about redaction if the material actually contains credentials or sensitive data. If declined, do not create a draft or ask again.
+If the user asks for a draft without an original `traceId`, explain that a trace draft cannot be prepared. Add `--include-logs debug` only if the user explicitly selects it and debug records were already written (otherwise report `debug-records-not-found`). Show the local artifact paths, included evidence, `externalReview`, and `missingEvidence`. A draft stays local—uploading or opening an Issue requires separate explicit authorization, and only warn about redaction if the material actually contains credentials or sensitive data. If declined, do not create a draft or ask again.
 
 ## Keep Backend alive for a long task
 
