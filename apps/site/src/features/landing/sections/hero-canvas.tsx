@@ -141,9 +141,31 @@ export function HeroCanvas({ points, activeChipIds, scenarioKey, inView }: HeroC
                 strokeWidth="1.45"
                 strokeLinecap="round"
               />
+              {/* Tapered luminous light streak flowing along active fiber */}
+              {inView && fiber.isActive ? (
+                <path
+                  d={fiber.d}
+                  pathLength={100}
+                  fill="none"
+                  stroke="#B8FBE0"
+                  strokeWidth="2.1"
+                  strokeLinecap="round"
+                  strokeDasharray="18 110"
+                  strokeDashoffset="18"
+                  strokeOpacity="0.88"
+                >
+                  <animate
+                    attributeName="stroke-dashoffset"
+                    values="18;-100"
+                    dur="2.15s"
+                    begin={fiber.begin}
+                    repeatCount="indefinite"
+                  />
+                </path>
+              ) : null}
               {/* Gliding luminous photon orb (viewport-gated, zero RAF) */}
               {inView && fiber.isActive ? (
-                <circle r="5.5" fill="url(#lh-orb-glow)">
+                <circle r="5.8" fill="url(#lh-orb-glow)">
                   <animateMotion
                     dur="2.15s"
                     repeatCount="indefinite"
@@ -175,7 +197,25 @@ export function HeroCanvas({ points, activeChipIds, scenarioKey, inView }: HeroC
               />
               {inView ? (
                 <>
-                  <circle r="6.2" fill="url(#lh-orb-glow)">
+                  <path
+                    d={rightClarityPath}
+                    pathLength={100}
+                    fill="none"
+                    stroke="#D1FAE5"
+                    strokeWidth="2.4"
+                    strokeLinecap="round"
+                    strokeDasharray="24 100"
+                    strokeDashoffset="24"
+                    strokeOpacity="0.92"
+                  >
+                    <animate
+                      attributeName="stroke-dashoffset"
+                      values="24;-100"
+                      dur="1.55s"
+                      repeatCount="indefinite"
+                    />
+                  </path>
+                  <circle r="6.8" fill="url(#lh-orb-glow)">
                     <animateMotion
                       dur="1.55s"
                       repeatCount="indefinite"
@@ -183,7 +223,7 @@ export function HeroCanvas({ points, activeChipIds, scenarioKey, inView }: HeroC
                       begin="0s"
                     />
                   </circle>
-                  <circle r="4.6" fill="url(#lh-orb-glow)">
+                  <circle r="4.8" fill="url(#lh-orb-glow)">
                     <animateMotion
                       dur="1.55s"
                       repeatCount="indefinite"

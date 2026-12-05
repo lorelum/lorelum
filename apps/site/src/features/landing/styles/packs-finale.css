@@ -174,7 +174,7 @@
     inset 0 1px 0 rgba(167, 243, 208, 0.22);
 }
 
-/* Cursor-Tracked GPU Radial Emerald Spotlight Sheen */
+/* Cursor-Tracked GPU Radial Emerald Spotlight Sheen (sits at z-[1] beneath card typography) */
 .landing-pf-card-sheen {
   pointer-events: none;
   position: absolute;
@@ -183,9 +183,9 @@
   opacity: var(--glow-o);
   transition: opacity 240ms ease;
   background: radial-gradient(
-    400px circle at var(--mx) var(--my),
-    rgba(53, 184, 143, 0.11) 0%,
-    rgba(122, 230, 186, 0.04) 40%,
+    420px circle at var(--mx) var(--my),
+    rgba(22, 130, 99, 0.095) 0%,
+    rgba(101, 213, 165, 0.04) 38%,
     transparent 70%
   );
 }
@@ -195,43 +195,45 @@
 .landing-pf-card-obsidian .landing-pf-card-sheen {
   background: radial-gradient(
     440px circle at var(--mx) var(--my),
-    rgba(148, 245, 206, 0.18) 0%,
-    rgba(53, 184, 143, 0.07) 42%,
+    rgba(76, 224, 179, 0.16) 0%,
+    rgba(34, 160, 122, 0.07) 40%,
     transparent 72%
   );
 }
 
-/* Cursor-Tracked 1.25px Masked Optical Fresnel Border Illumination (Zero blur cost) */
+/* Cursor-Tracked 1.5px Masked Optical Fresnel Border Illumination
+   NOTE: Always use longhand mask-image/mask-clip/mask-composite so LightningCSS
+   never reorders `mask:` shorthand and drops `mask-composite: exclude` in production! */
 .landing-pf-card-fresnel {
   pointer-events: none;
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  padding: 1.25px;
+  padding: 1.5px;
   opacity: var(--glow-o);
   transition: opacity 240ms ease;
   background: radial-gradient(
-    260px circle at var(--mx) var(--my),
-    rgba(53, 184, 143, 0.72) 0%,
-    rgba(122, 230, 186, 0.28) 44%,
+    280px circle at var(--mx) var(--my),
+    rgba(22, 163, 122, 0.78) 0%,
+    rgba(101, 213, 165, 0.32) 44%,
     transparent 74%
   );
-  mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
-  mask-composite: exclude;
-  -webkit-mask:
-    linear-gradient(#000 0 0) content-box,
-    linear-gradient(#000 0 0);
+  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  -webkit-mask-clip: content-box, border-box;
+  -webkit-mask-origin: content-box, border-box;
   -webkit-mask-composite: xor;
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  mask-clip: content-box, border-box;
+  mask-origin: content-box, border-box;
+  mask-composite: exclude;
 }
 
 .dark .landing-pf-card .landing-pf-card-fresnel,
 .landing-pf-card-obsidian .landing-pf-card-fresnel {
   background: radial-gradient(
     300px circle at var(--mx) var(--my),
-    rgba(200, 249, 228, 0.88) 0%,
-    rgba(53, 184, 143, 0.42) 46%,
+    rgba(167, 243, 208, 0.9) 0%,
+    rgba(53, 184, 143, 0.44) 46%,
     transparent 76%
   );
 }
@@ -389,6 +391,9 @@
    -------------------------------------------------------------------------- */
 
 .landing-pf-chamber {
+  --cx: 50%;
+  --cy: 30%;
+  --cg: 0;
   background: linear-gradient(180deg, #ffffff 0%, #f7fcfa 54%, #eff9f5 100%);
   border: 1px solid rgba(22, 130, 99, 0.12);
   box-shadow:
@@ -399,24 +404,24 @@
 }
 
 .dark .landing-pf-chamber {
-  background: linear-gradient(180deg, #101a16 0%, #0b1210 55%, #0d1613 100%);
+  background: linear-gradient(180deg, #0f1915 0%, #0a120f 55%, #0c1512 100%);
   border-color: rgba(53, 184, 143, 0.22);
   box-shadow:
     0 2px 8px rgba(0, 0, 0, 0.48),
     0 32px 72px -26px rgba(0, 0, 0, 0.85),
-    0 20px 54px -26px rgba(53, 184, 143, 0.2),
+    0 20px 54px -26px rgba(53, 184, 143, 0.22),
     inset 0 1px 0 rgba(167, 243, 208, 0.14);
 }
 
-/* Living 45deg Diagonal Emerald Light Shafts inside Chamber (Pure GPU, zero blur) */
+/* Lush Volumetric Emerald Aurora Canopy inside Chamber (Smooth cosine feathering, zero hard lines) */
 @keyframes landing-pf-chamber-ray-a {
   0%,
   100% {
     transform: translate3d(-4%, 2%, 0) scale(1);
-    opacity: 0.72;
+    opacity: 0.78;
   }
   50% {
-    transform: translate3d(4%, -2%, 0) scale(1.04);
+    transform: translate3d(4%, -2%, 0) scale(1.06);
     opacity: 1;
   }
 }
@@ -424,67 +429,138 @@
 @keyframes landing-pf-chamber-ray-b {
   0%,
   100% {
-    transform: translate3d(3%, -2%, 0) scale(1.03);
-    opacity: 0.62;
+    transform: translate3d(4%, -2%, 0) scale(1.04);
+    opacity: 0.68;
   }
   50% {
-    transform: translate3d(-4%, 2%, 0) scale(0.98);
-    opacity: 0.94;
+    transform: translate3d(-4%, 3%, 0) scale(0.98);
+    opacity: 0.96;
   }
 }
 
 .landing-pf-chamber-beam-primary {
   background:
-    linear-gradient(
-      135deg,
-      transparent 18%,
-      rgba(53, 184, 143, 0.055) 38%,
-      rgba(101, 213, 165, 0.13) 49%,
-      rgba(53, 184, 143, 0.055) 60%,
-      transparent 78%
+    radial-gradient(
+      58% 54% at 50% 8%,
+      rgba(53, 184, 143, 0.22) 0%,
+      rgba(101, 213, 165, 0.1) 38%,
+      rgba(53, 184, 143, 0.03) 64%,
+      transparent 82%
     ),
-    radial-gradient(52% 48% at 50% 14%, rgba(53, 184, 143, 0.14) 0%, transparent 72%);
-  animation: landing-pf-chamber-ray-a 13s ease-in-out infinite;
+    radial-gradient(
+      46% 62% at 24% 26%,
+      rgba(52, 211, 153, 0.13) 0%,
+      rgba(101, 213, 165, 0.04) 48%,
+      transparent 76%
+    );
+  animation: landing-pf-chamber-ray-a 12s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
 .dark .landing-pf-chamber-beam-primary {
   background:
-    linear-gradient(
-      135deg,
-      transparent 16%,
-      rgba(22, 130, 99, 0.14) 36%,
-      rgba(53, 184, 143, 0.22) 49%,
-      rgba(22, 130, 99, 0.12) 60%,
-      transparent 80%
+    radial-gradient(
+      58% 56% at 50% 8%,
+      rgba(53, 184, 143, 0.34) 0%,
+      rgba(22, 130, 99, 0.16) 40%,
+      rgba(16, 130, 99, 0.04) 66%,
+      transparent 84%
     ),
-    radial-gradient(54% 50% at 50% 14%, rgba(53, 184, 143, 0.24) 0%, transparent 72%);
+    radial-gradient(
+      44% 58% at 22% 24%,
+      rgba(76, 224, 179, 0.18) 0%,
+      rgba(22, 130, 99, 0.06) 50%,
+      transparent 78%
+    );
 }
 
 .landing-pf-chamber-beam-secondary {
-  background: linear-gradient(
-    135deg,
-    transparent 38%,
-    rgba(22, 130, 99, 0.04) 45%,
-    rgba(53, 184, 143, 0.11) 49.6%,
-    rgba(255, 255, 255, 0.42) 50.4%,
-    rgba(101, 213, 165, 0.08) 53.5%,
-    transparent 64%
-  );
-  animation: landing-pf-chamber-ray-b 17s ease-in-out infinite;
+  background:
+    radial-gradient(
+      48% 54% at 78% 28%,
+      rgba(56, 189, 248, 0.08) 0%,
+      rgba(53, 184, 143, 0.09) 36%,
+      transparent 74%
+    ),
+    radial-gradient(
+      62% 40% at 50% 94%,
+      rgba(53, 184, 143, 0.12) 0%,
+      rgba(101, 213, 165, 0.04) 50%,
+      transparent 78%
+    );
+  animation: landing-pf-chamber-ray-b 15s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
 .dark .landing-pf-chamber-beam-secondary {
-  background: linear-gradient(
-    135deg,
-    transparent 36%,
-    rgba(53, 184, 143, 0.08) 45%,
-    rgba(122, 230, 186, 0.22) 49.7%,
-    rgba(200, 249, 228, 0.26) 50.3%,
-    rgba(53, 184, 143, 0.1) 54%,
-    transparent 65%
+  background:
+    radial-gradient(
+      48% 56% at 78% 26%,
+      rgba(56, 189, 248, 0.12) 0%,
+      rgba(53, 184, 143, 0.16) 38%,
+      transparent 74%
+    ),
+    radial-gradient(
+      64% 44% at 50% 98%,
+      rgba(53, 184, 143, 0.22) 0%,
+      rgba(22, 130, 99, 0.07) 52%,
+      transparent 80%
+    );
+}
+
+.landing-pf-chamber-cursor {
+  opacity: var(--cg);
+  transition: opacity 280ms ease;
+  background: radial-gradient(
+    520px circle at var(--cx) var(--cy),
+    rgba(53, 184, 143, 0.13) 0%,
+    rgba(101, 213, 165, 0.045) 40%,
+    transparent 72%
   );
+}
+
+.dark .landing-pf-chamber-cursor {
+  background: radial-gradient(
+    560px circle at var(--cx) var(--cy),
+    rgba(76, 224, 179, 0.18) 0%,
+    rgba(22, 130, 99, 0.07) 42%,
+    transparent 74%
+  );
+}
+
+/* Softly feathered orbital hairlines so rings melt into atmospheric light */
+.landing-pf-chamber-rings {
+  -webkit-mask-image: radial-gradient(ellipse 68% 72% at 50% 34%, #000 32%, transparent 88%);
+  mask-image: radial-gradient(ellipse 68% 72% at 50% 34%, #000 32%, transparent 88%);
+}
+
+/* Delicate Floating Luminous Micro-Motes inside Chamber & Colophon */
+@keyframes landing-pf-mote-rise {
+  0% {
+    transform: translate3d(0, 14px, 0) scale(0.75);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.85;
+  }
+  75% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(8px, -42px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.landing-pf-mote {
+  border-radius: 9999px;
+  background: radial-gradient(circle, #ffffff 0%, #6ee7b7 45%, rgba(53, 184, 143, 0) 100%);
+  animation: landing-pf-mote-rise 7.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.dark .landing-pf-mote {
+  background: radial-gradient(circle, #ffffff 0%, #86efac 48%, rgba(53, 184, 143, 0) 100%);
 }
 
 /* Top Brand Crest Radiant Halo + Specular Tile */
@@ -620,27 +696,40 @@
 }
 
 /* --------------------------------------------------------------------------
-   PART 3: Architectural Studio Footer + Living Colophon (Light & Dark)
+   PART 3: Architectural Studio Footer + Lush Volumetric Aurora Colophon
    -------------------------------------------------------------------------- */
 
 .landing-pf-studio-footer {
   background:
-    radial-gradient(52% 40% at 14% 0%, rgba(53, 184, 143, 0.05) 0%, transparent 72%), #f6faf8;
+    radial-gradient(52% 40% at 14% 0%, rgba(53, 184, 143, 0.055) 0%, transparent 72%), #f6faf8;
 }
 
 .dark .landing-pf-studio-footer {
   background:
-    radial-gradient(52% 42% at 14% 0%, rgba(22, 130, 99, 0.1) 0%, transparent 72%), #070b09;
+    radial-gradient(52% 42% at 14% 0%, rgba(22, 130, 99, 0.11) 0%, transparent 72%), #070b09;
+}
+
+.landing-pf-colophon {
+  --fx: 50%;
+  --fy: 55%;
+  --fg: 0;
+  contain: layout style;
+}
+
+/* Feather top edge smoothly to 0% so volumetric aurora melts seamlessly beneath the utility divider */
+.landing-pf-colophon-backdrop {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 34%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 34%, #000 100%);
 }
 
 @keyframes landing-pf-colophon-drift-a {
   0%,
   100% {
-    transform: translate3d(-4%, 2%, 0) scale(1);
-    opacity: 0.76;
+    transform: translate3d(-5%, 2%, 0) scale(1);
+    opacity: 0.78;
   }
   50% {
-    transform: translate3d(5%, -2%, 0) scale(1.05);
+    transform: translate3d(6%, -3%, 0) scale(1.07);
     opacity: 1;
   }
 }
@@ -648,66 +737,96 @@
 @keyframes landing-pf-colophon-drift-b {
   0%,
   100% {
-    transform: translate3d(4%, -1%, 0) scale(1.03);
-    opacity: 0.65;
+    transform: translate3d(5%, -2%, 0) scale(1.04);
+    opacity: 0.7;
   }
   50% {
-    transform: translate3d(-4%, 2%, 0) scale(0.98);
-    opacity: 0.95;
+    transform: translate3d(-5%, 3%, 0) scale(0.97);
+    opacity: 0.98;
   }
 }
 
-/* Gentle translucent mint light sweep in Light Mode */
+/* Smooth volumetric emerald/mint aurora bloom (Light Mode — zero hard stripe edges) */
 .landing-pf-colophon-ray-a {
   background:
-    linear-gradient(
-      135deg,
-      transparent 20%,
-      rgba(53, 184, 143, 0.055) 40%,
-      rgba(101, 213, 165, 0.12) 50%,
-      rgba(53, 184, 143, 0.05) 60%,
-      transparent 80%
+    radial-gradient(
+      52% 96% at 32% 76%,
+      rgba(53, 184, 143, 0.2) 0%,
+      rgba(101, 213, 165, 0.09) 42%,
+      rgba(53, 184, 143, 0.02) 68%,
+      transparent 86%
     ),
-    radial-gradient(58% 72% at 50% 62%, rgba(53, 184, 143, 0.09) 0%, transparent 74%);
-  animation: landing-pf-colophon-drift-a 14s ease-in-out infinite;
+    radial-gradient(
+      46% 88% at 68% 42%,
+      rgba(52, 211, 153, 0.15) 0%,
+      rgba(167, 243, 208, 0.06) 46%,
+      transparent 80%
+    );
+  animation: landing-pf-colophon-drift-a 13s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
 .landing-pf-colophon-ray-b {
-  background: linear-gradient(
-    135deg,
-    transparent 40%,
-    rgba(101, 213, 165, 0.09) 49.5%,
-    rgba(255, 255, 255, 0.5) 50.4%,
-    rgba(53, 184, 143, 0.06) 53.5%,
-    transparent 63%
+  background: radial-gradient(
+    64% 92% at 52% 114%,
+    rgba(22, 130, 99, 0.22) 0%,
+    rgba(53, 184, 143, 0.1) 44%,
+    rgba(122, 230, 186, 0.03) 70%,
+    transparent 88%
   );
   animation: landing-pf-colophon-drift-b 16s ease-in-out infinite;
   will-change: transform, opacity;
 }
 
-/* Luminous velvety emerald light sweep in Dark Mode */
+/* Lush cinematic volumetric emerald-teal aurora in Dark Mode */
 .dark .landing-pf-colophon-ray-a {
   background:
-    linear-gradient(
-      135deg,
-      transparent 16%,
-      rgba(19, 124, 101, 0.14) 36%,
-      rgba(53, 184, 143, 0.24) 49%,
-      rgba(22, 130, 99, 0.13) 61%,
-      transparent 80%
+    radial-gradient(
+      48% 96% at 30% 72%,
+      rgba(53, 184, 143, 0.34) 0%,
+      rgba(22, 130, 99, 0.16) 42%,
+      rgba(16, 130, 99, 0.04) 68%,
+      transparent 86%
     ),
-    radial-gradient(60% 70% at 50% 65%, rgba(53, 184, 143, 0.2) 0%, transparent 74%);
+    radial-gradient(
+      44% 88% at 72% 38%,
+      rgba(45, 212, 191, 0.22) 0%,
+      rgba(53, 184, 143, 0.1) 46%,
+      transparent 82%
+    );
 }
 
 .dark .landing-pf-colophon-ray-b {
-  background: linear-gradient(
-    135deg,
-    transparent 36%,
-    rgba(65, 204, 157, 0.1) 45%,
-    rgba(130, 240, 198, 0.24) 49.6%,
-    rgba(200, 249, 228, 0.28) 50.4%,
-    rgba(53, 184, 143, 0.12) 54%,
-    transparent 65%
+  background: radial-gradient(
+    68% 96% at 50% 116%,
+    rgba(76, 224, 179, 0.34) 0%,
+    rgba(22, 130, 99, 0.16) 44%,
+    rgba(16, 130, 99, 0.04) 70%,
+    transparent 88%
   );
+}
+
+/* Live interactive cursor studio glow following pointer over giant Lorelum wordmark */
+.landing-pf-colophon-cursor {
+  opacity: var(--fg);
+  transition: opacity 280ms ease;
+  background: radial-gradient(
+    520px circle at var(--fx) var(--fy),
+    rgba(53, 184, 143, 0.18) 0%,
+    rgba(101, 213, 165, 0.06) 40%,
+    transparent 72%
+  );
+}
+
+.dark .landing-pf-colophon-cursor {
+  background: radial-gradient(
+    560px circle at var(--fx) var(--fy),
+    rgba(101, 213, 165, 0.26) 0%,
+    rgba(53, 184, 143, 0.1) 42%,
+    transparent 74%
+  );
+}
+
+.dark .landing-pf-colophon-wordmark {
+  filter: drop-shadow(0 0 36px rgba(53, 184, 143, 0.28)) drop-shadow(0 8px 24px rgba(0, 0, 0, 0.45));
 }

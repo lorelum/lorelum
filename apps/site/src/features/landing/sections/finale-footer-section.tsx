@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, ArrowUpRight, Check, Globe } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
@@ -88,6 +88,23 @@ function StudioFooterLink({
   );
 }
 
+const CHAMBER_MOTES = [
+  { left: "16%", top: "28%", size: 4, delay: "0s", dur: "7.2s" },
+  { left: "28%", top: "62%", size: 3, delay: "-2.1s", dur: "8.4s" },
+  { left: "41%", top: "22%", size: 3.5, delay: "-4.6s", dur: "6.8s" },
+  { left: "61%", top: "24%", size: 4, delay: "-1.3s", dur: "7.8s" },
+  { left: "74%", top: "58%", size: 3, delay: "-3.7s", dur: "8.1s" },
+  { left: "84%", top: "30%", size: 3.5, delay: "-5.2s", dur: "7.4s" },
+] as const;
+
+const COLOPHON_MOTES = [
+  { left: "18%", top: "68%", size: 3.5, delay: "-0.8s", dur: "7.4s" },
+  { left: "33%", top: "58%", size: 3, delay: "-3.1s", dur: "8.2s" },
+  { left: "49%", top: "74%", size: 4, delay: "-1.7s", dur: "6.9s" },
+  { left: "66%", top: "60%", size: 3, delay: "-4.4s", dur: "7.9s" },
+  { left: "81%", top: "66%", size: 3.5, delay: "-2.5s", dur: "7.1s" },
+] as const;
+
 export function FinaleFooterSection() {
   const { content, locale } = useLandingI18n();
   const { finale, hero, packs } = content;
@@ -96,7 +113,37 @@ export function FinaleFooterSection() {
   const [mode, setMode] = useState<"agent" | "cli">("agent");
   const [cliPlatform, setCliPlatform] = useState<"unix" | "windows">("unix");
   const sectionRef = useRef<HTMLElement>(null);
+  const chamberRef = useRef<HTMLDivElement>(null);
+  const colophonRef = useRef<HTMLDivElement>(null);
   const [inView, setInView] = useState(true);
+
+  const handleChamberPointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    const el = chamberRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    el.style.setProperty("--cx", `${(event.clientX - rect.left).toFixed(1)}px`);
+    el.style.setProperty("--cy", `${(event.clientY - rect.top).toFixed(1)}px`);
+    el.style.setProperty("--cg", "1");
+  }, []);
+
+  const handleChamberPointerLeave = useCallback(() => {
+    chamberRef.current?.style.setProperty("--cg", "0");
+  }, []);
+
+  const handleColophonPointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    const el = colophonRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    el.style.setProperty("--fx", `${(event.clientX - rect.left).toFixed(1)}px`);
+    el.style.setProperty("--fy", `${(event.clientY - rect.top).toFixed(1)}px`);
+    el.style.setProperty("--fg", "1");
+  }, []);
+
+  const handleColophonPointerLeave = useCallback(() => {
+    colophonRef.current?.style.setProperty("--fg", "0");
+  }, []);
 
   useEffect(() => {
     const el = sectionRef.current;
@@ -154,8 +201,13 @@ export function FinaleFooterSection() {
             ==================================================================== */}
         <div className="relative flex flex-1 flex-col justify-center bg-white py-14 text-[#0d1316] dark:bg-[#0A0F0D] dark:text-[#F2F7F4] lg:py-20">
           <div className="mx-auto w-full max-w-[1280px] px-5 sm:px-8">
-            <div className="landing-pf-chamber relative overflow-hidden rounded-[32px] px-5 py-12 text-center sm:px-10 sm:py-16 lg:px-14 lg:py-[72px]">
-              {/* Living 45deg Diagonal Emerald Light Shafts (Pure GPU, zero blur filter) */}
+            <div
+              ref={chamberRef}
+              onPointerMove={handleChamberPointerMove}
+              onPointerLeave={handleChamberPointerLeave}
+              className="landing-pf-chamber relative overflow-hidden rounded-[32px] px-5 py-12 text-center sm:px-10 sm:py-16 lg:px-14 lg:py-[72px]"
+            >
+              {/* Lush Volumetric Emerald Aurora Canopy + Interactive Cursor Light */}
               <div
                 aria-hidden="true"
                 className="landing-pf-chamber-beam-primary pointer-events-none absolute -inset-12"
@@ -164,12 +216,34 @@ export function FinaleFooterSection() {
                 aria-hidden="true"
                 className="landing-pf-chamber-beam-secondary pointer-events-none absolute -inset-12"
               />
+              <div
+                aria-hidden="true"
+                className="landing-pf-chamber-cursor pointer-events-none absolute inset-0"
+              />
 
-              {/* Whisper-Fine Concentric Orbital Optical Hairlines Centered Behind Crest */}
+              {/* Delicate Rising Luminous Micro-Motes */}
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+                {CHAMBER_MOTES.map((mote, idx) => (
+                  <span
+                    key={idx}
+                    className="landing-pf-mote absolute"
+                    style={{
+                      left: mote.left,
+                      top: mote.top,
+                      width: `${mote.size}px`,
+                      height: `${mote.size}px`,
+                      animationDelay: mote.delay,
+                      animationDuration: mote.dur,
+                    }}
+                  />
+                ))}
+              </div>
+
+              {/* Softly Feathered Concentric Orbital Optical Hairlines Centered Behind Crest */}
               <svg
                 aria-hidden="true"
                 viewBox="0 0 760 360"
-                className="pointer-events-none absolute left-1/2 top-0 h-[360px] w-[760px] -translate-x-1/2 text-[#168263] dark:text-[#35B88F]"
+                className="landing-pf-chamber-rings pointer-events-none absolute left-1/2 top-0 h-[360px] w-[760px] -translate-x-1/2 text-[#168263] dark:text-[#35B88F]"
                 fill="none"
               >
                 <circle
@@ -551,45 +625,40 @@ export function FinaleFooterSection() {
             </div>
           </div>
 
-          {/* Sculptural Architectural Brand Colophon (Official Flow Wordmark in Light & Dark) */}
-          <div className="relative overflow-hidden py-10 sm:py-12">
-            {/* Subtle Living 45deg Emerald Light Sweep (Light mint / Dark luminous jade) */}
+          {/* Sculptural Architectural Brand Colophon (Volumetric Emerald Aurora + Interactive Cursor Spotlight) */}
+          <div
+            ref={colophonRef}
+            onPointerMove={handleColophonPointerMove}
+            onPointerLeave={handleColophonPointerLeave}
+            className="landing-pf-colophon relative overflow-hidden py-12 sm:py-16"
+          >
+            {/* Lush Volumetric Emerald Aurora Curtains + Horizon Caustic Bloom (Top-feathered seamless blend) */}
             <div
               aria-hidden="true"
-              className="landing-pf-colophon-ray-a pointer-events-none absolute -inset-10"
-            />
-            <div
-              aria-hidden="true"
-              className="landing-pf-colophon-ray-b pointer-events-none absolute -inset-10"
-            />
-
-            {/* Delicate Orbital Hairline Arc Echoing the Closing Optical Chamber */}
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 1200 220"
-              className="pointer-events-none absolute left-1/2 top-1/2 h-[220px] w-[1200px] -translate-x-1/2 -translate-y-1/2 text-[#168263] dark:text-[#35B88F]"
-              fill="none"
+              className="landing-pf-colophon-backdrop pointer-events-none absolute inset-0"
             >
-              <ellipse
-                cx="600"
-                cy="115"
-                rx="460"
-                ry="88"
-                stroke="currentColor"
-                strokeOpacity="0.09"
-                strokeWidth="1"
-              />
-              <ellipse
-                cx="600"
-                cy="115"
-                rx="360"
-                ry="68"
-                stroke="currentColor"
-                strokeOpacity="0.06"
-                strokeWidth="1"
-                strokeDasharray="3 7"
-              />
-            </svg>
+              <div className="landing-pf-colophon-ray-a absolute -inset-10" />
+              <div className="landing-pf-colophon-ray-b absolute -inset-10" />
+              <div className="landing-pf-colophon-cursor absolute inset-0" />
+            </div>
+
+            {/* Delicate Drifting Emerald Light Motes */}
+            <div aria-hidden="true" className="pointer-events-none absolute inset-0">
+              {COLOPHON_MOTES.map((mote, idx) => (
+                <span
+                  key={idx}
+                  className="landing-pf-mote absolute"
+                  style={{
+                    left: mote.left,
+                    top: mote.top,
+                    width: `${mote.size}px`,
+                    height: `${mote.size}px`,
+                    animationDelay: mote.delay,
+                    animationDuration: mote.dur,
+                  }}
+                />
+              ))}
+            </div>
 
             <div className="relative z-10 mx-auto max-w-[1280px] px-5 sm:px-8">
               <img
@@ -598,7 +667,7 @@ export function FinaleFooterSection() {
                 width={403}
                 height={96}
                 draggable={false}
-                className="mx-auto block h-auto w-full max-w-[680px] select-none opacity-90 dark:hidden"
+                className="mx-auto block h-auto w-full max-w-[680px] select-none opacity-92 dark:hidden"
               />
               <img
                 src="/brand/lorelum-horizontal-flow-dark.svg"
@@ -606,7 +675,7 @@ export function FinaleFooterSection() {
                 width={403}
                 height={96}
                 draggable={false}
-                className="mx-auto hidden h-auto w-full max-w-[680px] select-none opacity-95 dark:block"
+                className="landing-pf-colophon-wordmark mx-auto hidden h-auto w-full max-w-[680px] select-none opacity-96 dark:block"
               />
             </div>
           </div>
