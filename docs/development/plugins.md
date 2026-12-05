@@ -106,7 +106,8 @@ Re-running `agy plugin install ./plugins/agy/lorelum` replaces the existing inst
 1. A new Main session receives the Pack Catalog from `SessionStart`.
 2. With Backend running on macOS/Linux, a `run_command` calling `lore get` injects `LORELUM_HOST_KEY='agy'` and `LORELUM_HOST_SESSION_ID` and records a read candidate under `~/.lorelum/sessions/agy/<conversationId>/practice-reads.jsonl`.
 3. A spawned subagent receives originating-Main read candidates from `SessionStart` (`rootConversationId`) without Pack Catalog by default (`agent.subagentPackCatalog: false`), and receives both when `agent.subagentPackCatalog: true`.
-4. `agy plugin uninstall lorelum` removes the plugin while keeping the CLI, Packs, and Backend session data intact.
+4. After running `/compact` in Main, the next turn's `PreInvocation` recovers the bounded Pack Catalog and Main's read candidates once, persists `~/.lorelum/sessions/agy/<conversationId>/compact-cursor.json`, and returns `{}` on subsequent ordinary turns.
+5. `agy plugin uninstall lorelum` removes the plugin while keeping the CLI, Packs, and Backend session data intact.
 
 ## Codex checkout install
 
