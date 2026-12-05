@@ -72,24 +72,35 @@ function resolveServices(services: RegistryCommandServices): ResolvedRegistryCom
 function visibleCatalogError(error: unknown): never {
   if (error instanceof CliError) throw error;
   if (error instanceof RegistryCatalogBusyError) {
-    throw new CliError(cliErrorCodes.registryCatalogBusy, "The Registry source catalog is busy.");
+    throw new CliError(
+      cliErrorCodes.registryCatalogBusy,
+      "The Registry source catalog is busy.",
+      undefined,
+      { cause: error },
+    );
   }
   if (error instanceof RegistryCatalogConflictError) {
     throw new CliError(
       cliErrorCodes.registryAliasConflict,
       "The Registry alias already points to a different source.",
+      undefined,
+      { cause: error },
     );
   }
   if (error instanceof RegistryCatalogNotFoundError) {
     throw new CliError(
       cliErrorCodes.registryAliasNotFound,
       "The Registry alias is not configured.",
+      undefined,
+      { cause: error },
     );
   }
   if (error instanceof RegistryCatalogError) {
     throw new CliError(
       cliErrorCodes.registryCatalogInvalid,
       "The Registry source catalog is invalid or unreadable.",
+      undefined,
+      { cause: error },
     );
   }
   throw error;

@@ -175,3 +175,23 @@ test("retains only declared bounded local evidence in private JSONL", async () =
     expect(serialized).toContain("raw native output");
     expect(serialized).not.toContain("must-not-serialize");
   }));
+
+test("bounds an oversized single record instead of disabling future daemon logs", async () =>
+  fixture(async (directory) => {
+    const sink = await createPrivateJsonlSink({ directory, maxFileBytes: 512, maxFiles: 2 });
+    const oversized = createLogRecord({
+      time: new Date(0).toISOString(),
+      level: "error",
+      component: "backend",
+      event: "backend.request.failed",
+      context: { detail: "x".repeat(1_024) },
+    });
+    await sink.write(oversized);
+    await sink.write(event(99));
+    await sink.close();
+
+    expect(sink.disabled).toBe(false);
+    const current = await readFile(join(directory, "backend.log"), "utf8");
+    const rotated = await readFile(join(directory, "backend.log.1"), "utf8").catch(() => "");
+    expect(`${rotated}\n${current}`).toContain("event-99-");
+  }));

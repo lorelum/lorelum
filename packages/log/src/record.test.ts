@@ -54,3 +54,69 @@ test("honors explicit transport bounds for both events and existing records", ()
   expect(compact.message).toBe("Log record exceeded the transport limit.");
   expect(compact.truncated).toBe(true);
 });
+
+test("serializes error code, nested cause chain, and AggregateError entries while redacting Bearer tokens", () => {
+  const leaf = Object.assign(new Error("connect ECONNREFUSED Bearer secret-token-123"), {
+    code: "ECONNREFUSED",
+  });
+  const aggregate = new AggregateError([leaf], "multiple failures");
+  const outer = Object.assign(new Error("outer wrapper", { cause: aggregate }), {
+    code: "backend.failed",
+  });
+  // Verify cycle safety does not throw.
+  (leaf as { cause?: unknown }).cause = outer;
+
+  const record = createLogRecord({
+    level: "error",
+    source: "cli.update",
+    message: "command.failed",
+    error: outer,
+    context: { nestedError: leaf },
+  });
+
+  expect(record.error).toMatchObject({
+    name: "Error",
+    code: "backend.failed",
+    message: "outer wrapper",
+    cause: {
+      name: "AggregateError",
+      message: "multiple failures",
+      errors: [
+        expect.objectContaining({
+          name: "Error",
+          code: "ECONNREFUSED",
+          message: "connect ECONNREFUSED Bearer [redacted]",
+        }),
+      ],
+    },
+  });
+  expect(JSON.stringify(record)).not.toContain("secret-token-123");
+});
+
+test("retains compact error summary on transport truncation and fits newline within maxBytes", () => {
+  const root = Object.assign(new Error("HTTP 403 rate limit exceeded"), { code: "http-403" });
+  const outer = Object.assign(new Error("update unavailable", { cause: root }), {
+    code: "update.unavailable",
+  });
+  const record = createLogRecord(
+    {
+      level: "error",
+      source: "cli.update",
+      message: "command.failed",
+      context: { blob: "x".repeat(DEFAULT_LOG_RECORD_BYTES) },
+      error: outer,
+    },
+    { maxBytes: 1_024 },
+  );
+
+  expect(record.truncated).toBe(true);
+  expect(record.error).toMatchObject({
+    code: "update.unavailable",
+    message: "update unavailable",
+    cause: {
+      code: "http-403",
+      message: "HTTP 403 rate limit exceeded",
+    },
+  });
+  expect(Buffer.byteLength(serializeLogRecord(record), "utf8")).toBeLessThanOrEqual(1_024);
+});

@@ -164,9 +164,10 @@ test("invalid omp shell affects only its own consumer", async () => {
   try {
     await mkdir(join(home, ".lorelum"));
     await writeFile(join(home, ".lorelum", "config.yaml"), "agent:\n  omp:\n    shell: invalid\n");
-    await expect(loadAgentHookSettings({ homeDirectory: home }, "omp")).rejects.toBeInstanceOf(
-      ConfigError,
-    );
+    await expect(loadAgentHookSettings({ homeDirectory: home }, "omp")).rejects.toMatchObject({
+      name: "ConfigError",
+      message: expect.stringContaining("agent.omp.shell"),
+    });
     expect(await loadAgentHookSettings({ homeDirectory: home })).toEqual(
       DEFAULT_AGENT_HOOK_SETTINGS,
     );

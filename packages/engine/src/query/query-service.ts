@@ -178,6 +178,7 @@ export function createQueryService({ store }: QueryDependencies): QueryService {
           query: input.text,
           code:
             error instanceof KeywordIndexUnavailableError ? "query.unavailable" : "query.failed",
+          error,
         });
         throw error;
       }

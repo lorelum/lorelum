@@ -237,6 +237,15 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
         const visible = embeddingFailure(error);
         failure = visible.code;
         resourceFailure = visible.resource;
+        diagnostics.emit({
+          time: new Date().toISOString(),
+          level: "error",
+          component: "backend",
+          event: "backend.preparation.unload-failed",
+          ...(activePreparationId === undefined ? {} : { preparationId: activePreparationId }),
+          code: visible.code,
+          error,
+        });
         throw visible;
       } finally {
         unloading = undefined;
@@ -260,8 +269,18 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
         return { encodingId, vectors };
       } catch (error) {
         const visible = signal.aborted
-          ? new EmbeddingError("embedding.deadline-exceeded")
+          ? new EmbeddingError("embedding.deadline-exceeded", { cause: error })
           : embeddingFailure(error);
+        diagnostics.emit({
+          time: new Date().toISOString(),
+          level: "error",
+          component: "backend",
+          event: "backend.embedding.failed",
+          kind,
+          batchSize: inputs.length,
+          code: visible.code,
+          error,
+        });
         return recover(visible, handle);
       }
     };

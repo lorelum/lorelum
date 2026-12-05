@@ -20,8 +20,24 @@ const DIAGNOSTIC =
   "Lorelum Catalog was not injected; check that the installed lore CLI supports `lore hook omp`, then reload omp.";
 type RequestMessage = Extract<ContextEvent["messages"][number], { role: "user" }>;
 
+function firstStderrLine(stderr: string | undefined): string | undefined {
+  if (!stderr) return undefined;
+  const line = stderr
+    .split(/\r?\n/)
+    .map((entry) => entry.trim())
+    .find((entry) => entry.length > 0);
+  if (!line) return undefined;
+  return line.replace(/\bBearer\s+\S+/gi, "Bearer [redacted]").slice(0, 200);
+}
+
 function parseResponse(result: BridgeExecution): Record<string, unknown> {
-  if (result.code !== 0) throw new Error("CLI exited unsuccessfully");
+  if (result.code !== 0) {
+    const detail = firstStderrLine(result.stderr);
+    const exitInfo = result.signal ? `signal ${result.signal}` : `exit ${result.code ?? "null"}`;
+    throw new Error(
+      detail ? `CLI failed (${exitInfo}): ${detail}` : `CLI exited unsuccessfully (${exitInfo})`,
+    );
+  }
   // One JSON line is the entire private bridge response; never forward CLI output blindly.
   const line = result.stdout.trim();
   if (line.includes("\n") || line.includes("\r")) throw new Error("Invalid bridge response");
@@ -203,19 +219,24 @@ export function registerLorelum(
     }
   });
 
-  const diagnoseCatalog = (ctx: ExtensionContext) => {
+  const diagnoseCatalog = (ctx: ExtensionContext, error?: unknown) => {
     if (diagnosed) return;
     diagnosed = true;
+    const detail =
+      error instanceof Error && error.message.trim().length > 0
+        ? error.message.replace(/\bBearer\s+\S+/gi, "Bearer [redacted]").slice(0, 240)
+        : undefined;
+    const message = detail ? `${DIAGNOSTIC} (${detail})` : DIAGNOSTIC;
     if (ctx.hasUI) {
       try {
-        ctx.ui.notify(DIAGNOSTIC, "warning");
+        ctx.ui.notify(message, "warning");
         return;
       } catch {
         // Fall back to stderr if the UI cannot display the diagnosis.
       }
     }
     try {
-      process.stderr.write(`${DIAGNOSTIC}\n`);
+      process.stderr.write(`${message}\n`);
     } catch {
       // A diagnostic sink failure must not reject the model request.
     }
@@ -250,9 +271,8 @@ export function registerLorelum(
         maxChars: number,
       ): Promise<RequestMessage | undefined> => {
         try {
-          let response = parseResponse(
-            await execute({ cwd: ctx.cwd, signal: readController.signal, request }),
-          );
+          let execution = await execute({ cwd: ctx.cwd, signal: readController.signal, request });
+          let response = parseResponse(execution);
           if (generation !== requestGeneration || readController.signal.aborted) return;
           if (
             request.event === "catalog" &&
@@ -260,13 +280,12 @@ export function registerLorelum(
             request.checkUpdates === true &&
             Object.keys(response).length === 0
           ) {
-            response = parseResponse(
-              await execute({
-                cwd: ctx.cwd,
-                signal: readController.signal,
-                request: { event: "catalog", agentKind: "main" },
-              }),
-            );
+            execution = await execute({
+              cwd: ctx.cwd,
+              signal: readController.signal,
+              request: { event: "catalog", agentKind: "main" },
+            });
+            response = parseResponse(execution);
             if (generation !== requestGeneration || readController.signal.aborted) return;
           }
           // Empty candidates and an explicitly disabled subagent Catalog are normal no-ops.
@@ -283,7 +302,8 @@ export function registerLorelum(
             response.additionalContext.trim().length === 0 ||
             response.additionalContext.length > maxChars
           ) {
-            throw new Error("No usable metadata in bridge response");
+            const stderrDetail = firstStderrLine(execution.stderr);
+            throw new Error(stderrDetail ?? "No usable metadata in bridge response");
           }
           if (
             request.event === "catalog" &&
@@ -308,9 +328,9 @@ export function registerLorelum(
             content: [{ type: "text", text: response.additionalContext }],
             timestamp: Date.now(),
           };
-        } catch {
+        } catch (error) {
           if (generation !== requestGeneration || readController.signal.aborted) return;
-          if (request.event === "catalog") diagnoseCatalog(ctx);
+          if (request.event === "catalog") diagnoseCatalog(ctx, error);
           return;
         }
       };

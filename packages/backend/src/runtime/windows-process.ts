@@ -49,7 +49,11 @@ export function windowsProcessStartTime(pid: number): string | undefined {
   try {
     const state = symbols.WaitForSingleObject(handle, 0);
     if (state === WAIT_OBJECT_0) return undefined;
-    if (state !== WAIT_TIMEOUT) throw new BackendError("backend.state-invalid");
+    if (state !== WAIT_TIMEOUT) {
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(`WaitForSingleObject returned unexpected status ${state} for PID ${pid}`),
+      });
+    }
     const times = Buffer.alloc(32);
     const readable = symbols.GetProcessTimes(
       handle,
@@ -58,7 +62,11 @@ export function windowsProcessStartTime(pid: number): string | undefined {
       ptr(times, 16),
       ptr(times, 24),
     );
-    if (!readable) throw new BackendError("backend.state-invalid");
+    if (!readable) {
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(`GetProcessTimes failed for PID ${pid}`),
+      });
+    }
     return times.readBigUInt64LE(0).toString();
   } finally {
     symbols.CloseHandle(handle);
@@ -84,11 +92,20 @@ export function windowsProcessParentPid(pid: number): number | undefined {
       size,
       ptr(returned, 0),
     );
-    if (status !== 0) throw new BackendError("backend.state-invalid");
+    if (status !== 0) {
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(`NtQueryInformationProcess failed with NTSTATUS ${status} for PID ${pid}`),
+      });
+    }
     const parentPid =
       process.arch === "ia32" ? basic.readUInt32LE(20) : Number(basic.readBigUInt64LE(40));
-    if (!Number.isSafeInteger(parentPid) || parentPid < 1)
-      throw new BackendError("backend.state-invalid");
+    if (!Number.isSafeInteger(parentPid) || parentPid < 1) {
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(
+          `NtQueryInformationProcess returned invalid parent PID ${parentPid} for PID ${pid}`,
+        ),
+      });
+    }
     return parentPid;
   } finally {
     kernel32.CloseHandle(handle);

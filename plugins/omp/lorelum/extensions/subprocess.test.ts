@@ -43,6 +43,7 @@ describe("Lorelum bridge subprocess boundary", () => {
     fake.child.emit("close", 0);
     expect(await pending).toEqual({
       stdout: '{"additionalContext":"Catalog"}\n',
+      stderr: "diagnostic",
       code: 0,
     });
     expect(launch.mock.calls[0]).toEqual([

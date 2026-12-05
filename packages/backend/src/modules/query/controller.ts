@@ -137,13 +137,13 @@ export function queryController(
         } catch (error) {
           const failure = queryFailureDiagnostic(error);
           const rawError = rawErrorEvidence(error);
-          if (traceId !== undefined) {
+          if (traceId !== undefined || failure.status >= 500) {
             requestDiagnostics.emit({
               time: new Date().toISOString(),
               level: "error",
               component: "backend",
               event: "backend.request.failed",
-              traceId,
+              ...(traceId === undefined ? {} : { traceId }),
               requestId,
               route: "query",
               method: "POST",
@@ -151,6 +151,7 @@ export function queryController(
               durationMs: Date.now() - startedAt,
               code: failure.code,
               ...(rawError === undefined ? {} : { rawError }),
+              error,
             });
           }
           return queryFailure(error, body.query.mode !== "keyword");

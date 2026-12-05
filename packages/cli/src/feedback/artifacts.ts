@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { lstat, mkdir, open, rename, rm } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 
+import { CliError, cliErrorCodes } from "../runtime/errors.js";
 import type { FeedbackReport } from "./types.js";
 
 export interface FeedbackArtifact {
@@ -25,7 +26,10 @@ async function ensureSafeDirectory(path: string): Promise<void> {
     return;
   }
   if (!current.isDirectory() || current.isSymbolicLink()) {
-    throw new TypeError("Feedback output directory is unsafe.");
+    throw new CliError(
+      cliErrorCodes.usageInvalid,
+      `Feedback output directory is unsafe: ${absolute} must be a regular directory, not a symlink or file.`,
+    );
   }
 }
 

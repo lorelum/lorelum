@@ -126,10 +126,10 @@ const MAX_LOCATOR_READ_RETRIES = 3;
 function translateStoreErrors(error: unknown): never {
   if (error instanceof StoreRecoveryRequiredError || error instanceof StoreBusyError) throw error;
   if (error instanceof SqliteStateError) {
-    throw new StoreRecoveryRequiredError(`SQLite is missing or corrupt: ${error.message}`);
+    throw new StoreRecoveryRequiredError(`SQLite state is unusable: ${error.message}`, error);
   }
   if (error instanceof LocalStoreStorageError) {
-    throw new StoreRecoveryRequiredError(error.message);
+    throw new StoreRecoveryRequiredError(error.message, error);
   }
   throw error;
 }
@@ -159,8 +159,8 @@ async function readSealedProjection(
   let text: string;
   try {
     text = await readFile(join(artifactDir, PROJECTION_RELATIVE_PATH), "utf8");
-  } catch {
-    throw new StoreRecoveryRequiredError(`cannot read sealed projection for ${artifactDir}`);
+  } catch (error) {
+    throw new StoreRecoveryRequiredError(`cannot read sealed projection for ${artifactDir}`, error);
   }
   return parseProjection(text, artifactDir, layout);
 }

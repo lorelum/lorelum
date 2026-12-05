@@ -129,8 +129,16 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
         return assessment;
       }),
     onStop: shutdown,
-    onStopFailure: () => {
+    onStopFailure: (error) => {
       process.exitCode = 1;
+      diagnostics.emit({
+        time: new Date().toISOString(),
+        level: "error",
+        component: "backend",
+        event: "backend.daemon.stop-failed",
+        code: "backend.failed",
+        error,
+      });
     },
   });
   const store = createLocalStore();
@@ -221,6 +229,7 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
       component: "backend",
       event: "backend.daemon.failed",
       code: "backend.failed",
+      error,
     });
     await flushDiagnostics(diagnosticSink, Date.now() + settings.shutdownTimeoutMs);
     throw new BackendError("backend.failed", { cause: error });

@@ -17,8 +17,13 @@ export interface LoadedLocalRegistry {
   readonly repository: LocalRegistryRepository;
 }
 
-function unavailable(): CliError {
-  return new CliError(cliErrorCodes.registryUnavailable, "The local Pack Registry is unavailable.");
+function unavailable(cause?: unknown): CliError {
+  return new CliError(
+    cliErrorCodes.registryUnavailable,
+    "The local Pack Registry is unavailable.",
+    undefined,
+    cause === undefined ? undefined : { cause },
+  );
 }
 
 async function canonicalWorktree(directory: string, git: MaterializeGitRunner): Promise<string> {
@@ -27,23 +32,23 @@ async function canonicalWorktree(directory: string, git: MaterializeGitRunner): 
     candidate = await realpath(directory);
     const info = await lstat(candidate);
     if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("not a directory");
-  } catch {
-    throw unavailable();
+  } catch (error) {
+    throw unavailable(error);
   }
   let output: Uint8Array;
   try {
     output = await git(["-C", candidate, "rev-parse", "--show-toplevel"], {
       outputLimit: 16 * 1024,
     });
-  } catch {
-    throw unavailable();
+  } catch (error) {
+    throw unavailable(error);
   }
   const reported = new TextDecoder().decode(output).trim();
-  if (reported === "") throw unavailable();
+  if (reported === "") throw unavailable(new Error("git rev-parse returned empty worktree path"));
   try {
     return await realpath(reported);
-  } catch {
-    throw unavailable();
+  } catch (error) {
+    throw unavailable(error);
   }
 }
 
@@ -60,9 +65,16 @@ export async function loadLocalRegistry(
     });
   } catch (error) {
     if (error instanceof CliError && error.code === cliErrorCodes.sourceInvalid) {
-      throw new CliError(cliErrorCodes.registryInvalid, "The Pack Registry is invalid.");
+      throw new CliError(
+        cliErrorCodes.registryInvalid,
+        "The Pack Registry is invalid.",
+        undefined,
+        {
+          cause: error,
+        },
+      );
     }
-    throw unavailable();
+    throw unavailable(error);
   }
   return Object.freeze({
     registry: decodeRegistryDescriptor(new TextDecoder().decode(descriptor)),

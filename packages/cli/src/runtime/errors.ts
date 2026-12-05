@@ -44,8 +44,11 @@ export class CliError extends Error {
   }
 }
 
-export function invalidInvocationError(message = "The command invocation is invalid."): CliError {
-  return new CliError(cliErrorCodes.usageInvalid, message);
+export function invalidInvocationError(
+  message = "The command invocation is invalid.",
+  options?: ErrorOptions,
+): CliError {
+  return new CliError(cliErrorCodes.usageInvalid, message, undefined, options);
 }
 
 /** Preserves only errors declared by the selected command's public allowlist. */
@@ -55,13 +58,14 @@ export function toVisibleCliError(
   command = "unknown",
 ): CliError {
   const cliError = toCliError(error, command);
-  if (!visibleErrorCodes.includes(cliError.code)) return unexpectedRuntimeError();
+  if (!visibleErrorCodes.includes(cliError.code)) return unexpectedRuntimeError(error);
   if (
     cliError.code === cliErrorCodes.usageInvalid &&
     cliError.message === "The command invocation is invalid."
   ) {
     return invalidInvocationError(
       `Invalid invocation. Run ${helpCommand(command)} to see valid arguments.`,
+      { cause: cliError },
     );
   }
   return cliError;
@@ -75,10 +79,11 @@ function toCliError(error: unknown, command: string): CliError {
   if (isCommanderError(error)) {
     return invalidInvocationError(
       `${commanderFailureReason(error.code, command)} Run ${helpCommand(command)} to see valid arguments.`,
+      { cause: error },
     );
   }
 
-  return unexpectedRuntimeError();
+  return unexpectedRuntimeError(error);
 }
 
 function helpCommand(command: string): string {
@@ -108,8 +113,13 @@ function commanderFailureReason(code: string, command: string): string {
   }
 }
 
-function unexpectedRuntimeError(): CliError {
-  return new CliError(cliErrorCodes.runtimeUnexpected, "The command could not be completed.");
+function unexpectedRuntimeError(cause?: unknown): CliError {
+  return new CliError(
+    cliErrorCodes.runtimeUnexpected,
+    "The command could not be completed.",
+    undefined,
+    cause === undefined ? undefined : { cause },
+  );
 }
 
 function isCommanderError(error: unknown): error is { code: string } {

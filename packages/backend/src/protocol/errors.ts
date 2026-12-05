@@ -66,8 +66,12 @@ export const backendRemoteErrorCodes = [
 export type BackendRemoteErrorCode = (typeof backendRemoteErrorCodes)[number];
 
 export class BackendRemoteError extends Error {
-  constructor(readonly code: BackendRemoteErrorCode) {
-    super("The local backend could not complete this request.");
+  constructor(
+    readonly code: BackendRemoteErrorCode,
+    message = "The local backend could not complete this request.",
+    options?: ErrorOptions,
+  ) {
+    super(message, options);
     this.name = "BackendRemoteError";
   }
 }

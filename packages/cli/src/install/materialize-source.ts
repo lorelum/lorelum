@@ -12,6 +12,7 @@ import type { RegistryRelease } from "@lorelum/format";
 import { CliError, cliErrorCodes } from "../runtime/errors.js";
 
 const GIT_TIMEOUT_MS = 60_000;
+const MAX_GIT_STDERR_BYTES = 4_096;
 const MAX_SOURCE_TREE_ENTRIES = 2_048;
 const MAX_SOURCE_TREE_LISTING_BYTES = 1024 * 1024;
 const REMOTE_GIT_PROTOCOL_CONFIG = [
@@ -84,12 +85,56 @@ export type MaterializeGitRunner = (
   options?: GitCommandOptions,
 ) => Promise<Uint8Array>;
 
-function sourceUnavailable(): CliError {
-  return new CliError(cliErrorCodes.sourceUnavailable, "The Pack source is unavailable.");
+function sourceUnavailable(cause?: unknown): CliError {
+  return new CliError(
+    cliErrorCodes.sourceUnavailable,
+    "The Pack source is unavailable.",
+    undefined,
+    cause === undefined ? undefined : { cause },
+  );
 }
 
-function sourceInvalid(): CliError {
-  return new CliError(cliErrorCodes.sourceInvalid, "The Pack source is invalid.");
+function sourceInvalid(cause?: unknown): CliError {
+  return new CliError(
+    cliErrorCodes.sourceInvalid,
+    "The Pack source is invalid.",
+    undefined,
+    cause === undefined ? undefined : { cause },
+  );
+}
+
+function createBoundedTextTailCollector(
+  stream: ReadableStream<Uint8Array> | number | undefined,
+  maxBytes: number,
+): { readonly promise: Promise<string>; cancel(): Promise<void> } {
+  if (!(stream instanceof ReadableStream)) {
+    return { promise: Promise.resolve(""), cancel: async () => undefined };
+  }
+  const reader = stream.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  const promise = (async () => {
+    try {
+      /* eslint-disable no-await-in-loop -- stream chunks arrive serially */
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        text += decoder.decode(value, { stream: true });
+        if (text.length > maxBytes) text = text.slice(-maxBytes);
+      }
+      /* eslint-enable no-await-in-loop */
+      text += decoder.decode();
+    } catch {
+      // Cancelled or broken pipe; keep whatever diagnostic tail was already collected.
+    }
+    return text.trim().slice(-maxBytes);
+  })();
+  return {
+    promise,
+    cancel: async () => {
+      await reader.cancel().catch(() => undefined);
+    },
+  };
 }
 
 export interface MaterializedPackSource {
@@ -110,16 +155,22 @@ async function runGitWithEnvironment(
     subprocess = Bun.spawn(["git", ...arguments_], {
       env: environment,
       ...(input === undefined ? {} : { stdin: input }),
-      stderr: "ignore",
+      stderr: "pipe",
       stdout: outputLimit === undefined ? "ignore" : "pipe",
     });
-  } catch {
-    throw sourceUnavailable();
+  } catch (error) {
+    throw sourceUnavailable(error);
   }
   if (outputLimit !== undefined && !(subprocess.stdout instanceof ReadableStream)) {
-    throw sourceUnavailable();
+    throw sourceUnavailable(new Error("git subprocess did not expose stdout stream"));
   }
-  const timeout = setTimeout(() => subprocess.kill(), GIT_TIMEOUT_MS);
+  const stderrCollector = createBoundedTextTailCollector(subprocess.stderr, MAX_GIT_STDERR_BYTES);
+  let timedOut = false;
+  const timeout = setTimeout(() => {
+    timedOut = true;
+    subprocess.kill();
+    void stderrCollector.cancel();
+  }, GIT_TIMEOUT_MS);
   try {
     let output: Uint8Array | undefined;
     if (outputLimit !== undefined) {
@@ -133,7 +184,7 @@ async function runGitWithEnvironment(
         total += chunk.value.byteLength;
         if (total > outputLimit) {
           await reader.cancel();
-          throw sourceInvalid();
+          throw sourceInvalid(new Error(`git output exceeded limit (${outputLimit} bytes)`));
         }
         chunks.push(chunk.value);
       }
@@ -145,7 +196,21 @@ async function runGitWithEnvironment(
         offset += chunk.byteLength;
       }
     }
-    if ((await subprocess.exited) !== 0) throw sourceUnavailable();
+    const exitCode = await subprocess.exited;
+    // Bound stderr drain after parent exit so a descendant holding the pipe open cannot stall git.
+    const drainTimeout = setTimeout(() => {
+      void stderrCollector.cancel();
+    }, 100);
+    const stderrTail = await stderrCollector.promise.finally(() => clearTimeout(drainTimeout));
+    if (exitCode !== 0) {
+      const subcommand = arguments_.find((arg) => !arg.startsWith("-")) ?? "git";
+      const detail = stderrTail ? `: ${stderrTail}` : "";
+      throw sourceUnavailable(
+        new Error(
+          `git ${subcommand} failed (exit=${exitCode}, signal=${subprocess.signalCode ?? "none"}, timedOut=${timedOut})${detail}`,
+        ),
+      );
+    }
     return output ?? new Uint8Array();
   } catch (error) {
     try {
@@ -153,6 +218,7 @@ async function runGitWithEnvironment(
     } catch {
       // The process already exited; retain the primary typed error.
     }
+    await stderrCollector.cancel();
     await subprocess.exited.catch(() => undefined);
     throw error;
   } finally {
@@ -436,7 +502,7 @@ export async function materializeRegistryRelease(
   } catch (error) {
     await rm(temporaryRoot, { force: true, recursive: true }).catch(() => undefined);
     if (error instanceof CliError) throw error;
-    throw sourceInvalid();
+    throw sourceInvalid(error);
   }
 }
 
@@ -456,7 +522,9 @@ export async function materializeLocalRegistryRelease(
       },
     );
     const resolvedCommit = new TextDecoder().decode(commitOutput).trim();
-    if (!/^[0-9a-f]{40,64}$/.test(resolvedCommit)) throw sourceUnavailable();
+    if (!/^[0-9a-f]{40,64}$/.test(resolvedCommit)) {
+      throw sourceUnavailable(new Error(`Unexpected git rev-parse output for ${release.ref}`));
+    }
     const blobs = await inspectSourceTree(worktree, release.path, git, resolvedCommit);
     await materializeBlobs(worktree, blobs, packDirectory, git, readLocalBlobs);
     return {
@@ -468,6 +536,6 @@ export async function materializeLocalRegistryRelease(
   } catch (error) {
     await rm(temporaryRoot, { force: true, recursive: true }).catch(() => undefined);
     if (error instanceof CliError) throw error;
-    throw sourceUnavailable();
+    throw sourceUnavailable(error);
   }
 }

@@ -7,10 +7,13 @@ import { win32 } from "node:path";
 
 export const BRIDGE_TIMEOUT_MS = 10_000;
 const MAX_STDOUT_BYTES = 32_768;
+const MAX_STDERR_BYTES = 4_096;
 
 export interface BridgeExecution {
   stdout: string;
+  stderr?: string;
   code: number | null;
+  signal?: NodeJS.Signals | null;
 }
 
 export type BridgeRequest =
@@ -85,6 +88,7 @@ export function createBridgeExecutor(
     }
     let stdout = "";
     let stdoutBytes = 0;
+    let stderr = "";
     let settled = false;
     const cleanup = () => {
       clearTimeout(timer);
@@ -129,7 +133,7 @@ export function createBridgeExecutor(
       options.timeoutMs ?? BRIDGE_TIMEOUT_MS,
     );
     child.stdout.setEncoding("utf8");
-    child.stderr.resume();
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (chunk: string) => {
       if (settled) return;
       stdoutBytes += Buffer.byteLength(chunk, "utf8");
@@ -139,15 +143,24 @@ export function createBridgeExecutor(
       }
       stdout += chunk;
     });
+    child.stderr.on("data", (chunk: string) => {
+      if (settled) return;
+      stderr = (stderr + chunk).slice(-MAX_STDERR_BYTES);
+    });
     child.on("error", (error) => fail(error));
     child.stdin.on("error", (error) => fail(error));
     child.stdout.on("error", (error) => fail(error));
     child.stderr.on("error", (error) => fail(error));
-    child.on("close", (code) => {
+    child.on("close", (code, closeSignal) => {
       if (settled) return;
       settled = true;
       cleanup();
-      resolve({ stdout, code });
+      resolve({
+        stdout,
+        ...(stderr.trim().length > 0 ? { stderr: stderr.trim() } : {}),
+        code,
+        ...(closeSignal ? { signal: closeSignal } : {}),
+      });
     });
     signal.addEventListener("abort", cancel, { once: true });
     if (signal.aborted) cancel();

@@ -47,10 +47,25 @@ export function indexController(
     })
     .get(
       BACKEND_ROUTES.indexStatus,
-      async ({ query }) => {
+      async ({ query, request }) => {
         try {
           return await runtime.indexStatus({ rootPath: query.storageRoot }, targetForStatus(query));
         } catch (error) {
+          const traceId = requestTraceId(request);
+          const failureStatus =
+            error instanceof BackendRemoteError && error.code === "usage.invalid" ? 400 : 503;
+          withDiagnosticLevel(diagnostics, requestDiagnosticLevel(request)).emit({
+            time: new Date().toISOString(),
+            level: "error",
+            component: "backend",
+            event: "backend.request.failed",
+            ...(traceId === undefined ? {} : { traceId }),
+            route: "index",
+            method: "GET",
+            status: failureStatus,
+            code: publicErrorCode(error),
+            error,
+          });
           return indexFailure(error);
         }
       },
@@ -138,21 +153,22 @@ async function handleIndexMutation(
     }
     return status(202, operation);
   } catch (error) {
-    if (traceId !== undefined) {
-      requestDiagnostics.emit({
-        time: new Date().toISOString(),
-        level: "error",
-        component: "backend",
-        event: "backend.request.failed",
-        traceId,
-        requestId,
-        route: "index",
-        method: "POST",
-        status: 503,
-        durationMs: Date.now() - startedAt,
-        code: publicErrorCode(error),
-      });
-    }
+    const failureStatus =
+      error instanceof BackendRemoteError && error.code === "usage.invalid" ? 400 : 503;
+    requestDiagnostics.emit({
+      time: new Date().toISOString(),
+      level: "error",
+      component: "backend",
+      event: "backend.request.failed",
+      ...(traceId === undefined ? {} : { traceId }),
+      requestId,
+      route: "index",
+      method: "POST",
+      status: failureStatus,
+      durationMs: Date.now() - startedAt,
+      code: publicErrorCode(error),
+      error,
+    });
     return indexFailure(error);
   }
 }
@@ -259,7 +275,13 @@ function indexFailure(error: unknown) {
   if (error instanceof BackendRemoteError && error.code === "usage.invalid")
     return status(400, domainError(error.code, "The command invocation is invalid."));
   if (error instanceof EmbeddingError) {
-    return status(503, { error: { code: error.code, message: error.message } });
+    return status(503, {
+      error: {
+        code: error.code,
+        message: error.message,
+        ...(error.resource === undefined ? {} : { resource: error.resource }),
+      },
+    });
   }
   if (error instanceof StoreBusyError)
     return status(503, domainError("store.busy", "The local Pack store is busy."));

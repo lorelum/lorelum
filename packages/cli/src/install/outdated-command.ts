@@ -24,7 +24,7 @@ export function createOutdatedCommand(services: InstallCommandServices): Command
     errorCodes: updateErrorCodes,
     resultSchema: reportSchema("outdated"),
     exitCodes: [0, 1, 2],
-    async handler({ options, positionals }) {
+    async handler({ options, positionals, log }) {
       try {
         const selector = optionString(options, "registry");
         if (selector !== undefined && positionals.length === 0)
@@ -43,6 +43,15 @@ export function createOutdatedCommand(services: InstallCommandServices): Command
           const check = await checkUpdate(releases, target, selector, "pack.outdated");
           switch (check.kind) {
             case "failed":
+              log?.warn(
+                "pack.outdated.item-failed",
+                {
+                  pack: target.name,
+                  code: check.error.code,
+                  ...(check.source === undefined ? {} : { source: check.source }),
+                },
+                check.error,
+              );
               items.push(
                 failedItem(
                   { ...base, ...(check.source === undefined ? {} : { source: check.source }) },

@@ -24,8 +24,11 @@ export interface DownloadOptions {
 }
 
 export class DownloadError extends Error {
-  constructor(readonly reason: string) {
-    super(`download failed: ${reason}`);
+  constructor(
+    readonly reason: string,
+    options?: ErrorOptions,
+  ) {
+    super(`download failed: ${reason}`, options);
     this.name = "DownloadError";
   }
 }
@@ -109,7 +112,8 @@ async function transfer(
     try {
       validateResponse(response, offset, options.bytes);
     } catch (error) {
-      failure = error instanceof DownloadError ? error : new DownloadError("network");
+      failure =
+        error instanceof DownloadError ? error : new DownloadError("network", { cause: error });
       request.destroy(failure);
     }
   });
@@ -130,8 +134,8 @@ async function transfer(
       const downloadedBytes =
         statSync(options.destination, { throwIfNoEntry: false })?.size ?? offset;
       options.onProgress({ downloadedBytes, totalBytes: options.bytes, attempt });
-    } catch {
-      failure = new DownloadError("filesystem");
+    } catch (error) {
+      failure = new DownloadError("filesystem", { cause: error });
       request.destroy(failure);
     }
   }, testing.progressIntervalMs ?? 250);
@@ -181,18 +185,18 @@ function validateUrl(value: URL | string | undefined, testing: DownloadTestingOp
       url.hash
     )
       throw new Error("unsupported URL");
-  } catch {
-    throw new DownloadError("invalid-url");
+  } catch (error) {
+    throw new DownloadError("invalid-url", { cause: error });
   }
 }
 
 function classifyFailure(error: unknown, signal: AbortSignal): DownloadError {
-  if (signal.aborted) return new DownloadError("cancelled");
+  if (signal.aborted) return new DownloadError("cancelled", { cause: error });
   if (error instanceof DownloadError) return error;
   if (error instanceof Error && "code" in error && typeof error.code === "string") {
-    if (TRANSIENT_CODES.has(error.code)) return new DownloadError("network");
+    if (TRANSIENT_CODES.has(error.code)) return new DownloadError("network", { cause: error });
   }
-  return new DownloadError("transfer");
+  return new DownloadError("transfer", { cause: error });
 }
 
 function isRetryable(reason: string): boolean {
@@ -207,7 +211,7 @@ async function fileSize(path: string): Promise<number> {
     return (await stat(path)).size;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
-    throw new DownloadError("filesystem");
+    throw new DownloadError("filesystem", { cause: error });
   }
 }
 

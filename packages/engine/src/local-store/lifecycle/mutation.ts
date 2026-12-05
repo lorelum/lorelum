@@ -87,7 +87,7 @@ export async function withStoreMutation<T>(
   } catch (error) {
     // A corrupt journal, manifest, or database is shared by all subsequent writers.
     if (error instanceof SqliteStateError || error instanceof ManifestError) {
-      throw new StoreRecoveryRequiredError(error.message);
+      throw new StoreRecoveryRequiredError(error.message, error);
     }
     throw error;
   } finally {

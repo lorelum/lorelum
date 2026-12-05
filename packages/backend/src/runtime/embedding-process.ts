@@ -111,6 +111,7 @@ export function createEmbeddingProcess(
   }
   async function launch(signal: AbortSignal, deadline: number) {
     const resources = config;
+    let lastFailure: unknown;
     for (let attempt = 0; attempt < MAX_BIND_ATTEMPTS; attempt++) {
       signal.throwIfAborted();
       const port = await reservePort();
@@ -225,17 +226,23 @@ export function createEmbeddingProcess(
           } finally {
             probeTimeout.dispose();
           }
-        } catch {
+        } catch (probeError) {
+          lastFailure = probeError;
           signal.throwIfAborted();
           await Bun.sleep(STARTUP_POLL_MS);
         }
       }
-      if (owned.exitCode === null && owned.signalCode === null)
-        throw new EmbeddingError("embedding.deadline-exceeded");
+      if (owned.exitCode === null && owned.signalCode === null) {
+        throw new EmbeddingError("embedding.deadline-exceeded", { cause: lastFailure });
+      }
+      lastFailure = new Error(
+        `native embedding process exited before readiness (attempt ${attempt + 1}/${MAX_BIND_ATTEMPTS}, code=${owned.exitCode ?? "null"}, signal=${owned.signalCode ?? "null"})`,
+        ...(lastFailure === undefined ? [] : [{ cause: lastFailure }]),
+      );
       // Only a confirmed exited child can be replaced, never an existing listener.
       await completion;
     }
-    throw new EmbeddingError("embedding.failed");
+    throw new EmbeddingError("embedding.failed", { cause: lastFailure });
   }
   function stop(deadline: number): Promise<void> {
     if (stopTask) return stopTask;
@@ -277,9 +284,13 @@ async function reservePort(): Promise<number> {
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       server.close((error) => {
-        if (error || !address || typeof address === "string")
-          reject(new EmbeddingError("embedding.failed"));
-        else resolve(address.port);
+        if (error || !address || typeof address === "string") {
+          reject(
+            new EmbeddingError("embedding.failed", {
+              cause: error ?? new Error("Failed to reserve ephemeral loopback port"),
+            }),
+          );
+        } else resolve(address.port);
       });
     });
   });

@@ -121,7 +121,16 @@ export async function prepareModel(
               : error.reason === "range-unsupported"
                 ? "embedding.download-range-unsupported"
                 : "embedding.download-failed";
-          throw new EmbeddingError(code);
+          dependencies.diagnostics?.emit({
+            time: new Date().toISOString(),
+            level: "warn",
+            component: "backend",
+            event: "backend.download.failed",
+            code,
+            reason: error.reason,
+            error,
+          });
+          throw new EmbeddingError(code, { cause: error });
         }
         throw error;
       }

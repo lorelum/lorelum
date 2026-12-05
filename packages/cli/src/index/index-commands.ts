@@ -136,9 +136,17 @@ function toOperation(value: IndexOperation): JsonValue {
     ) {
       throw storeCliError(value.error as (typeof indexOperationStoreErrorCodes)[number]);
     }
-    throw new BackendError("backend.failed");
+    throw new BackendError("backend.failed", {
+      cause: new Error(
+        `Index operation ${value.operationId} failed with error "${value.error ?? "unknown"}"`,
+      ),
+    });
   }
-  if (value.index === undefined) throw new BackendError("backend.failed");
+  if (value.index === undefined) {
+    throw new BackendError("backend.failed", {
+      cause: new Error(`Index operation ${value.operationId} completed without index status`),
+    });
+  }
   return { operationId: value.operationId, state: value.state, index: toStatus(value.index) };
 }
 
@@ -211,7 +219,7 @@ function command(
             error.code as (typeof indexOperationStoreErrorCodes)[number],
           )
         ) {
-          throw storeCliError(error.code as (typeof indexOperationStoreErrorCodes)[number]);
+          throw storeCliError(error.code as (typeof indexOperationStoreErrorCodes)[number], error);
         }
         throw error;
       }
@@ -219,12 +227,17 @@ function command(
   };
 }
 
-function storeCliError(code: (typeof indexOperationStoreErrorCodes)[number]): CliError {
+function storeCliError(
+  code: (typeof indexOperationStoreErrorCodes)[number],
+  cause?: unknown,
+): CliError {
   return new CliError(
     code,
     code === "store.busy"
       ? "The local Pack store is busy."
       : "The local Pack store requires recovery.",
+    undefined,
+    cause === undefined ? undefined : { cause },
   );
 }
 

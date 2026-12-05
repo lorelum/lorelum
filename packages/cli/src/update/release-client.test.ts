@@ -108,3 +108,57 @@ test("uses one caller signal for every page and cancels a stalled response body 
   await expect(pending).rejects.toMatchObject({ name: "TimeoutError" });
   expect(calls).toBe(2);
 });
+
+test("classifies GitHub 403 rate limits with reset metadata and falls back anonymously on stale token 401", async () => {
+  const resetEpoch = Math.floor(Date.now() / 1000) + 600;
+  await expect(
+    listReleases(
+      "prerelease",
+      target,
+      async () =>
+        new Response("rate limit exceeded", {
+          status: 403,
+          headers: {
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": String(resetEpoch),
+          },
+        }),
+    ),
+  ).rejects.toMatchObject({
+    name: "ReleaseCheckError",
+    kind: "rate-limited",
+    details: { status: 403 },
+  });
+
+  const authHeaders: Array<string | null> = [];
+  const releases = await listReleases(
+    "prerelease",
+    target,
+    async (_url, init) => {
+      const headers = new Headers(init.headers);
+      authHeaders.push(headers.get("authorization"));
+      if (authHeaders.length === 1) return new Response("Bad credentials", { status: 401 });
+      return new Response(JSON.stringify([release("v0.1.0-alpha.8")]));
+    },
+    undefined,
+    { token: "stale-token" },
+  );
+  expect(authHeaders).toEqual(["Bearer stale-token", null]);
+  expect(releases.map((item) => item.version)).toEqual(["0.1.0-alpha.8"]);
+
+  await expect(
+    listReleases(
+      "prerelease",
+      target,
+      async () =>
+        new Response("secondary rate limit", {
+          status: 403,
+          headers: { "x-ratelimit-remaining": "55", "retry-after": "120" },
+        }),
+    ),
+  ).rejects.toMatchObject({
+    name: "ReleaseCheckError",
+    kind: "rate-limited",
+    details: { status: 403, retryAfterSeconds: 120 },
+  });
+});

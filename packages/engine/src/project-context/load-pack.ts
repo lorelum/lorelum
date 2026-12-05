@@ -21,8 +21,8 @@ export interface LoadedProjectPack {
 }
 
 export class ProjectPackLoadError extends Error {
-  constructor() {
-    super("Project Pack cannot be safely loaded.");
+  constructor(message = "Project Pack cannot be safely loaded.", options?: ErrorOptions) {
+    super(message, options);
     this.name = "ProjectPackLoadError";
   }
 }
@@ -50,15 +50,40 @@ function snapshotPack(pack: Pack): PackSnapshot {
 }
 
 async function readRegularFile(root: string, path: string, budget: Budget): Promise<string> {
-  const info = await lstat(path).catch(() => undefined);
-  if (info === undefined || info.isSymbolicLink() || !info.isFile() || info.size > MAX_FILE_BYTES) {
-    throw new ProjectPackLoadError();
+  const rel = relativePath(root, path);
+  let info;
+  try {
+    info = await lstat(path);
+  } catch (error) {
+    throw new ProjectPackLoadError(`Cannot stat project Pack file ${rel}`, { cause: error });
   }
-  const content = await readFile(path).catch(() => undefined);
-  if (content === undefined || content.byteLength > MAX_FILE_BYTES)
-    throw new ProjectPackLoadError();
+  if (info.isSymbolicLink() || !info.isFile()) {
+    throw new ProjectPackLoadError(
+      `Project Pack file ${rel} is ${info.isSymbolicLink() ? "a symlink" : "not a regular file"}`,
+    );
+  }
+  if (info.size > MAX_FILE_BYTES) {
+    throw new ProjectPackLoadError(
+      `Project Pack file ${rel} exceeds ${MAX_FILE_BYTES} bytes (${info.size})`,
+    );
+  }
+  let content: Buffer;
+  try {
+    content = await readFile(path);
+  } catch (error) {
+    throw new ProjectPackLoadError(`Cannot read project Pack file ${rel}`, { cause: error });
+  }
+  if (content.byteLength > MAX_FILE_BYTES) {
+    throw new ProjectPackLoadError(
+      `Project Pack file ${rel} exceeds ${MAX_FILE_BYTES} bytes (${content.byteLength})`,
+    );
+  }
   budget.totalBytes += content.byteLength;
-  if (budget.totalBytes > MAX_TOTAL_BYTES) throw new ProjectPackLoadError();
+  if (budget.totalBytes > MAX_TOTAL_BYTES) {
+    throw new ProjectPackLoadError(
+      `Project Pack exceeds total size budget (${MAX_TOTAL_BYTES} bytes)`,
+    );
+  }
   return content.toString("utf8");
 }
 
@@ -68,16 +93,36 @@ async function discoverPracticePaths(
   budget: Budget,
   depth = 0,
 ): Promise<readonly string[]> {
-  if (depth > MAX_DIRECTORY_DEPTH) throw new ProjectPackLoadError();
+  if (depth > MAX_DIRECTORY_DEPTH) {
+    throw new ProjectPackLoadError(
+      `Project Pack exceeds max directory depth (${MAX_DIRECTORY_DEPTH})`,
+    );
+  }
   budget.directories += 1;
-  if (budget.directories > MAX_DIRECTORIES) throw new ProjectPackLoadError();
-  const handle = await opendir(directory).catch(() => undefined);
-  if (handle === undefined) throw new ProjectPackLoadError();
+  if (budget.directories > MAX_DIRECTORIES) {
+    throw new ProjectPackLoadError(`Project Pack exceeds max directories (${MAX_DIRECTORIES})`);
+  }
+  let handle;
+  try {
+    handle = await opendir(directory);
+  } catch (error) {
+    throw new ProjectPackLoadError(
+      `Cannot open project Pack directory ${relativePath(root, directory) || "."}`,
+      { cause: error },
+    );
+  }
   const paths: string[] = [];
   /* eslint-disable no-await-in-loop -- bounded recursive traversal preserves one budget. */
   for await (const entry of handle) {
     budget.entries += 1;
-    if (budget.entries > MAX_ENTRIES || entry.isSymbolicLink()) throw new ProjectPackLoadError();
+    if (budget.entries > MAX_ENTRIES) {
+      throw new ProjectPackLoadError(`Project Pack exceeds max directory entries (${MAX_ENTRIES})`);
+    }
+    if (entry.isSymbolicLink()) {
+      throw new ProjectPackLoadError(
+        `Project Pack entry ${relativePath(root, join(directory, entry.name))} is a symlink`,
+      );
+    }
     const path = join(directory, entry.name);
     if (entry.isDirectory()) {
       paths.push(...(await discoverPracticePaths(root, path, budget, depth + 1)));
@@ -85,9 +130,15 @@ async function discoverPracticePaths(
     }
     if (entry.isFile() && entry.name.endsWith(".md")) {
       budget.practiceFiles += 1;
-      if (budget.practiceFiles > MAX_PRACTICE_FILES) throw new ProjectPackLoadError();
+      if (budget.practiceFiles > MAX_PRACTICE_FILES) {
+        throw new ProjectPackLoadError(
+          `Project Pack exceeds max Practice files (${MAX_PRACTICE_FILES})`,
+        );
+      }
       const sourcePath = relativePath(root, path);
-      if (!isPracticeSourcePath(sourcePath)) throw new ProjectPackLoadError();
+      if (!isPracticeSourcePath(sourcePath)) {
+        throw new ProjectPackLoadError(`Invalid Practice source path ${sourcePath}`);
+      }
       paths.push(path);
     }
   }
@@ -100,20 +151,31 @@ async function discoverPracticePaths(
  * outage. Pack metadata and filesystem containment remain all-or-nothing.
  */
 export async function loadProjectPack(rootPath: string): Promise<LoadedProjectPack> {
-  const root = await lstat(rootPath).catch(() => undefined);
-  if (root === undefined || root.isSymbolicLink() || !root.isDirectory()) {
-    throw new ProjectPackLoadError();
+  let root;
+  try {
+    root = await lstat(rootPath);
+  } catch (error) {
+    throw new ProjectPackLoadError(`Cannot stat project Pack root ${rootPath}`, { cause: error });
+  }
+  if (root.isSymbolicLink() || !root.isDirectory()) {
+    throw new ProjectPackLoadError(
+      `Project Pack root ${rootPath} is ${root.isSymbolicLink() ? "a symlink" : "not a directory"}`,
+    );
   }
   const budget: Budget = { entries: 0, directories: 0, practiceFiles: 0, totalBytes: 0 };
   let pack: Pack;
   try {
     const parsed = parseYaml(await readRegularFile(rootPath, join(rootPath, "pack.yaml"), budget));
     const result = PackSchema.safeParse(parsed);
-    if (!result.success) throw new ProjectPackLoadError();
+    if (!result.success) {
+      throw new ProjectPackLoadError(`Invalid pack.yaml: ${result.error.message}`, {
+        cause: result.error,
+      });
+    }
     pack = result.data;
   } catch (error) {
     if (error instanceof ProjectPackLoadError) throw error;
-    throw new ProjectPackLoadError();
+    throw new ProjectPackLoadError("Failed to parse project Pack pack.yaml", { cause: error });
   }
 
   const paths = await discoverPracticePaths(rootPath, join(rootPath, "practices"), budget);

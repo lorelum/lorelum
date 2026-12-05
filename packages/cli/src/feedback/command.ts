@@ -134,56 +134,57 @@ export function createFeedbackCommand(
         throw invalidInvocationError("--include-logs must be info or debug.");
       const outputDirectory =
         outputValue === undefined ? services.defaultOutputDirectory() : outputValue;
-      try {
-        let report: FeedbackReport;
-        if (traceValue !== undefined) {
-          if (typeof traceValue !== "string" || !isTraceId(traceValue) || !isKind(kindValue)) {
+      let report: FeedbackReport;
+      if (traceValue !== undefined) {
+        if (typeof traceValue !== "string" || !isTraceId(traceValue) || !isKind(kindValue)) {
+          throw invalidInvocationError("--trace-id must be a valid trace ID and requires --kind.");
+        }
+        const projection = await services.readTraceDiagnostics(traceValue);
+        const detailed = await (services.readTraceLogs ?? readTraceLogs)(
+          traceValue,
+          includeLogs === "debug" ? "debug" : "info",
+        );
+        report = reportFromTrace(traceValue, kindValue, projection, detailed);
+      } else {
+        if (typeof inputValue !== "string" || includeLogs !== undefined)
+          throw invalidInvocationError(
+            "--input must be a file path or -, and cannot be combined with --include-logs.",
+          );
+        let parsed;
+        try {
+          parsed = parseFeedbackDraftInput(JSON.parse(await services.readInput(inputValue)));
+        } catch (error) {
+          if (error instanceof SyntaxError || error instanceof TypeError) {
             throw invalidInvocationError(
-              "--trace-id must be a valid trace ID and requires --kind.",
+              "Invalid feedback input. Check the input file's JSON and required fields.",
+              { cause: error },
             );
           }
-          const projection = await services.readTraceDiagnostics(traceValue);
-          const detailed = await (services.readTraceLogs ?? readTraceLogs)(
-            traceValue,
-            includeLogs === "debug" ? "debug" : "info",
-          );
-          report = reportFromTrace(traceValue, kindValue, projection, detailed);
-        } else {
-          if (typeof inputValue !== "string" || includeLogs !== undefined)
-            throw invalidInvocationError(
-              "--input must be a file path or -, and cannot be combined with --include-logs.",
-            );
-          const parsed = parseFeedbackDraftInput(JSON.parse(await services.readInput(inputValue)));
-          if (kindValue !== undefined && kindValue !== parsed.kind)
-            throw invalidInvocationError("--kind must match the kind in the input file.");
-          report = reportFromInput(parsed);
+          throw error;
         }
-        const artifact = await services.publish(
-          outputDirectory,
-          report,
-          renderReportMarkdown(report),
-        );
-        return {
-          data: {
-            state: "draft",
-            reportPath: artifact.reportPath,
-            markdownPath: artifact.markdownPath,
-            summary: report.summary,
-            externalReview: {
-              required: report.externalReview.required,
-              selectedRawFields: [...report.externalReview.selectedRawFields],
-              credentialSignals: [...report.externalReview.credentialSignals],
-            },
-            missingEvidence: [...report.missingEvidence],
-          } satisfies JsonValue,
-        };
-      } catch (error) {
-        if (error instanceof SyntaxError || error instanceof TypeError)
-          throw invalidInvocationError(
-            "Invalid feedback input. Check the input file's JSON and required fields.",
-          );
-        throw error;
+        if (kindValue !== undefined && kindValue !== parsed.kind)
+          throw invalidInvocationError("--kind must match the kind in the input file.");
+        report = reportFromInput(parsed);
       }
+      const artifact = await services.publish(
+        outputDirectory,
+        report,
+        renderReportMarkdown(report),
+      );
+      return {
+        data: {
+          state: "draft",
+          reportPath: artifact.reportPath,
+          markdownPath: artifact.markdownPath,
+          summary: report.summary,
+          externalReview: {
+            required: report.externalReview.required,
+            selectedRawFields: [...report.externalReview.selectedRawFields],
+            credentialSignals: [...report.externalReview.credentialSignals],
+          },
+          missingEvidence: [...report.missingEvidence],
+        } satisfies JsonValue,
+      };
     },
   };
 }

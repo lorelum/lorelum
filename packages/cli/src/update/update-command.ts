@@ -9,7 +9,7 @@ import {
   runInstaller,
   type ManagedInstall,
 } from "./managed-install.js";
-import { listReleases } from "./release-client.js";
+import { listReleases, ReleaseCheckError } from "./release-client.js";
 import {
   defaultChannel,
   releaseTarget,
@@ -97,13 +97,19 @@ export function createCliUpdateCommand(services: UpdateServices = {}): CommandDe
       try {
         releases = await (services.list ?? listReleases)(channel, target);
       } catch (error) {
-        invocation.log?.warn("update.release-check-failed", {
-          reason: error instanceof Error ? error.name : "unknown",
-        });
-        throw new CliError(
-          codes.unavailable,
-          "Could not check Lorelum releases. Check your connection or proxy and retry later; your installation was not changed.",
+        const failure = error instanceof ReleaseCheckError ? error : undefined;
+        invocation.log?.warn(
+          "update.release-check-failed",
+          {
+            kind: failure?.kind ?? "unknown",
+            ...(failure?.details.status === undefined ? {} : { status: failure.details.status }),
+            ...(failure?.details.resetAt === undefined ? {} : { resetAt: failure.details.resetAt }),
+          },
+          error,
         );
+        throw new CliError(codes.unavailable, releaseUnavailableMessage(failure), undefined, {
+          cause: error,
+        });
       }
       const result = selectUpdate(toolVersion, channel, releases, managed !== undefined);
       if (!apply || result.status !== "available") return { data: { ...result } };
@@ -125,14 +131,27 @@ export function createCliUpdateCommand(services: UpdateServices = {}): CommandDe
       );
       let installed = false;
       let failureReason: InstallerFailure["reason"] = "unknown";
+      let installError: unknown;
       try {
         installed = await (services.install ?? runInstaller)(current, result.latestVersion!);
       } catch (error) {
+        installError = error;
         // Only recognized categories cross this boundary; never relay raw
         // installer output, which could contain proxy credentials.
         if (error instanceof InstallerFailure) failureReason = error.reason;
       }
-      if (!installed)
+      if (!installed) {
+        invocation.log?.warn(
+          "update.apply-failed",
+          {
+            failureReason,
+            targetVersion: result.latestVersion,
+            ...(installError instanceof InstallerFailure && installError.exitCode !== undefined
+              ? { exitCode: installError.exitCode }
+              : {}),
+          },
+          installError,
+        );
         throw new CliError(
           codes.applyFailed,
           {
@@ -147,16 +166,39 @@ export function createCliUpdateCommand(services: UpdateServices = {}): CommandDe
             unknown:
               "The installer failed. The previous command was not switched by a successful install; Backend may have stopped. Check lore backend status, then retry lore update --apply.",
           }[failureReason],
+          undefined,
+          installError === undefined ? undefined : { cause: installError },
         );
+      }
       const version = await (services.entryVersion ?? readEntryVersion)(current);
-      if (version !== result.latestVersion)
+      if (version !== result.latestVersion) {
+        invocation.log?.warn("update.verification-failed", {
+          expectedVersion: result.latestVersion,
+          observedVersion: version ?? null,
+          entry: current.entry,
+        });
         throw new CliError(
           codes.verificationFailed,
-          "The installer finished, but the default lore command did not report the expected version. Check that entry; if needed, run the original installer with the previous version to recover.",
+          `The installer finished, but the default lore command reported ${version ?? "an unrecognized version"} instead of ${result.latestVersion}. Check that entry; if needed, run the original installer with the previous version to recover.`,
         );
+      }
       return { data: { ...result, status: "updated", installedVersion: version } };
     },
   };
+}
+
+function releaseUnavailableMessage(error: ReleaseCheckError | undefined): string {
+  if (error?.kind === "rate-limited") {
+    const wait =
+      error.details.retryAfterSeconds !== undefined
+        ? ` (resets in ~${Math.max(1, Math.ceil(error.details.retryAfterSeconds / 60))} min)`
+        : "";
+    return `GitHub Releases API rate limit exceeded${wait}. Wait and retry, set GH_TOKEN/GITHUB_TOKEN, or install a specific version with the official installer; your installation was not changed.`;
+  }
+  if (error?.kind === "http" && error.details.status !== undefined) {
+    return `Could not check Lorelum releases (HTTP ${error.details.status}). Retry later; your installation was not changed.`;
+  }
+  return "Could not check Lorelum releases. Check your connection or proxy and retry later; your installation was not changed.";
 }
 
 function renderUpdate(value: JsonValue): string {
