@@ -5,6 +5,7 @@ import tailwindcss from "@tailwindcss/vite";
 import { fumadocsMdx } from "fumadocs-mdx/vite";
 import { cloudflare } from "@cloudflare/vite-plugin";
 import publicRelease from "./content/public-release.json" with { type: "json" };
+import { remarkPreserveMarkdownPeek } from "./src/features/docs/content/remark-preserve-markdown-peek.js";
 import { remarkPublicRelease } from "./src/features/docs/content/remark-public-release.js";
 
 export default defineConfig({
@@ -15,7 +16,7 @@ export default defineConfig({
     fumadocsMdx({
       globalOptions: {
         mdxOptions: {
-          remarkPlugins: [[remarkPublicRelease, publicRelease]],
+          remarkPlugins: [[remarkPublicRelease, publicRelease], remarkPreserveMarkdownPeek],
         },
       },
     }),
