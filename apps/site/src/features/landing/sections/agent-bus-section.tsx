@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PointerEvent } from "react";
 import { Link } from "@tanstack/react-router";
 import { ArrowRight, Terminal } from "lucide-react";
 import { AgentIcon, LorelumMark } from "../components/agent-icons";
@@ -200,6 +200,20 @@ export function AgentBusSection() {
     return () => observer.disconnect();
   }, []);
 
+  const handleStagePointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
+    const el = stageRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    el.style.setProperty("--bx", `${(event.clientX - rect.left).toFixed(1)}px`);
+    el.style.setProperty("--by", `${(event.clientY - rect.top).toFixed(1)}px`);
+    el.style.setProperty("--bg", "1");
+  }, []);
+
+  const handleStagePointerLeave = useCallback(() => {
+    stageRef.current?.style.setProperty("--bg", "0");
+  }, []);
+
   return (
     <section
       id="agent-hosts"
@@ -221,10 +235,16 @@ export function AgentBusSection() {
         {/* Desktop & Tablet Orbital Constellation Stage */}
         <div
           ref={stageRef}
+          onPointerMove={handleStagePointerMove}
+          onPointerLeave={handleStagePointerLeave}
           className={`landing-bus-stage relative mt-8 hidden h-[410px] w-full md:block lg:mt-9 lg:h-[430px] ${
             isVisible ? "" : "landing-bus-paused"
           }`}
         >
+          <div
+            aria-hidden="true"
+            className="landing-bus-stage-cursor pointer-events-none absolute inset-0 z-[1]"
+          />
           {/* Top-Center Status Pill (Completely Clear of All Conduits & Medallions) */}
           <div className="pointer-events-none absolute left-1/2 top-4 z-20 -translate-x-1/2">
             <span className="landing-bus-hub-pill inline-flex items-center gap-2 whitespace-nowrap px-3.5 py-1 font-mono text-[11px] font-medium tracking-[-0.01em] text-[#116b51] dark:border-[#35B88F]/30 dark:bg-[#121D19]/90 dark:text-[#6EE7B7]">
@@ -247,7 +267,7 @@ export function AgentBusSection() {
           >
             <defs>
               <radialGradient
-                id="nb-fiber-primary"
+                id="lb-fiber-primary"
                 cx="600"
                 cy="202"
                 r="460"
@@ -258,7 +278,7 @@ export function AgentBusSection() {
                 <stop offset="100%" stopColor="#168263" stopOpacity="0.38" />
               </radialGradient>
               <radialGradient
-                id="nb-fiber-secondary"
+                id="lb-fiber-secondary"
                 cx="600"
                 cy="202"
                 r="400"
@@ -268,13 +288,13 @@ export function AgentBusSection() {
                 <stop offset="52%" stopColor="#2b9b78" stopOpacity="0.54" />
                 <stop offset="100%" stopColor="#64748b" stopOpacity="0.26" />
               </radialGradient>
-              <radialGradient id="nb-pearl-halo" cx="50%" cy="50%" r="50%">
+              <radialGradient id="lb-pearl-halo" cx="50%" cy="50%" r="50%">
                 <stop offset="0%" stopColor="#d8fff0" stopOpacity="0.95" />
                 <stop offset="30%" stopColor="#35b88f" stopOpacity="0.62" />
                 <stop offset="68%" stopColor="#168263" stopOpacity="0.16" />
                 <stop offset="100%" stopColor="#168263" stopOpacity="0" />
               </radialGradient>
-              <radialGradient id="nb-pearl-core" cx="40%" cy="35%" r="60%">
+              <radialGradient id="lb-pearl-core" cx="40%" cy="35%" r="60%">
                 <stop offset="0%" stopColor="#ffffff" stopOpacity="1" />
                 <stop offset="55%" stopColor="#9af4cf" stopOpacity="0.98" />
                 <stop offset="100%" stopColor="#1da47c" stopOpacity="0.95" />
@@ -336,7 +356,7 @@ export function AgentBusSection() {
               const slot = ORBIT_SLOTS[idx];
               if (!slot) return null;
               const isPrimary = host.tier === "primary";
-              const pathId = `nb-orbit-path-${host.id}`;
+              const pathId = `lb-orbit-path-${host.id}`;
 
               return (
                 <g key={host.id}>
@@ -357,16 +377,40 @@ export function AgentBusSection() {
                   <path
                     id={pathId}
                     d={slot.conduitPath}
-                    stroke={isPrimary ? "url(#nb-fiber-primary)" : "url(#nb-fiber-secondary)"}
+                    stroke={isPrimary ? "url(#lb-fiber-primary)" : "url(#lb-fiber-secondary)"}
                     strokeWidth={isPrimary ? 1.5 : 1.25}
                     strokeLinecap="round"
                     vectorEffect="non-scaling-stroke"
                   />
 
+                  {/* Layer B2: Tapered Luminous Light Streak Gliding Along Primary Streams */}
+                  {isPrimary ? (
+                    <path
+                      d={slot.conduitPath}
+                      pathLength={100}
+                      fill="none"
+                      stroke="#A7F3D0"
+                      strokeWidth="2.1"
+                      strokeLinecap="round"
+                      strokeDasharray="16 112"
+                      strokeDashoffset="16"
+                      strokeOpacity="0.82"
+                      vectorEffect="non-scaling-stroke"
+                    >
+                      <animate
+                        attributeName="stroke-dashoffset"
+                        values="16;-100"
+                        dur={slot.dur}
+                        begin={slot.begin}
+                        repeatCount="indefinite"
+                      />
+                    </path>
+                  ) : null}
+
                   {/* Layer C: Primary Luminous Energy Pearl Gliding Into Lorelum Core */}
                   <g>
-                    <circle r={isPrimary ? 11.5 : 9.5} fill="url(#nb-pearl-halo)" />
-                    <circle r={isPrimary ? 3.5 : 2.9} fill="url(#nb-pearl-core)" />
+                    <circle r={isPrimary ? 11.5 : 9.5} fill="url(#lb-pearl-halo)" />
+                    <circle r={isPrimary ? 3.5 : 2.9} fill="url(#lb-pearl-core)" />
                     <animateMotion
                       dur={slot.dur}
                       begin={slot.begin}
@@ -382,8 +426,8 @@ export function AgentBusSection() {
                   {/* Companion Staggered Pearl on Tier-1 Full-Lifecycle Streams */}
                   {slot.secondBegin ? (
                     <g opacity="0.78">
-                      <circle r="8.5" fill="url(#nb-pearl-halo)" />
-                      <circle r="2.5" fill="url(#nb-pearl-core)" />
+                      <circle r="8.5" fill="url(#lb-pearl-halo)" />
+                      <circle r="2.5" fill="url(#lb-pearl-core)" />
                       <animateMotion
                         dur={slot.dur}
                         begin={slot.secondBegin}
