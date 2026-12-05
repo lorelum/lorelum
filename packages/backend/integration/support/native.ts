@@ -48,6 +48,14 @@ export function createNativeFixture(
           await options.beforeEncode?.();
           return native.encode(text, signal);
         },
+        ...(native.encodeBatch === undefined
+          ? {}
+          : {
+              async encodeBatch(kind, inputs, signal) {
+                await options.beforeEncode?.();
+                return native.encodeBatch!(kind, inputs, signal);
+              },
+            }),
       };
       return runtime;
     },

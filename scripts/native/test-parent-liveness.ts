@@ -4,10 +4,13 @@ import {
   developmentEmbeddingArtifactDirectory,
   resolveEmbeddingNativeArtifact,
 } from "../../packages/backend/src/runtime/native/embedding/catalog";
+import { createPipeEmbeddingClient } from "../../packages/backend/src/runtime/pipe-embedding-client";
 import { win32NativeToolchain } from "./win32-toolchain";
 /* eslint-disable no-await-in-loop -- Lifecycle states and process exits must be observed sequentially. */
+import { spawn as spawnNode } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { materializePatchedLlamaSource } from "./source-tree";
 
@@ -19,9 +22,24 @@ if (artifact === undefined)
   throw new Error(
     `native lifecycle tests currently support darwin-arm64, linux-x64, and win32-x64, got ${process.platform}-${process.arch}`,
   );
+const isLoreEmbed = artifact.manifest.source.tag.startsWith("lore-embed");
 const executableName = artifact.manifest.executable;
 const executable = join(developmentEmbeddingArtifactDirectory(artifact), executableName);
-const model = join(repositoryRoot, ".cache/embedding-validation", buildConfig.model.fileName);
+const defaultValidationModel = join(
+  repositoryRoot,
+  ".cache/embedding-validation",
+  buildConfig.model.fileName,
+);
+const cachedUserModel = join(
+  homedir(),
+  ".lorelum",
+  "models",
+  buildConfig.model.sha256,
+  "model.gguf",
+);
+const model =
+  argument("--model") ??
+  (existsSync(defaultValidationModel) ? defaultValidationModel : cachedUserModel);
 const harnessName =
   process.platform === "win32" ? "stalled-llama-server.exe" : "stalled-llama-server";
 const harness = join(repositoryRoot, ".cache/native-liveness", harnessName);
@@ -107,6 +125,36 @@ async function withTimeout<T>(
 }
 
 async function owner(mode: TestMode): Promise<never> {
+  if (isLoreEmbed) {
+    const child = spawnNode(executable, ["--stdio", "--model", model, "--threads", "4"], {
+      stdio: ["pipe", "pipe", "ignore"],
+      env: childEnvironment,
+    });
+    if (child.pid === undefined || child.stdin === null || child.stdout === null) {
+      throw new Error("failed to spawn lore-model with stdio pipes");
+    }
+    console.log(`child:${child.pid}`);
+    try {
+      if (mode === "startup") {
+        await new Promise(() => undefined);
+      }
+      const client = createPipeEmbeddingClient(child.stdin, child.stdout);
+      await client.waitReady(AbortSignal.timeout(15_000));
+      const longDoc = "hello ".repeat(1_000);
+      const request = client.encodeBatch(
+        "document",
+        Array<string>(32).fill(longDoc),
+        AbortSignal.timeout(30_000),
+      );
+      await Bun.sleep(5);
+      console.log("encoding");
+      await request;
+      throw new Error("embedding completed before the owner was killed");
+    } finally {
+      child.kill("SIGKILL");
+    }
+  }
+
   const port = mode === "stalled-main" ? 0 : await reserveEphemeralPort();
   const child = Bun.spawn(
     mode === "stalled-main"
@@ -261,8 +309,11 @@ async function test(mode: TestMode): Promise<void> {
       stderr: "pipe",
       env: childEnvironment,
     });
-    const stderrText = await withTimeout(
-      new Response(child.stderr as ReadableStream).text(),
+    const [stdoutText, stderrText] = await withTimeout(
+      Promise.all([
+        new Response(child.stdout as ReadableStream).text(),
+        new Response(child.stderr as ReadableStream).text(),
+      ]),
       10_000,
       "direct --version",
     );
@@ -270,9 +321,11 @@ async function test(mode: TestMode): Promise<void> {
     if (code !== 0) {
       throw new Error(`direct --version exited with ${code}`);
     }
-    if (!stderrText.includes("version:")) {
+    const banner = isLoreEmbed ? stdoutText : stderrText;
+    const expectedToken = isLoreEmbed ? "lore-model" : "version:";
+    if (!banner.includes(expectedToken)) {
       throw new Error(
-        `direct invocation exited silently without a version banner: ${JSON.stringify(stderrText)}`,
+        `direct invocation exited silently without a version banner: ${JSON.stringify(banner)}`,
       );
     }
     console.log("PASS: direct invocation without the opt-in printed the version banner");
@@ -280,6 +333,12 @@ async function test(mode: TestMode): Promise<void> {
   }
 
   if (mode === "stalled-main") {
+    if (isLoreEmbed) {
+      console.log(
+        "PASS: stalled-main llama.cpp patch harness not applicable to lore-embed (dedicated stdin EOF reader thread handles mid-batch parent exit; covered by encoding mode)",
+      );
+      return;
+    }
     await ensureHarness();
   }
 

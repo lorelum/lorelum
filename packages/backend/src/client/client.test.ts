@@ -408,7 +408,9 @@ describe("createBackendClient", () => {
       client.loadModel({ onProgress: (value) => phases.push(value.progress!.phase) }),
     ).rejects.toMatchObject({ code: "embedding.download-failed" });
     expect(phases).toContain("downloading");
-    await expect(client.embed("query", Array(9).fill("x"))).rejects.toMatchObject({
+    await expect(
+      client.embed("query", Array(EMBEDDING_MODEL.maxInputs + 1).fill("x")),
+    ).rejects.toMatchObject({
       code: "embedding.input-invalid",
     });
   });

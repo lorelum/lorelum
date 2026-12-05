@@ -24,7 +24,7 @@
 }
 ```
 
-`state` 为 `unloaded`、`loading`、`ready`、`unloading` 或 `failed`。`device` 固定为 `cpu`，`dimensions` 固定为 `384`。`threads` 是实际 native 配置；native 以固定的 2048 context 初始化，但 Lorelum 不把它作为用户可配置或输入准入上限。
+`state` 为 `unloaded`、`loading`、`ready`、`unloading` 或 `failed`。`device` 为当前运行时实际使用的执行设备（`metal` 或 `cpu`，未就绪或降级到纯 CPU 时为 `cpu`），`dimensions` 固定为 `384`。`threads` 是实际 native 配置；native 以固定的 2048 context 初始化，但 Lorelum 不把它作为用户可配置或输入准入上限。
 
 `progress` 只在加载期间出现，`phase` 为 `resolving`、`downloading`、`verifying` 或 `starting`。字节字段是数值；未知总大小时可以省略 `totalBytes`。状态响应不包含 URL、凭据、缓存路径或私有端口。`encodingId` 绑定模型身份、实现、pooling、normalization 和特殊 token 规则；threads、native 初始化参数与下载策略不改变它。
 
@@ -84,7 +84,7 @@ HTTP 客户端断开、CLI 停止等待不会取消共享加载任务；显式�
 }
 ```
 
-`kind` 为 `query` 或 `document`；一次最多 8 条，每条必须非空。输入使用同一个 native tokenizer 和编码路径处理；Lorelum 不按 token 数配置或拒绝输入，也不做 trim 或静默截断。
+`kind` 为 `query` 或 `document`；一次最多 64 条，每条必须非空。输入使用同一个 native tokenizer 和编码路径处理；Lorelum 不按 token 数配置或拒绝输入，也不做 trim 或静默截断。
 
 成功 `200`（示意，向量数必须与输入数相同；每行省略 383 个数值）：
 

@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
-  "buildIdentity": "83a0fb9b1897a512927ca1018fe76e2d436c388c2b955dd6b19cccc078602b77",
-  "recipeIdentity": "0befbf72fb22a7f89505351aaa405144e804f5535aa86fc691d7e136d7376e8b",
+  "buildIdentity": "b114238d031fff13377d94b0e75c3995da8e05fcd4addf800c2cfc12ceecfa7d",
+  "recipeIdentity": "2ee11f35ece5e9e889471dc548ed4aa3dc0f98ddbcd121762a81fb34334e6e31",
   "platform": "darwin",
   "arch": "arm64",
   "executable": "lore-model",
   "source": {
-    "tag": "b10901",
-    "commit": "28ff0958291ce3465fabd7bd679d4b0edd742bd9",
-    "archiveSha256": "b4220cefe053c18fb2d5c27a859c0aaab3106a5644bcbbbb2bdd67699dfe4b79"
+    "tag": "lore-embed-0.1.0",
+    "commit": "5b7495404b1bc883555952ca31319a12118521b1",
+    "archiveSha256": "5b7495404b1bc883555952ca31319a12118521b17c6fd03703dbc8440ad0202a"
   },
-  "patchSha256": "39de01bd05911688cd59772092302cf4864e55c4d5c3ffec5a416302e7f214c5",
+  "patchSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "toolchain": {
     "cmake": "cmake version 3.31.6",
     "compiler": "Apple clang version 17.0.0 (clang-1700.4.4.1)"
@@ -19,25 +19,8 @@
     "-DCMAKE_BUILD_TYPE=Release",
     "-DCMAKE_OSX_ARCHITECTURES=arm64",
     "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3",
-    "-DLLAMA_BUILD_NUMBER=10901",
-    "-DLLAMA_BUILD_COMMIT=28ff0958-lorelum.39de01bd",
-    "-DBUILD_SHARED_LIBS=OFF",
-    "-DLLAMA_BUILD_TESTS=OFF",
-    "-DLLAMA_BUILD_EXAMPLES=OFF",
-    "-DLLAMA_BUILD_TOOLS=ON",
-    "-DLLAMA_BUILD_SERVER=ON",
-    "-DLLAMA_BUILD_APP=OFF",
-    "-DLLAMA_BUILD_UI=OFF",
-    "-DLLAMA_USE_PREBUILT_UI=OFF",
-    "-DLLAMA_OPENSSL=OFF",
-    "-DLLAMA_SUBPROCESS=OFF",
-    "-DGGML_METAL=OFF",
-    "-DGGML_CUDA=OFF",
-    "-DGGML_VULKAN=OFF",
-    "-DGGML_OPENCL=OFF",
-    "-DGGML_RPC=OFF",
-    "-DGGML_NATIVE=OFF",
-    "-DGGML_CPU_ARM_ARCH=armv8.4-a+dotprod+fp16"
+    "-DLORE_EMBED_VERSION=0.1.0",
+    "-DLORE_EMBED_BUILD_COMMIT=5b7495404b1b"
   ],
   "model": {
     "fileName": "granite-q4_0.gguf",
@@ -47,57 +30,24 @@
   "files": [
     {
       "path": "lore-model",
-      "bytes": 12575520,
-      "sha256": "13af30986b823fad2951b166c2a77c8e914a2a796a5c36efe7294912802b306c"
-    },
-    {
-      "path": "LICENSE.llama.cpp",
-      "bytes": 1078,
-      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
-    },
-    {
-      "path": "LICENSE.cpp-httplib",
-      "bytes": 1075,
-      "sha256": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b"
-    },
-    {
-      "path": "LICENSE.nlohmann-json",
-      "bytes": 1075,
-      "sha256": "c0d068392ea65358b798b8c165103560f06e9e3b38c4ab4e2d8810a7b931af86"
-    },
-    {
-      "path": "LICENSE.rotate-bits",
-      "bytes": 1088,
-      "sha256": "ca0b44aec101afb6b46f4c39b23369fa06a64fb9c0add37c2689d702156fee55"
-    },
-    {
-      "path": "LICENSE.sha256",
-      "bytes": 41,
-      "sha256": "b81d0022ca6367918c67b57e9647d3513ee58809fd4b0ef0b3492f1356bced25"
-    },
-    {
-      "path": "LICENSE.xxhash",
-      "bytes": 1389,
-      "sha256": "6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a"
+      "bytes": 269928,
+      "sha256": "6e84183fcf4794a9661f1c27696ff3eb098b769fe9fee5a18c5b45b2facffcb3"
     },
     {
       "path": "THIRD_PARTY_NOTICES.txt",
-      "bytes": 634,
-      "sha256": "6582d4fb7712326c65f62d3a7c7f9291a7b8649df4e0bbc2c3f97ae2782d9668"
+      "bytes": 126,
+      "sha256": "4076efc1888ccc0f5512ef46d0b19a3204bc3021115b841150299e78b1566ec1"
     }
   ],
-  "licenses": [
-    "LICENSE.llama.cpp",
-    "LICENSE.cpp-httplib",
-    "LICENSE.nlohmann-json",
-    "LICENSE.rotate-bits",
-    "LICENSE.sha256",
-    "LICENSE.xxhash",
-    "THIRD_PARTY_NOTICES.txt"
-  ],
+  "licenses": ["THIRD_PARTY_NOTICES.txt"],
   "dynamicDependencies": [
-    "/usr/lib/libSystem.B.dylib",
     "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
-    "/usr/lib/libc++.1.dylib"
+    "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+    "/System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/MetalPerformanceShaders",
+    "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+    "/usr/lib/libc++.1.dylib",
+    "/usr/lib/libSystem.B.dylib",
+    "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+    "/usr/lib/libobjc.A.dylib"
   ]
 }

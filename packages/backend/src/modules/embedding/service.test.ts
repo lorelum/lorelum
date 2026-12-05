@@ -323,3 +323,59 @@ test("thread setting does not affect encoding identity", async () => {
   expect(service.status().encodingId).toBe(make(8).status().encodingId);
   await service.unload();
 });
+
+test("reports runtime metal device and delegates multi-input requests to encodeBatch", async () => {
+  const batches: Array<{ kind: "query" | "document"; texts: readonly string[] }> = [];
+  let encodeCalls = 0;
+  const f = fixture({
+    async start() {
+      return "metal";
+    },
+    async encode() {
+      encodeCalls++;
+      return [1, ...Array<number>(383).fill(0)];
+    },
+    async encodeBatch(kind, texts) {
+      batches.push({ kind, texts });
+      return texts.map(() => [1, ...Array<number>(383).fill(0)]);
+    },
+  });
+  const ready = await f.service.load();
+  expect(ready.device).toBe("metal");
+  expect(f.service.status().device).toBe("metal");
+  const result = await f.service.embed("document", ["alpha", "beta", "gamma"]);
+  expect(result.vectors).toHaveLength(3);
+  expect(batches).toEqual([{ kind: "document", texts: ["alpha", "beta", "gamma"] }]);
+  expect(encodeCalls).toBe(0);
+  await f.service.unload();
+  expect(f.service.status().device).toBe("cpu");
+});
+
+test("recoverable input-invalid error preserves ready runtime and child exit resets device to cpu", async () => {
+  const f = fixture({
+    async start() {
+      return "metal";
+    },
+    async encodeBatch(_kind, texts) {
+      if (texts[0] === "oversized") throw new EmbeddingError("embedding.input-invalid");
+      return texts.map(() => [1, ...Array<number>(383).fill(0)]);
+    },
+  });
+  await f.service.load();
+  await expect(f.service.embed("document", ["oversized"])).rejects.toMatchObject({
+    code: "embedding.input-invalid",
+  });
+  expect(f.service.status().state).toBe("ready");
+  expect(f.service.status().device).toBe("metal");
+  expect(f.stops()).toBe(0);
+
+  // Subsequent normal request succeeds on the same runtime
+  expect((await f.service.embed("query", ["ok"])).vectors).toHaveLength(1);
+
+  // Unexpected child exit resets device back to cpu
+  f.end.resolve();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(f.service.status().state).toBe("failed");
+  expect(f.service.status().device).toBe("cpu");
+});

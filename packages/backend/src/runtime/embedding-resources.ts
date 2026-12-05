@@ -19,9 +19,12 @@ import { EMBEDDING_MODEL } from "../modules/embedding/model";
 
 const HASH_CHUNK_BYTES = 256 * 1024;
 
+export type EmbeddingRuntimeProtocol = "stdio-pipe" | "llama-http";
+
 export interface EmbeddingResources {
   readonly executable: string;
   readonly buildIdentity: string;
+  readonly protocol?: EmbeddingRuntimeProtocol;
   assertUnchanged(): Promise<void>;
 }
 /** Pinned installation assets only. Config cannot select a native executable or manifest. */
@@ -63,6 +66,7 @@ export async function resolveEmbeddingResources(
     return {
       executable: join(directory, actual.executable),
       buildIdentity: actual.buildIdentity,
+      protocol: actual.source.tag.startsWith("lore-embed") ? "stdio-pipe" : "llama-http",
       async assertUnchanged() {
         for (const check of checks) await check();
       },

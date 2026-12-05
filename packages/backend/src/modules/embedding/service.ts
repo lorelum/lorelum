@@ -17,10 +17,13 @@ import {
   EMBEDDING_MODEL,
   type EmbeddingRuntime,
   type EmbeddingResult,
+  type ModelDevice,
   type ModelState,
 } from "./model";
 
 const SHUTDOWN_DRAIN_RESERVE_MS = 200;
+const MAX_BATCH_TIMEOUT_MS = 120_000;
+const PER_DOCUMENT_TIMEOUT_MS = 1_500;
 
 export interface EmbeddingServiceOptions {
   readonly createRuntime: (modelPath?: string, preparationId?: string) => EmbeddingRuntime;
@@ -41,6 +44,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
   const encodingId = ENCODING_ID;
   let progress: ModelProgress | undefined;
   let state: ModelState = "unloaded";
+  let device: ModelDevice = "cpu";
   let failure: EmbeddingErrorCode | undefined;
   let runtime: EmbeddingRuntime | undefined;
   let loading: Promise<ModelStatus> | undefined;
@@ -54,7 +58,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     encodingId,
     threads,
     ...(progress ? { progress } : {}),
-    device: "cpu",
+    device: state === "ready" ? device : "cpu",
     dimensions: EMBEDDING_MODEL.dimensions,
     ...(failure ? { error: failure } : {}),
   });
@@ -114,9 +118,13 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
         progress = { phase: "starting" };
         handle = options.createRuntime(modelPath, activePreparationId);
         runtime = handle;
-        await handle.start(signal, Date.now() + options.settings.startupTimeoutMs);
+        const activeDevice = await handle.start(
+          signal,
+          Date.now() + options.settings.startupTimeoutMs,
+        );
         signal.throwIfAborted();
         if (state !== "loading") throw new EmbeddingError("embedding.busy");
+        device = activeDevice ?? "cpu";
         state = "ready";
         progress = undefined;
         diagnostics.emit({
@@ -131,6 +139,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
         void handle.exited.then(() => {
           if (runtime === active && state === "ready") {
             state = "failed";
+            device = "cpu";
             failure = "embedding.failed";
             runtime = undefined;
           }
@@ -186,6 +195,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
           throw new EmbeddingError("embedding.deadline-exceeded");
         if (runtime) throw new EmbeddingError("embedding.deadline-exceeded");
         state = "unloaded";
+        device = "cpu";
         failure = undefined;
         diagnostics.emit({
           time: new Date().toISOString(),
@@ -213,16 +223,35 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
       throw new EmbeddingError("embedding.busy");
     if (state !== "ready" || !runtime) throw new EmbeddingError("embedding.not-loaded");
     const handle = runtime;
-    const timeout = createTimeoutSignal(options.settings.requestTimeoutMs);
+    const budgetMs =
+      kind === "document" && inputs.length > 1
+        ? Math.max(
+            options.settings.requestTimeoutMs,
+            Math.min(MAX_BATCH_TIMEOUT_MS, inputs.length * PER_DOCUMENT_TIMEOUT_MS),
+          )
+        : options.settings.requestTimeoutMs;
+    const timeout = createTimeoutSignal(budgetMs);
     const signal = timeout.signal;
     const work = async () => {
       try {
-        const vectors: number[][] = [];
-        for (const text of inputs) vectors.push(await handle.encode(text, signal));
+        let vectors: number[][];
+        if (handle.encodeBatch !== undefined) {
+          vectors = await handle.encodeBatch(kind, inputs, signal);
+        } else {
+          vectors = [];
+          for (const text of inputs) vectors.push(await handle.encode(text, signal));
+        }
         signal.throwIfAborted();
         if (runtime !== handle) throw new EmbeddingError("embedding.not-loaded");
         return { encodingId, vectors };
       } catch (error) {
+        if (
+          !signal.aborted &&
+          error instanceof EmbeddingError &&
+          error.code === "embedding.input-invalid"
+        ) {
+          throw error;
+        }
         const visible = signal.aborted
           ? new EmbeddingError("embedding.deadline-exceeded")
           : embeddingFailure(error);

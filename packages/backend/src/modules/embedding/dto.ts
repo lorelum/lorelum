@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EMBEDDING_MODEL, modelStates } from "./model";
+import { EMBEDDING_MODEL, modelDevices, modelStates } from "./model";
 import { embeddingErrorCodes } from "./errors";
 
 export const emptyModelRequestSchema = z.strictObject({});
@@ -14,7 +14,7 @@ const encodingIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const modelStatusSchema = z.strictObject({
   state: z.enum(modelStates),
   encodingId: encodingIdSchema,
-  device: z.literal("cpu"),
+  device: z.enum(modelDevices),
   dimensions: z.literal(EMBEDDING_MODEL.dimensions),
   error: z.enum(embeddingErrorCodes).optional(),
   threads: z.int().min(1).max(64),
