@@ -50,7 +50,13 @@ mock.module(here("./content/client.ts"), () => ({
   preloadBlogContent: async () => undefined,
 }));
 mock.module(here("../docs/server/source.ts"), () => ({
-  source: { getPages: () => [{ url: "/docs", data: {} }] },
+  source: {
+    getPages: () => [
+      { url: "/en/docs", data: {} },
+      { url: "/en/docs/quickstart", data: {} },
+      { url: "/zh/docs", data: {} },
+    ],
+  },
   getLLMText: async () => "",
 }));
 
@@ -184,6 +190,11 @@ describe("crawler-visible sitemap", () => {
         expect(locations).toContain(`https://lorelum.com${prefix}/blog`);
         expect(locations).toContain(`https://lorelum.com${prefix}/blog/practice-notes`);
       }
+      expect(locations).toContain("https://lorelum.com/en/docs");
+      expect(locations).toContain("https://lorelum.com/en/docs/quickstart");
+      expect(locations).toContain("https://lorelum.com/zh/docs");
+      expect(locations).not.toContain("https://lorelum.com/docs");
+      expect(locations).not.toContain("https://lorelum.com/docs/quickstart");
       expect(body).not.toContain("unfinished-notes");
     });
   }
