@@ -77,6 +77,7 @@ export function createGetCommand(services: GetCommandServices): CommandDefinitio
       cliErrorCodes.storeRecoveryRequired,
     ],
     exitCodes: [0, 2],
+    usesStoreRoot: true,
     help: {
       examples: [
         {

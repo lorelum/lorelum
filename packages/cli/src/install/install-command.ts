@@ -450,6 +450,7 @@ export function createInstallCommand(services: InstallCommandServices): CommandD
     resultSchema: installResultSchema,
     errorCodes: installErrorCodes,
     exitCodes: [0, 2],
+    usesStoreRoot: true,
     help: {
       notes: [
         "Provide either <pack[@version]> (optionally with --registry) or --path <directory>, not both.",

@@ -119,6 +119,8 @@ export interface CommandDefinition {
   readonly errorCodes: readonly string[];
   /** Must contain framework exits 0 and 2; domain commands may additionally declare 1. */
   readonly exitCodes: readonly number[];
+  /** Set `true` on commands that consume `--store-root` so Help and generated docs advertise it. */
+  readonly usesStoreRoot?: true;
   /** Static presentation metadata for Help and docs; excluded from `describe --json`. */
   readonly help?: CommandHelp;
   readonly handler: CommandHandler;
@@ -392,26 +394,6 @@ export const rootCommand = snapshotCommandDefinition({
   exitCodes: [0, 2],
   handler: (invocation) => ({ data: requireCommandDescription(invocation.describeCommand) }),
 });
-
-/**
- * Ordinary commands that actually consume `--store-root` via `resolveInvocationStorageRoot`.
- * Runtime parsing still accepts `--store-root` globally for compatibility, while Help only
- * advertises it on commands whose behavior depends on the selected Store.
- */
-export const storeRootHelpCommands: ReadonlySet<string> = new Set([
-  "pack.install",
-  "pack.list",
-  "pack.outdated",
-  "pack.update",
-  "pack.remove",
-  "pack.migrate",
-  "query",
-  "get",
-  "index.status",
-  "index.build",
-  "index.rebuild",
-  "context.status",
-]);
 
 /** Tracks arrays already validated and deeply frozen by `snapshotCommandDefinitions`. */
 const validatedRegistrySnapshots = new WeakSet<readonly CommandDefinition[]>();

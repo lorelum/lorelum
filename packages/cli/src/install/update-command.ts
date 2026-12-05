@@ -208,6 +208,7 @@ export function createUpdateCommand(services: InstallCommandServices): CommandDe
     resultSchema: { oneOf: [singleUpdateResultSchema, reportSchema("update")] },
     errorCodes: updateErrorCodes,
     exitCodes: [0, 1, 2],
+    usesStoreRoot: true,
     help: {
       notes: [
         "Only named targets accept --registry; --path and -i cannot combine with names or --registry.",

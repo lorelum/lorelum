@@ -9,7 +9,6 @@ import {
   commandOptionDeclaration,
   discoveryCommandName,
   rootCommand,
-  storeRootHelpCommands,
   type CommandDefinition,
   type CommandOption,
 } from "../registry.js";
@@ -324,7 +323,7 @@ export function buildHelpCatalog(definitions: readonly CommandDefinition[]): Hel
 
 function isContextOptionFor(option: CommandOption, definition: CommandDefinition): boolean {
   if (option.behavior === undefined || !contextOptionBehaviors.has(option.behavior)) return false;
-  if (option.behavior === "store-root") return storeRootHelpCommands.has(definition.name);
+  if (option.behavior === "store-root") return definition.usesStoreRoot === true;
   return commandOptionAppliesTo(option, definition);
 }
 

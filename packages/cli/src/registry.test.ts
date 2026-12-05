@@ -6,7 +6,6 @@ import {
   commandRegistry,
   describeCommand,
   snapshotCommandDefinitions,
-  storeRootHelpCommands,
   type CommandDefinition,
 } from "./registry.js";
 import { CliError, cliErrorCodes, frameworkErrorCodes } from "./runtime/errors.js";
@@ -776,21 +775,34 @@ test("reuses already-validated registry snapshots in O(1) without trusting unval
   );
 });
 
-test("keeps Help metadata out of describe JSON and validates Store-root Help targets", () => {
+test("keeps Help metadata out of describe JSON and declares Store-root Help targets on commands", () => {
   const queryDescription = describeCommand("query") as Record<string, unknown>;
   expect(queryDescription.help).toBeUndefined();
+  expect(queryDescription.usesStoreRoot).toBeUndefined();
   const options = queryDescription.options as Array<Record<string, unknown>>;
   for (const option of options) {
     expect(option.helpHint).toBeUndefined();
   }
 
-  const registeredNames = new Set(commandRegistry.map((definition) => definition.name));
-  for (const commandName of storeRootHelpCommands) {
-    expect(registeredNames.has(commandName)).toBe(true);
-  }
-  expect(storeRootHelpCommands.has("query")).toBe(true);
-  expect(storeRootHelpCommands.has("pack.install")).toBe(true);
-  expect(storeRootHelpCommands.has("backend.start")).toBe(false);
-  expect(storeRootHelpCommands.has("model.status")).toBe(false);
-  expect(storeRootHelpCommands.has("logs")).toBe(false);
+  const storeCommands = new Set(
+    commandRegistry
+      .filter((definition) => definition.usesStoreRoot === true)
+      .map((definition) => definition.name),
+  );
+  expect(storeCommands).toEqual(
+    new Set([
+      "pack.install",
+      "pack.list",
+      "pack.outdated",
+      "pack.update",
+      "pack.remove",
+      "pack.migrate",
+      "query",
+      "get",
+      "index.status",
+      "index.build",
+      "index.rebuild",
+      "context.status",
+    ]),
+  );
 });

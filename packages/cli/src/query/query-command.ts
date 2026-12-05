@@ -351,6 +351,7 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
     resultSchema: queryResultSchema,
     errorCodes: queryErrorCodes,
     exitCodes: [0, 1, 2],
+    usesStoreRoot: true,
     async handler(invocation) {
       try {
         if (invocation.options.verbose !== undefined && invocation.options.verbose !== true)

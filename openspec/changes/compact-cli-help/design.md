@@ -74,7 +74,7 @@ export interface CommandHelp {
   - 在 `packages/engine/src/query/request.ts` 导出只读常量 `QUERY_REQUEST_LIMITS`（`defaultLimit: 5`、`maxLimit: 50`、`maxCodePoints: 4_096`，经 `packages/engine/src/index.ts` 重导出），Engine 继续负责请求校验，CLI 不提前填 `defaultValue`；
   - 在 `packages/cli/src/query/settings.ts` 导出 `QUERY_SETTING_RANGES`（`maxWaitMs`、`minCoveragePercent` 的上下界），`query-command.ts` 同时用于 `parseIntegerOption` 与 `helpHint`，明确区分配置键（如 `query.maxWaitMs`）与内置回退值；
   - `pack.list`（`[pack]` 与 `--details` 互斥）、`pack.install` / `pack.update` / `feedback.draft` 等互斥与前置条件，在各自命令定义写一句 `notes`，沿用原有校验，不建互斥 DSL。
-- **`--store-root` 在 Help 中的精准呈现**：在 `registry.ts` 中导出 `storeRootHelpCommands: ReadonlySet<string>`（严格对应实际调用 `resolveInvocationStorageRoot` 的 12 个普通命令：`pack.{install,list,outdated,update,remove,migrate}`、`query`、`get`、`index.{status,build,rebuild}`、`context.status`），并配套一个单测防漂移（新增或变更 Store 命令时与实际命令集合核对）。运行时仍保留 `--store-root` 作为全局可接受选项以维持向后兼容，但叶子 Help 只在这 12 个命令下展示 `--store-root`，彻底解决「不读 Store 的命令却展示 `--store-root`」的误导问题。
+- **`--store-root` 在 Help 中的精准呈现**：在 `CommandDefinition` 上提供 `usesStoreRoot?: true`，由实际调用 `resolveInvocationStorageRoot` 的 12 个命令就近声明（`pack.{install,list,outdated,update,remove,migrate}`、`query`、`get`、`index.{status,build,rebuild}`、`context.status`），不进 `describe` JSON。运行时仍保留 `--store-root` 作为全局可接受选项以维持向后兼容，但叶子 Help 只在这 12 个命令下展示 `--store-root`，避免外置硬编码列表与命令文件脱节。
 - **`describe` 选项提示与错误文案**：`--help` 描述改为 `"Show command help (add --json for machine metadata)."`。`describe [command]` 拥有动态全量命令 choices，叶子 Help 不展开整张 choices 表，而是提示示例 `pack.list` 并指向 `lore describe --json`；同步更新 `requireCommandDescription` 与 `create-program.ts:invalidChoiceError` 在 `describe` 上的提示为 `Run lore describe --json to list commands.`（不再指向已不再印全量命令 ID 列表的 `lore describe --help`）。
 
 ### 2. 单遍 argv 解析、Help 投影与统一路由收尾
@@ -133,7 +133,7 @@ export interface OutputFormatSelection {
 - **`help/catalog.ts`**：纯投影函数 `buildHelpCatalog(definitions)`、`rootHelpView(definitions)`、`groupHelpView(prefix, definitions)`、`commandHelpView(definition, definitions)` 和共用 shell 示例格式化器 `formatShellExample(commandId, args)`。
   - 叶子选项分为三类：
     1. `commandOptions`：命令自身选项；
-    2. `contextOptions`：仅包含该命令实际适用的上下文全局选项（`storeRootHelpCommands.has(def.name)` 时的 `--store-root`，以及 `commandOptionAppliesTo` 为真的 `--project-root`/`--no-project`/`--cache-root`）；
+    2. `contextOptions`：仅包含该命令实际适用的上下文全局选项（`definition.usesStoreRoot === true` 时的 `--store-root`，以及 `commandOptionAppliesTo` 为真的 `--project-root`/`--no-project`/`--cache-root`）；
     3. `globalSummary`：其余通用全局选项（`--json`、`--debug`、`--log-level <level>`、`-h/--help`），在终端渲染时收成底部单行。
   - 不接收 `CommandInvocation`、不读配置/Store/网络。同时被 `help/render.ts` 与 `scripts/cli-reference/` 复用，不互相解析文本或 MDX。
 - **`help/render.ts`**：导出纯函数 `renderHelpText(target, definitions): string` 和统一输出边界 `writeHelpResponse(out, format, target, definitions, traceId): void`：
@@ -182,10 +182,10 @@ export interface OutputFormatSelection {
 ### 5. 维护演练
 
 - **修改 `query --top-k` 上限**：只改 `packages/engine/src/query/request.ts` 的 `QUERY_REQUEST_LIMITS` 与对应测试；`lore query --help` 自动反映新范围，运行 `bun run cli-reference:generate` 更新 `reference/commands{,.zh}.mdx`（未更新时 `bun test` 的漂移测试直接拦截）。
-- **新增一个 `pack` 子命令（如 `pack.verify`）**：在命令定义中声明 `name: "pack.verify"`、参数、选项、`help`（若读 Store 则加入 `storeRootHelpCommands`）并注册到 `commandRegistry`；无需改动 Commander 树构建、分组 Help 路由或根导航，`lore pack --help` 自动列出 `verify`，运行 `bun run cli-reference:generate` 自动同步速查页。
+- **新增一个 `pack` 子命令（如 `pack.verify`）**：在命令定义中声明 `name: "pack.verify"`、参数、选项、`help`（若读 Store 则就近声明 `usesStoreRoot: true`）并注册到 `commandRegistry`；无需改动 Commander 树构建、分组 Help 路由或根导航，`lore pack --help` 自动列出 `verify`，运行 `bun run cli-reference:generate` 自动同步速查页。
 
 ## Risks / Trade-offs
 
 - **输出体积回归风险**：为根、`pack`、`query` 设 **≤ 2 KiB UTF-8 且 ≤ 45 行** 的回归测试上限（通过结构化精简达成，不做运行时截断）。实施时记录同一构建边界下旧/新 Help 的实际 stdout 字节与行数对比，不把字节数冒充 tokenizer 实测 token。
-- **`--store-root` 展示与运行时宽容度差异**：运行时仍接受任意命令传入 `--store-root` 以防破坏既有脚本，但叶子 Help 只在真正使用 Store 的 12 个命令上展示它。代价是两者不是 100% 同一布尔条件，缓解方式是用 `storeRootHelpCommands` 集中声明并配单测校验，确保与实际调用 `resolveInvocationStorageRoot` 的命令一致。
+- **`--store-root` 展示与运行时宽容度差异**：运行时仍接受任意命令传入 `--store-root` 以防破坏既有脚本，但叶子 Help 只在声明了 `usesStoreRoot: true` 的 12 个命令上展示它，并写入 `packages/cli/AGENTS.md` 与 `registry.test.ts` 防止遗漏。
 - **旧 `general-cli-text-rendering` 未归档 delta 的重叠条款**：[openspec/changes/general-cli-text-rendering/specs/cli-output-presentation/spec.md](../../general-cli-text-rendering/specs/cli-output-presentation/spec.md) 仍要求 Help text 保留完整 capability 树（它尚未同步进 `openspec/specs/`）。同步或归档时需协调顺序：仅替换其中关于 Help text 全量展开的条款，保留普通命令 text/JSON 渲染约定，不留下两套矛盾要求。

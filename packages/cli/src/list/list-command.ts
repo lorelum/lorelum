@@ -202,6 +202,7 @@ export function createListCommand(services: ListCommandServices): CommandDefinit
     resultSchema,
     errorCodes: listErrorCodes,
     exitCodes: [0, 2],
+    usesStoreRoot: true,
     help: {
       argumentNotes: {
         pack: "Pack name to browse its Practice catalog and current packRoot.",
