@@ -55,6 +55,10 @@ export function platformEnvironment(environment: Environment = process.env): Nod
   ]) {
     if (environment[key] !== undefined) selected[key] = environment[key];
   }
+  const embedDevice = environment.LORE_EMBED_DEVICE;
+  if (embedDevice === "auto" || embedDevice === "metal" || embedDevice === "cpu") {
+    selected.LORE_EMBED_DEVICE = embedDevice;
+  }
   return selected;
 }
 

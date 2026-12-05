@@ -1,0 +1,287 @@
+import type { Readable, Writable } from "node:stream";
+import { EMBEDDING_MODEL, type ModelDevice } from "../modules/embedding/model";
+import { EmbeddingError } from "../modules/embedding/errors";
+
+const FRAME_MAGIC_0 = 0x4c; // 'L'
+const FRAME_MAGIC_1 = 0x45; // 'E'
+const FRAME_HEADER_BYTES = 8;
+const MAX_FRAME_BYTES = 64 * 1024 * 1024;
+
+const OP_READY = 1;
+const OP_ENCODE = 2;
+const OP_VECTORS = 3;
+const OP_ERROR = 4;
+
+export interface PipeReadyInfo {
+  readonly device: ModelDevice;
+  readonly dimensions: number;
+  readonly maxContext: number;
+}
+
+export interface PipeEmbeddingClient {
+  waitReady(signal: AbortSignal): Promise<PipeReadyInfo>;
+  encodeBatch(
+    kind: "query" | "document",
+    inputs: readonly string[],
+    signal: AbortSignal,
+  ): Promise<number[][]>;
+  encode(text: string, signal: AbortSignal): Promise<number[]>;
+  dispose(): void;
+}
+
+interface Frame {
+  readonly op: number;
+  readonly payload: Buffer;
+}
+
+function validateUnitVector(floats: Float32Array, offset: number, dims: number): number[] {
+  const vector = new Array<number>(dims);
+  let squared = 0;
+  for (let i = 0; i < dims; i++) {
+    const v = floats[offset + i]!;
+    if (!Number.isFinite(v)) throw new EmbeddingError("embedding.failed");
+    vector[i] = v;
+    squared += v * v;
+  }
+  if (Math.abs(Math.sqrt(squared) - 1) >= 0.001) {
+    throw new EmbeddingError("embedding.failed");
+  }
+  return vector;
+}
+
+/** Framed binary stdio client for the in-repo `lore-embed` native sidecar. */
+export function createPipeEmbeddingClient(
+  stdin: Writable,
+  stdout: Readable,
+  expectedDimensions = EMBEDDING_MODEL.dimensions,
+): PipeEmbeddingClient {
+  let chunks: Buffer[] = [];
+  let bufferedBytes = 0;
+  let closed = false;
+  let nextReqId = 1;
+  let pendingResolve: (() => void) | undefined;
+  let pendingReject: ((error: Error) => void) | undefined;
+
+  const notify = () => {
+    const resolve = pendingResolve;
+    pendingResolve = undefined;
+    pendingReject = undefined;
+    resolve?.();
+  };
+
+  const failWaiter = (error: Error) => {
+    const reject = pendingReject;
+    pendingResolve = undefined;
+    pendingReject = undefined;
+    reject?.(error);
+  };
+
+  const onData = (chunk: Buffer | string) => {
+    const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+    if (buf.length === 0) return;
+    chunks.push(buf);
+    bufferedBytes += buf.length;
+    notify();
+  };
+
+  const onClose = () => {
+    closed = true;
+    failWaiter(new EmbeddingError("embedding.failed"));
+  };
+
+  stdout.on("data", onData);
+  stdout.once("end", onClose);
+  stdout.once("close", onClose);
+  stdout.once("error", onClose);
+
+  function consume(n: number): Buffer {
+    if (chunks.length === 1 && chunks[0]!.length === n) {
+      const exact = chunks[0]!;
+      chunks = [];
+      bufferedBytes = 0;
+      return exact;
+    }
+    const merged = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, bufferedBytes);
+    const out = merged.subarray(0, n);
+    const rest = merged.subarray(n);
+    chunks = rest.length > 0 ? [rest] : [];
+    bufferedBytes = rest.length;
+    return out;
+  }
+
+  function waitForChunk(signal: AbortSignal): Promise<void> {
+    if (signal.aborted) return Promise.reject(new EmbeddingError("embedding.deadline-exceeded"));
+    if (closed) return Promise.reject(new EmbeddingError("embedding.failed"));
+    return new Promise<void>((resolve, reject) => {
+      const onAbort = () => {
+        pendingResolve = undefined;
+        pendingReject = undefined;
+        reject(new EmbeddingError("embedding.deadline-exceeded"));
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      pendingResolve = () => {
+        signal.removeEventListener("abort", onAbort);
+        resolve();
+      };
+      pendingReject = (error) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(error);
+      };
+    });
+  }
+
+  async function readExact(n: number, signal: AbortSignal): Promise<Buffer> {
+    while (true) {
+      if (bufferedBytes >= n) return consume(n);
+      // eslint-disable-next-line no-await-in-loop -- framed binary stream reads sequential chunks.
+      await waitForChunk(signal);
+    }
+  }
+
+  async function readFrame(signal: AbortSignal): Promise<Frame> {
+    const header = await readExact(FRAME_HEADER_BYTES, signal);
+    if (header[0] !== FRAME_MAGIC_0 || header[1] !== FRAME_MAGIC_1) {
+      throw new EmbeddingError("embedding.failed");
+    }
+    const op = header[2]!;
+    const length = header.readUInt32LE(4);
+    if (length > MAX_FRAME_BYTES) {
+      throw new EmbeddingError("embedding.failed");
+    }
+    const payload = length > 0 ? await readExact(length, signal) : Buffer.alloc(0);
+    return { op, payload };
+  }
+
+  function writeFrame(op: number, payload: Buffer, signal: AbortSignal): Promise<void> {
+    if (signal.aborted) {
+      return Promise.reject(new EmbeddingError("embedding.deadline-exceeded"));
+    }
+    const frame = Buffer.allocUnsafe(FRAME_HEADER_BYTES + payload.length);
+    frame[0] = FRAME_MAGIC_0;
+    frame[1] = FRAME_MAGIC_1;
+    frame[2] = op;
+    frame[3] = 0;
+    frame.writeUInt32LE(payload.length, 4);
+    payload.copy(frame, FRAME_HEADER_BYTES);
+    return new Promise((resolve, reject) => {
+      if (closed || stdin.destroyed || stdin.writableEnded) {
+        reject(new EmbeddingError("embedding.failed"));
+        return;
+      }
+      let settled = false;
+      const finish = (error?: Error | null) => {
+        if (settled) return;
+        settled = true;
+        signal.removeEventListener("abort", onAbort);
+        if (error) reject(error);
+        else resolve();
+      };
+      const onAbort = () => finish(new EmbeddingError("embedding.deadline-exceeded"));
+      signal.addEventListener("abort", onAbort, { once: true });
+      stdin.write(frame, (error) => {
+        finish(error ? new EmbeddingError("embedding.failed", { cause: error }) : undefined);
+      });
+    });
+  }
+
+  return {
+    async waitReady(signal: AbortSignal): Promise<PipeReadyInfo> {
+      const frame = await readFrame(signal);
+      if (frame.op !== OP_READY || frame.payload.length !== 9) {
+        throw new EmbeddingError("embedding.failed");
+      }
+      const deviceCode = frame.payload[0];
+      const dimensions = frame.payload.readUInt32LE(1);
+      const maxContext = frame.payload.readUInt32LE(5);
+      if ((deviceCode !== 0 && deviceCode !== 1) || dimensions !== expectedDimensions) {
+        throw new EmbeddingError("embedding.failed");
+      }
+      return {
+        device: deviceCode === 1 ? "metal" : "cpu",
+        dimensions,
+        maxContext,
+      };
+    },
+
+    async encodeBatch(
+      kind: "query" | "document",
+      inputs: readonly string[],
+      signal: AbortSignal,
+    ): Promise<number[][]> {
+      if (inputs.length === 0) throw new EmbeddingError("embedding.input-invalid");
+      const reqId = nextReqId++;
+      const encoded = inputs.map((text) => Buffer.from(text, "utf8"));
+      let payloadBytes = 9;
+      for (const b of encoded) payloadBytes += 4 + b.length;
+      if (payloadBytes > MAX_FRAME_BYTES) throw new EmbeddingError("embedding.input-invalid");
+
+      const payload = Buffer.allocUnsafe(payloadBytes);
+      payload.writeUInt32LE(reqId, 0);
+      payload[4] = kind === "query" ? 0 : 1;
+      payload.writeUInt32LE(inputs.length, 5);
+      let offset = 9;
+      for (const b of encoded) {
+        payload.writeUInt32LE(b.length, offset);
+        offset += 4;
+        b.copy(payload, offset);
+        offset += b.length;
+      }
+
+      await writeFrame(OP_ENCODE, payload, signal);
+      const response = await readFrame(signal);
+      if (response.op === OP_ERROR) {
+        if (response.payload.length >= 8) {
+          const errReqId = response.payload.readUInt32LE(0);
+          const errCode = response.payload.readUInt32LE(4);
+          if (errReqId === reqId && (errCode === 1 || errCode === 5)) {
+            throw new EmbeddingError("embedding.input-invalid");
+          }
+        }
+        throw new EmbeddingError("embedding.failed");
+      }
+      if (response.op !== OP_VECTORS || response.payload.length < 12) {
+        throw new EmbeddingError("embedding.failed");
+      }
+      const respReqId = response.payload.readUInt32LE(0);
+      const count = response.payload.readUInt32LE(4);
+      const dims = response.payload.readUInt32LE(8);
+      const expectedPayloadBytes = 12 + count * dims * Float32Array.BYTES_PER_ELEMENT;
+      if (
+        respReqId !== reqId ||
+        count !== inputs.length ||
+        dims !== expectedDimensions ||
+        response.payload.length !== expectedPayloadBytes
+      ) {
+        throw new EmbeddingError("embedding.failed");
+      }
+
+      // Copy into an aligned Float32Array if byteOffset is not 4-byte aligned.
+      const byteOffset = response.payload.byteOffset + 12;
+      const byteLength = count * dims * Float32Array.BYTES_PER_ELEMENT;
+      const floats =
+        byteOffset % 4 === 0
+          ? new Float32Array(response.payload.buffer, byteOffset, count * dims)
+          : new Float32Array(response.payload.buffer.slice(byteOffset, byteOffset + byteLength));
+
+      const vectors: number[][] = new Array(count);
+      for (let i = 0; i < count; i++) {
+        vectors[i] = validateUnitVector(floats, i * dims, dims);
+      }
+      return vectors;
+    },
+
+    async encode(text: string, signal: AbortSignal): Promise<number[]> {
+      const vectors = await this.encodeBatch("document", [text], signal);
+      return vectors[0]!;
+    },
+
+    dispose() {
+      closed = true;
+      stdout.off("data", onData);
+      stdout.off("end", onClose);
+      stdout.off("close", onClose);
+      stdout.off("error", onClose);
+      failWaiter(new EmbeddingError("embedding.not-loaded"));
+    },
+  };
+}

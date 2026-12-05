@@ -1,0 +1,99 @@
+name: Native Embed
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "native/embed/**"
+      - "native/embedding/**"
+      - "scripts/native/**"
+      - "packages/backend/src/runtime/native/**"
+      - "packages/backend/src/runtime/pipe-embedding-client*.ts"
+      - "packages/backend/src/runtime/embedding-process*.ts"
+      - ".github/workflows/native-embed.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "native/embed/**"
+      - "native/embedding/**"
+      - "scripts/native/**"
+      - "packages/backend/src/runtime/native/**"
+      - "packages/backend/src/runtime/pipe-embedding-client*.ts"
+      - "packages/backend/src/runtime/embedding-process*.ts"
+      - ".github/workflows/native-embed.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-embed-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  darwin-arm64:
+    name: native · darwin-arm64
+    runs-on: macos-15
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Test native recipes and pipe runtime
+        run: >
+          bun test
+          scripts/native
+          packages/backend/src/runtime/pipe-embedding-client.test.ts
+          packages/backend/src/runtime/embedding-process.test.ts
+          packages/backend/src/runtime/native
+
+      - name: Build native lore-model runtime
+        run: bun run build:native
+
+      - name: Build and run C++ core tests
+        run: |
+          cmake_bin="$(ls .cache/native-build/tools/cmake-*-macos-universal/CMake.app/Contents/bin/cmake 2>/dev/null | head -n 1 || true)"
+          if [[ -z "$cmake_bin" ]]; then
+            cmake_bin="$(command -v cmake)"
+          fi
+          "$cmake_bin" -S native/embed -B .cache/native-build/test-darwin-arm64 -DCMAKE_BUILD_TYPE=Release -DLORE_EMBED_BUILD_TESTS=ON
+          "$cmake_bin" --build .cache/native-build/test-darwin-arm64 --target lore_embed_tests --parallel 4
+          "$(dirname "$cmake_bin")/ctest" --test-dir .cache/native-build/test-darwin-arm64 --output-on-failure
+
+      - name: Verify direct version invocation
+        run: bun scripts/native/test-parent-liveness.ts --mode direct-version
+
+  core-linux:
+    name: native core · linux-x64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Test cross-platform native build recipes
+        run: bun test scripts/native/build-config.test.ts
+
+      - name: Build and run portable C++ core tests
+        run: |
+          cmake -S native/embed -B .cache/native-build/test-linux-x64 -DCMAKE_BUILD_TYPE=Release -DLORE_EMBED_BUILD_TESTS=ON
+          cmake --build .cache/native-build/test-linux-x64 --target lore_embed_tests --parallel 4
+          ctest --test-dir .cache/native-build/test-linux-x64 --output-on-failure

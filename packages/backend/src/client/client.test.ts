@@ -734,7 +734,9 @@ describe("createBackendClient", () => {
       resource,
     });
     expect(phases).toContain("downloading");
-    await expect(client.embed("query", Array(9).fill("x"))).rejects.toMatchObject({
+    await expect(
+      client.embed("query", Array(EMBEDDING_MODEL.maxInputs + 1).fill("x")),
+    ).rejects.toMatchObject({
       code: "embedding.input-invalid",
     });
   });

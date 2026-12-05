@@ -51,9 +51,9 @@ export function createNativeFixture(
       );
       runtime = {
         ...native,
-        async encodeBatch(inputs, signal) {
+        async encodeBatch(inputs, signal, kind) {
           await options.beforeEncode?.(inputs, signal);
-          return native.encodeBatch(inputs, signal);
+          return native.encodeBatch(inputs, signal, kind);
         },
       };
       return runtime;

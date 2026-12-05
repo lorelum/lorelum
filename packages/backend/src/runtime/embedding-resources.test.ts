@@ -164,11 +164,18 @@ test("native preparation accepts missing notices while full build validation rej
   const directory = await mkdtemp(join(tmpdir(), "lore-native-notices-"));
   try {
     const { executable, manifest } = await nativeFixture(directory);
+    const expectedProtocol = manifest.source.tag.startsWith("lore-embed")
+      ? "stdio-pipe"
+      : "llama-http";
     await expect(
       verifyNativeEmbeddingResources(new AbortController().signal, {
         developmentDirectory: directory,
       }),
-    ).resolves.toEqual({ executable, buildIdentity: manifest.buildIdentity });
+    ).resolves.toEqual({
+      executable,
+      buildIdentity: manifest.buildIdentity,
+      protocol: expectedProtocol,
+    });
     const missing = manifest.files.find((file) => file.path !== manifest.executable);
     expect(missing).toBeDefined();
     await expect(verifyNativeArtifact(directory)).rejects.toMatchObject({
@@ -263,10 +270,14 @@ test("preparation returns the promoted model together with its prepared native i
         },
       },
     );
+    const expectedProtocol = manifest.source.tag.startsWith("lore-embed")
+      ? "stdio-pipe"
+      : "llama-http";
     expect(prepared).toEqual({
       modelPath: join(cacheDirectory, artifact.sha256, "model.gguf"),
       executable,
       buildIdentity: manifest.buildIdentity,
+      protocol: expectedProtocol,
     });
     expect(await Bun.file(prepared.modelPath).text()).toBe(content);
     expect(await Bun.file(`${prepared.modelPath}.part`).exists()).toBe(false);

@@ -23,6 +23,7 @@ import {
 import { nativeBuildCacheKey, nativeBuildCacheRoot, stableSha256 } from "./cache-paths";
 import { materializeNativeBuildCache } from "./cache-store";
 import { ensurePinnedDownload } from "./download";
+import { EMPTY_SHA256, resolveEmbedSourceIdentity } from "./embed-source";
 import {
   VerifiedNativePatch,
   materializePatchedLlamaSource,
@@ -33,7 +34,8 @@ import { win32NativeToolchain } from "./win32-toolchain";
 
 const repositoryRoot = resolve(import.meta.dir, "../..");
 const worktreeBuildRoot = nativeBuildWorktreeDirectory(repositoryRoot);
-const sourceRoot = patchedLlamaSourceDirectory(repositoryRoot);
+const llamaSourceRoot = patchedLlamaSourceDirectory(repositoryRoot);
+const embedSourceRoot = join(repositoryRoot, "native", "embed");
 const toolRoot = join(worktreeBuildRoot, "tools");
 
 const artifact = resolveEmbeddingNativeArtifact(process.platform, process.arch);
@@ -43,16 +45,34 @@ if (artifact === undefined) {
   );
 }
 const buildRoot = join(worktreeBuildRoot, `build-${artifact.id}`);
-const upstreamExecutableName = artifact.platform === "win32" ? "llama-server.exe" : "llama-server";
-const artifactExecutableName = artifact.platform === "win32" ? "lore-model.exe" : "lore-model";
-
 const recipe = targetRecipe(artifact);
+const isLoreEmbed = recipe.engine === "lore-embed";
+const sourceRoot = isLoreEmbed ? embedSourceRoot : llamaSourceRoot;
+const artifactExecutableName = artifact.platform === "win32" ? "lore-model.exe" : "lore-model";
+const upstreamExecutableName = isLoreEmbed
+  ? artifactExecutableName
+  : artifact.platform === "win32"
+    ? "llama-server.exe"
+    : "llama-server";
+
+const sourceIdentity = isLoreEmbed
+  ? resolveEmbedSourceIdentity(repositoryRoot, recipe.version ?? "0.1.0")
+  : {
+      tag: config.source.tag,
+      commit: config.source.commit,
+      archiveSha256: config.source.archiveSha256,
+    };
+const patchSha256 = isLoreEmbed ? EMPTY_SHA256 : config.patch.sha256;
+
 const cmakeFlags = recipe.cmakeFlags.map((flag) =>
   flag
     .replace("@BUILD_NUMBER@", config.source.tag.slice(1))
+    .replace("@EMBED_VERSION@", recipe.version ?? "0.1.0")
     .replace(
       "@BUILD_COMMIT@",
-      `${config.source.commit.slice(0, 8)}-lorelum.${config.patch.sha256.slice(0, 8)}`,
+      isLoreEmbed
+        ? `${sourceIdentity.commit.slice(0, 12)}`
+        : `${config.source.commit.slice(0, 8)}-lorelum.${config.patch.sha256.slice(0, 8)}`,
     ),
 );
 const licenses = [
@@ -75,6 +95,8 @@ const licenses = [
 
 /** Per-target inputs: flags always, a pinned CMake download only where the recipe pins one. */
 function targetRecipe(target: EmbeddingNativeArtifact): {
+  readonly engine?: string;
+  readonly version?: string;
   readonly cmakeFlags: readonly string[];
   readonly cmake?: {
     readonly version: string;
@@ -116,12 +138,20 @@ function darwinToolchain(): TargetToolchain {
     `cmake-${pinned.version}-macos-universal`,
     "CMake.app/Contents/bin/cmake",
   );
+  const metalProbe = Bun.spawnSync(["xcrun", "-sdk", "macosx", "metal", "--version"], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const metalIdentity =
+    metalProbe.exitCode === 0
+      ? metalProbe.stdout.toString().split("\n")[0]?.trim() || "metal-aot"
+      : "msl-runtime";
   return {
     cmakeExecutable,
     cmakeVersion: pinned.version,
     cmakeArchiveSha256: pinned.darwinUniversalSha256,
     compiler: run(["xcrun", "clang++", "--version"]).split("\n")[0] ?? "unknown",
-    platformFingerprint: run(["xcrun", "--show-sdk-version"]),
+    platformFingerprint: `${run(["xcrun", "--show-sdk-version"])}|${metalIdentity}`,
     spawnEnvironment: { GIT_CEILING_DIRECTORIES: repositoryRoot },
     async prepare() {
       mkdirSync(worktreeBuildRoot, { recursive: true });
@@ -248,7 +278,7 @@ function buildNativeArtifact(outputRoot: string): NativeArtifactManifest {
       "--build",
       buildRoot,
       "--target",
-      "llama-server",
+      isLoreEmbed ? "lore-model" : "llama-server",
       "--parallel",
       "4",
     ],
@@ -256,31 +286,55 @@ function buildNativeArtifact(outputRoot: string): NativeArtifactManifest {
     toolchain.spawnEnvironment,
   );
 
-  const builtExecutable = join(buildRoot, "bin", upstreamExecutableName);
+  const builtExecutable = isLoreEmbed
+    ? join(buildRoot, artifactExecutableName)
+    : join(buildRoot, "bin", upstreamExecutableName);
   if (!existsSync(builtExecutable)) throw new Error(`build completed without ${builtExecutable}`);
 
   rmSync(outputRoot, { recursive: true, force: true });
   mkdirSync(outputRoot, { recursive: true });
   copyArtifact(builtExecutable, join(outputRoot, artifactExecutableName));
-  for (const [source, file] of licenses)
-    copyFileSync(join(sourceRoot, source), join(outputRoot, file));
-  writeFileSync(
-    join(outputRoot, "THIRD_PARTY_NOTICES.txt"),
-    [
-      "Lorelum embedding native runtime third-party notices",
-      "",
-      ...licenses.flatMap(([, file, attribution, label = "License text"]) => [
-        attribution,
-        `${label}: ${file}`,
-        "",
-      ]),
-      "SHA-1 implementation by Steve Reid (vendored by llama.cpp)",
-      "Declared 100% Public Domain in the source header.",
-      "",
-    ].join("\n"),
-  );
 
-  const licenseFiles = [...licenses.map(([, file]) => file), "THIRD_PARTY_NOTICES.txt"];
+  let licenseFiles: string[];
+  if (isLoreEmbed) {
+    writeFileSync(
+      join(outputRoot, "THIRD_PARTY_NOTICES.txt"),
+      [
+        "Lorelum embedding native runtime (lore-embed)",
+        "",
+        "First-party Apache-2.0 implementation linking only operating system libraries.",
+        "",
+      ].join("\n"),
+    );
+    licenseFiles = ["THIRD_PARTY_NOTICES.txt"];
+  } else {
+    for (const [source, file] of licenses)
+      copyFileSync(join(sourceRoot, source), join(outputRoot, file));
+    writeFileSync(
+      join(outputRoot, "THIRD_PARTY_NOTICES.txt"),
+      [
+        "Lorelum embedding native runtime third-party notices",
+        "",
+        ...licenses.flatMap(([, file, attribution, label = "License text"]) => [
+          attribution,
+          `${label}: ${file}`,
+          "",
+        ]),
+        "SHA-1 implementation by Steve Reid (vendored by llama.cpp)",
+        "Declared 100% Public Domain in the source header.",
+        "",
+      ].join("\n"),
+    );
+    licenseFiles = [...licenses.map(([, file]) => file), "THIRD_PARTY_NOTICES.txt"];
+  }
+
+  const recipeIdentity = stableSha256({
+    schemaVersion: config.schemaVersion,
+    source: isLoreEmbed ? sourceIdentity : config.source,
+    patchSha256,
+    cmakeFlags,
+    model: config.model,
+  });
   const files = [artifactExecutableName, ...licenseFiles].map((path) => ({
     path,
     bytes: statSync(join(outputRoot, path)).size,
@@ -293,12 +347,8 @@ function buildNativeArtifact(outputRoot: string): NativeArtifactManifest {
     platform: artifact.platform,
     arch: artifact.arch,
     executable: artifactExecutableName,
-    source: {
-      tag: config.source.tag,
-      commit: config.source.commit,
-      archiveSha256: config.source.archiveSha256,
-    },
-    patchSha256: config.patch.sha256,
+    source: sourceIdentity,
+    patchSha256,
     toolchain: {
       cmake: run([toolchain.cmakeExecutable, "--version"]).split("\n")[0] ?? "unknown",
       compiler: toolchain.compiler,
@@ -313,12 +363,12 @@ function buildNativeArtifact(outputRoot: string): NativeArtifactManifest {
   return manifest;
 }
 
-const verifiedPatch = VerifiedNativePatch.read(repositoryRoot);
+const verifiedPatch = isLoreEmbed ? undefined : VerifiedNativePatch.read(repositoryRoot);
 
 const recipeIdentity = stableSha256({
   schemaVersion: config.schemaVersion,
-  source: config.source,
-  patchSha256: config.patch.sha256,
+  source: isLoreEmbed ? sourceIdentity : config.source,
+  patchSha256,
   cmakeFlags,
   model: config.model,
 });
@@ -338,7 +388,7 @@ const manifest = await materializeNativeBuildCache({
   validate: (candidate) => assertSourceNativeArtifactMatch(artifact.manifest, candidate),
   async build(outputDirectory) {
     await toolchain.prepare();
-    await materializePatchedLlamaSource(verifiedPatch);
+    if (verifiedPatch !== undefined) await materializePatchedLlamaSource(verifiedPatch);
     buildNativeArtifact(outputDirectory);
   },
   report: (message) => console.log(message),

@@ -10,14 +10,19 @@ const FILE_NAME = /^[A-Za-z0-9_.-]+$/;
 export type NativeArtifactPlatform = "darwin" | "linux" | "win32";
 export type NativeArtifactArch = "arm64" | "x64";
 
-/** Static llama-server builds may only link the operating system's own libraries. */
+/** Static native builds may only link the operating system's own libraries. */
 export const NATIVE_SYSTEM_DEPENDENCIES: Readonly<
   Record<"darwin-arm64" | "linux-x64" | "win32-x64", ReadonlySet<string>>
 > = {
   "darwin-arm64": new Set([
     "/usr/lib/libSystem.B.dylib",
-    "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
     "/usr/lib/libc++.1.dylib",
+    "/usr/lib/libobjc.A.dylib",
+    "/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
+    "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+    "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
+    "/System/Library/Frameworks/Metal.framework/Versions/A/Metal",
+    "/System/Library/Frameworks/MetalPerformanceShaders.framework/Versions/A/MetalPerformanceShaders",
   ]),
   // Sonames from ldd on the Ubuntu 24.04 (glibc 2.39) build baseline.
   "linux-x64": new Set(["libc.so.6", "libstdc++.so.6", "libm.so.6", "libgcc_s.so.1"]),

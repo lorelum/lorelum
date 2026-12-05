@@ -24,9 +24,9 @@
 }
 ```
 
-`state` 为 `unloaded`、`loading`、`ready`、`unloading` 或 `failed`。`device` 固定为 `cpu`，`dimensions` 固定为 `384`。`threads` 是实际 native 配置；native 使用两个独立 sequence slot，每个以 2048 context 初始化，总 context 为 4096。Lorelum 不把这些初始化参数作为用户可配置或新的输入准入上限。
+`state` 为 `unloaded`、`loading`、`ready`、`unloading` 或 `failed`。`device` 为当前运行时实际使用的执行设备（`metal` 或 `cpu`，未就绪或降级到纯 CPU 时为 `cpu`），`dimensions` 固定为 `384`。`threads` 是实际 native 配置；Lorelum 不把内部 context 或 batch 初始化参数作为用户可配置或新的输入准入上限。
 
-`ready` 表示可接受编码，不承诺模型持续驻留；默认连续 60 秒无 native 工作后释放模型/context，进程继续运行。下一次编码自动重载，耗时计入既有请求 deadline；这是闲置内存回收，不降低编码峰值。完整语义以本页开头链接的 canonical spec 为准，用户操作说明见[站点 Model 命令](../../apps/site/content/docs/reference/model.zh.mdx)。
+`ready` 表示可接受编码，不承诺模型持续驻留；默认连续 60 秒无 native 工作后释放模型权重与临时缓冲区，进程继续运行。下一次编码自动重载，耗时计入既有请求 deadline；这是闲置内存回收，不降低编码峰值。完整语义以本页开头链接的 canonical spec 为准，用户操作说明见[站点 Model 命令](../../apps/site/content/docs/reference/model.zh.mdx)。
 
 `progress` 只在加载期间出现，`phase` 为 `resolving`、`downloading`、`verifying` 或 `starting`。字节字段是数值；未知总大小时可以省略 `totalBytes`。状态响应不包含 URL、凭据、缓存路径或私有端口。`encodingId` 绑定模型身份、实现、pooling、normalization 和特殊 token 规则；threads、native 初始化参数与下载策略不改变它。
 
@@ -88,7 +88,7 @@ HTTP 客户端断开、CLI 停止等待不会取消共享加载任务；显式�
 }
 ```
 
-`kind` 为 `query` 或 `document`；一次最多 8 条，每条必须非空。输入使用同一个 native tokenizer 和编码路径处理；Lorelum 不按 token 数配置或拒绝输入，也不做 trim 或静默截断。
+`kind` 为 `query` 或 `document`；一次最多 64 条，每条必须非空。输入使用同一个 native tokenizer 和编码路径处理；Lorelum 不按 token 数配置或拒绝输入，也不做 trim 或静默截断。
 
 成功 `200`（示意，向量数必须与输入数相同；每行省略 383 个数值）：
 

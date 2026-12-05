@@ -205,7 +205,7 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
       hostname: BACKEND_HOST,
       port,
       maxRequestBodySize: MAX_BODY_BYTES,
-      idleTimeout: 10,
+      idleTimeout: 120,
     });
     process.on("SIGTERM", signalHandler);
     process.on("SIGINT", signalHandler);

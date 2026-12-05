@@ -248,6 +248,7 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
     path: string,
     init: RequestInit = {},
     requestTimeoutMs = timeoutMs,
+    maxResponseBytes = MAX_RESPONSE_BYTES,
   ): Promise<unknown> => {
     const url = new URL(path, baseUrl);
     const timeout = createTimeoutSignal(requestTimeoutMs, init.signal ?? undefined);
@@ -265,7 +266,7 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
         }
         throw new BackendError("backend.unavailable", { cause: error });
       });
-      const body = await readBoundedJson(response, MAX_RESPONSE_BYTES).catch((error: unknown) => {
+      const body = await readBoundedJson(response, maxResponseBytes).catch((error: unknown) => {
         if (init.signal?.aborted) throw init.signal.reason;
         throw new BackendError(
           timeout.timedOut() ? "backend.deadline-exceeded" : "backend.failed",
@@ -335,6 +336,7 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       payload,
       method = "GET",
       timeout = timeoutMs,
+      maxResponseBytes = MAX_RESPONSE_BYTES,
       signal,
       deadline,
       traceId: requestTraceId,
@@ -343,6 +345,7 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       payload?: unknown;
       method?: "GET" | "POST";
       timeout?: number;
+      maxResponseBytes?: number;
       signal?: AbortSignal | undefined;
       deadline?: number | undefined;
       traceId?: TraceId | undefined;
@@ -364,7 +367,7 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       headers["content-type"] = "application/json";
       init.body = JSON.stringify(payload);
     }
-    const body = await send(path, init, remaining(budget, timeout));
+    const body = await send(path, init, remaining(budget, timeout), maxResponseBytes);
     const parsed = schema.safeParse(body);
     if (!parsed.success) {
       throw new BackendError("backend.failed", {
@@ -475,7 +478,15 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       if (!embeddingRequestSchema.safeParse(payload).success)
         throw new EmbeddingError("embedding.input-invalid");
       if (!expectedEncodingId) await modelRequest(BACKEND_ROUTES.modelStatus);
-      const result = await request(BACKEND_ROUTES.embeddings, embeddingResultSchema, { payload });
+      const batchTimeout =
+        kind === "document" && inputs.length > 1
+          ? Math.max(timeoutMs, Math.min(120_000, inputs.length * 1_500))
+          : timeoutMs;
+      const result = await request(BACKEND_ROUTES.embeddings, embeddingResultSchema, {
+        payload,
+        timeout: batchTimeout,
+        maxResponseBytes: Math.max(MAX_RESPONSE_BYTES, 1024 * 1024),
+      });
       if (result.vectors.length !== inputs.length || result.encodingId !== expectedEncodingId)
         throw new BackendError("backend.failed", {
           cause: new Error(
