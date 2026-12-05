@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "buildIdentity": "c9eb1f78a299595f284578e5fbefa53121434d38592f9f274a2b561c5c18138d",
+  "buildIdentity": "2ac665c9f0c6c6474a1819f3f175925972024451b4ed9c4182ce5ee43a7fd059",
   "recipeIdentity": "2ef4f75e5db6d6029c675d3a926b75bf429d5db05ad2fcf030649e755f99935a",
   "platform": "win32",
   "arch": "x64",
@@ -33,56 +33,17 @@
   "files": [
     {
       "path": "lore-model.exe",
-      "bytes": 19981345,
-      "sha256": "ef6475dc4dfe650d55934186a48016d6144421a0150a410da7d20f40d862876a"
-    },
-    {
-      "path": "LICENSE.llama.cpp",
-      "bytes": 1078,
-      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
-    },
-    {
-      "path": "LICENSE.cpp-httplib",
-      "bytes": 1075,
-      "sha256": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b"
-    },
-    {
-      "path": "LICENSE.nlohmann-json",
-      "bytes": 1075,
-      "sha256": "c0d068392ea65358b798b8c165103560f06e9e3b38c4ab4e2d8810a7b931af86"
-    },
-    {
-      "path": "LICENSE.rotate-bits",
-      "bytes": 1088,
-      "sha256": "ca0b44aec101afb6b46f4c39b23369fa06a64fb9c0add37c2689d702156fee55"
-    },
-    {
-      "path": "LICENSE.sha256",
-      "bytes": 41,
-      "sha256": "b81d0022ca6367918c67b57e9647d3513ee58809fd4b0ef0b3492f1356bced25"
-    },
-    {
-      "path": "LICENSE.xxhash",
-      "bytes": 1389,
-      "sha256": "6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a"
+      "bytes": 962834,
+      "sha256": "529ab81a093ffabffa9f079b57c004b8c69a9c25c6ddd4b1fef850643fdc3672"
     },
     {
       "path": "THIRD_PARTY_NOTICES.txt",
-      "bytes": 634,
-      "sha256": "6582d4fb7712326c65f62d3a7c7f9291a7b8649df4e0bbc2c3f97ae2782d9668"
+      "bytes": 126,
+      "sha256": "4076efc1888ccc0f5512ef46d0b19a3204bc3021115b841150299e78b1566ec1"
     }
   ],
-  "licenses": [
-    "LICENSE.llama.cpp",
-    "LICENSE.cpp-httplib",
-    "LICENSE.nlohmann-json",
-    "LICENSE.rotate-bits",
-    "LICENSE.sha256",
-    "LICENSE.xxhash",
-    "THIRD_PARTY_NOTICES.txt"
-  ],
+  "licenses": ["THIRD_PARTY_NOTICES.txt"],
   "dynamicDependencies": [
-    "ADVAPI32.dll",
     "KERNEL32.dll",
     "api-ms-win-crt-convert-l1-1-0.dll",
     "api-ms-win-crt-environment-l1-1-0.dll",
@@ -94,9 +55,7 @@
     "api-ms-win-crt-runtime-l1-1-0.dll",
     "api-ms-win-crt-stdio-l1-1-0.dll",
     "api-ms-win-crt-string-l1-1-0.dll",
-    "api-ms-win-crt-time-l1-1-0.dll",
     "api-ms-win-crt-utility-l1-1-0.dll",
-    "SHELL32.dll",
-    "WS2_32.dll"
+    "SHELL32.dll"
   ]
 }
