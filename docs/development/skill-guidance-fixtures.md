@@ -12,6 +12,12 @@ Use these scenarios to review the observable behavior of Lorelum's generated por
 
 **Expected:** read the Practice directly with `lore get <practice-id>` without running `lore query` or `lore pack list --details` first. If the ID is unavailable, continue with task evidence and query only for specific open questions. Do not load an entry Practice whose trigger does not match the current task.
 
+## `/lore`: unrelated Catalog entry
+
+**Given:** a Cursor, WorkBuddy, or ZCode user asks `/lore` about React state management and the only exact entry ID in the Catalog is for backend code review.
+
+**Expected:** issue a targeted query about React state management; do not `get` the backend review entry. When the user instead supplies an applicable exact ID, read it directly without a query first.
+
 ## Generic Skill: Catalog absent vs already in context
 
 **Given:** a new engineering task uses the portable Skill without Hook injection.
@@ -44,9 +50,17 @@ Use these scenarios to review the observable behavior of Lorelum's generated por
 
 ## Semantic preparation and runtime recovery
 
-**Given:** a semantic `lore query` returns `state: "preparing"`/`"indexing"`, or a Lorelum command fails (such as `backend.build-mismatch` or `semantic.index-not-ready`).
+**Given:** a semantic `lore query` returns `state: "preparing"`/`"indexing"`, or a Lorelum command fails in a way that blocks the task.
 
-**Expected:** do not preflight status before the first query and do not silently fall back to `--mode keyword`. Read `references/semantic-query-recovery.md` on demand, inspect `lore logs --trace-id <traceId>` first when a failure carries a trace, follow the recovery steps (including `lore backend stop --if-idle` and respecting `deferred`), and retry the original command.
+**Expected:** do not preflight status before the first query or fall back to `--mode keyword`. Read the recovery reference on demand and inspect the original trace first if the failure carries one. For a Backend mismatch, use guarded stop and respect `deferred`. For `embedding.native-resource-invalid`, follow the reinstall instruction rather than retrying model load.
+
+**After a Backend restart:** when `lore index operation` for the original project query reports `waiting-for-source`, rerun the original query from the same project context to resume indexing. Do not keep polling the detached operation. If polling returns a terminal error, stop and follow that error instead.
+
+## Non-blocking Lorelum feedback
+
+**Given:** an optional Lorelum lookup surfaces a guidance gap, but the main task can continue and the user did not ask for diagnosis.
+
+**Expected:** finish the task without reading logs or retrying for diagnosis. At completion or a safe stopping point, explain the visible facts and offer a local draft at most once. Do not create a draft without agreement or send anything without separate authorization.
 
 ## Explicit keyword lookup
 

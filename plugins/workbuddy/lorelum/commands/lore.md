@@ -8,4 +8,4 @@ Use the `lorelum` skill for this request:
 
 $ARGUMENTS
 
-If the request or usable Pack Catalog gives an exact Practice ID, run `lore get <practice-id>` directly; still run `lore query` for any separate open questions. Otherwise run `lore query` for the request (or current task if empty) and `lore get <practice-id>` before applying. Reuse a usable Pack Catalog in context instead of rerunning `lore pack list --details`.
+Use the request (or the current task if empty) as the retrieval focus. Follow the Skill's retrieval rules: read an exact Practice ID directly only when it applies to the request; otherwise use a targeted query. Reuse a usable Catalog already in context.

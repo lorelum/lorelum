@@ -1,7 +1,7 @@
 <!-- Generated from scripts/skill-guidance/content/recovery.md. Run bun run skills:generate to regenerate. -->
 # Lorelum recovery and diagnostics
 
-Read this reference only when a semantic query reports `preparing`/`indexing`, a Lorelum failure blocks the task or the user asks to diagnose it, or a multi-step task needs a Backend lease. Do not use it as a preflight checklist.
+Read this reference only when a semantic query reports `preparing`/`indexing`, a Lorelum failure blocks the task, the user asks for diagnosis or agrees to a local feedback draft, or a multi-step task needs a Backend lease. Do not use it as a preflight checklist.
 
 ## Diagnose a Lorelum failure
 
@@ -15,9 +15,10 @@ Report verifiable facts and `missingEvidence` (if no trace is present, follow th
 
 ## Recover semantic queries and runtime errors
 
-- **`state: "preparing"` or `embedding.*`:** Check `lore model status --json`; run `lore model load --json` if a load failed or waiting is needed, then retry the original query.
-- **`state: "indexing"`:** Inspect the returned `operationId` with `lore index operation <operation-id> --json` until ready, then retry the original query.
-- **`semantic.index-not-ready` or incompatible/failed index:** Run `lore index build --json` or `lore index rebuild --json`. If an `operationId` is returned, check `lore index operation <operation-id> --json` until ready, then retry.
+- **`state: "preparing"`:** Check `lore model status --json`; use `lore model load --json` if you need to wait for preparation. Retry the original query when the model is ready.
+- **`embedding.*`:** Check `lore model status --json` and follow the specific error's recovery instructions before retrying. For example, fix invalid model configuration before loading again; a damaged native runtime requires reinstalling the matching complete CLI build, not another model load.
+- **`state: "indexing"`:** Check the returned `operationId` with `lore index operation <operation-id> --json`. Retry the original query when `ready`. If `waiting-for-source`, retry the original query from the same project context to resume indexing. If the operation fails, stop polling and resolve the reported error before retrying the query. Keep polling only while `queued`, `preparing`, or `building`.
+- **`semantic.index-not-ready` or incompatible/failed index:** Run `lore index build --json` for a missing index or `lore index rebuild --json` for an incompatible or failed index. If an operation is in progress, follow the `indexing` instructions above.
 - **`backend.build-mismatch` or `backend.protocol-mismatch`:** Follow the error message: run `lore backend stop --if-idle`, then `lore backend start` only after `state: "stopped"`, and retry. If stop returns `deferred`, leave the running instance alone without background retries or an unguarded stop.
 - **`backend.unavailable`:** Run `lore backend start` and retry.
 - **`store.busy` or `store.recovery-required`:** Do not treat this as an empty result; wait for concurrent work or recover the Store, then retry.
@@ -32,7 +33,7 @@ lore query "idempotency key database uniqueness safe retry" --mode keyword
 
 ## Local feedback draft
 
-If a trace confirms a Lorelum bug or improvement during a long task, keep the task moving and offer once at completion or a safe stopping point. Only after explicit user agreement, run:
+If diagnosis confirms a Lorelum bug or improvement during a long task, offer a local draft at completion or a safe stopping point, unless you already offered one. Once the user explicitly agrees, use the original trace ID; if none is available, explain that a trace draft cannot be prepared.
 
 ```sh
 lore feedback draft --trace-id <traceId> --kind <bug|improvement>

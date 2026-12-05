@@ -28,3 +28,5 @@ Resolve `resource:` links against the matching Store source's `packRoot` from `l
 ## Recovery, diagnostics, and leases
 
 Run the default `lore query` directly without checking Backend, model, or index status first. If it returns `preparing`/`indexing`, a blocking Lorelum command fails (or the user asks to diagnose a failure), or a multi-step task needs a Backend lease, follow [recovery reference](references/semantic-query-recovery.md) instead of falling back to `--mode keyword`, and retry the original command once resolved.
+
+If you notice a non-blocking Lorelum bug or guidance gap and the user has not asked for diagnosis, keep the visible facts and continue without reading logs or retrying. At completion or a safe stopping point, report the candidate and offer a local feedback draft at most once. Follow the recovery reference's draft instructions only if the user agrees.
