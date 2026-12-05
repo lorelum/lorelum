@@ -336,11 +336,23 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
       current.instanceId !== record.instanceId ||
       !(await isSameProcess(current))
     )
-      throw new BackendError("backend.state-invalid");
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(
+          current === undefined
+            ? "Runtime record disappeared during lifecycle verification"
+            : current.instanceId !== record.instanceId
+              ? `Runtime record instanceId changed (${record.instanceId} -> ${current.instanceId})`
+              : `Recorded daemon PID ${current.pid} does not match running process identity`,
+        ),
+      });
     const targets: ProcessIdentity[] = [current];
     if (current.modelProcess !== undefined) {
       if (!(await isDirectChildProcess(current.modelProcess, current)))
-        throw new BackendError("backend.state-invalid");
+        throw new BackendError("backend.state-invalid", {
+          cause: new Error(
+            `Recorded model PID ${current.modelProcess.pid} is not a verified direct child of daemon PID ${current.pid}`,
+          ),
+        });
       targets.push(current.modelProcess);
     }
     return { daemon: current, targets };
@@ -379,9 +391,19 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
         child.once("spawn", resolve);
         child.once("error", reject);
       });
-      if (child.pid === undefined) throw new BackendError("backend.failed");
+      if (child.pid === undefined) {
+        throw new BackendError("backend.failed", {
+          cause: new Error("Spawned backend daemon has no PID"),
+        });
+      }
       const process = await processIdentity(child.pid);
-      if (process === undefined) throw new BackendError("backend.failed");
+      if (process === undefined) {
+        throw new BackendError("backend.failed", {
+          cause: new Error(
+            `Could not observe process identity for spawned daemon PID ${child.pid}`,
+          ),
+        });
+      }
       const record: RuntimeRecord = {
         ...process,
         settings,
@@ -400,7 +422,11 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
       while (Date.now() < deadline) {
         if (child.exitCode !== null || child.signalCode !== null) {
           if (await isListening(address)) throw new BackendError("backend.port-conflict");
-          throw new BackendError("backend.failed");
+          throw new BackendError("backend.failed", {
+            cause: new Error(
+              `Backend daemon exited before ready (code=${child.exitCode ?? "null"}, signal=${child.signalCode ?? "null"})`,
+            ),
+          });
         }
         try {
           const result = await client(record, deadline).status();
@@ -432,7 +458,11 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
 
 async function currentProcessIdentity(): Promise<ProcessIdentity> {
   const owner = await processIdentity(process.pid);
-  if (owner === undefined) throw new BackendError("backend.state-invalid");
+  if (owner === undefined) {
+    throw new BackendError("backend.state-invalid", {
+      cause: new Error(`Could not inspect current process identity for PID ${process.pid}`),
+    });
+  }
   return owner;
 }
 
@@ -440,7 +470,11 @@ async function signalProcess(
   target: ProcessIdentity,
   signal: "SIGTERM" | "SIGKILL",
 ): Promise<void> {
-  if (!(await isSameProcess(target))) throw new BackendError("backend.state-invalid");
+  if (!(await isSameProcess(target))) {
+    throw new BackendError("backend.state-invalid", {
+      cause: new Error(`Refused to send ${signal} to PID ${target.pid}: process identity changed`),
+    });
+  }
   try {
     process.kill(target.pid, signal);
   } catch (error) {

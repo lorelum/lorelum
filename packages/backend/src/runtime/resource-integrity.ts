@@ -18,7 +18,12 @@ export async function verifyResource(
   resource: ResourceIdentity,
   diagnostics: LogEmitter = noopEmitter,
 ): Promise<void> {
-  const invalid = (check: ResourceFailure["check"], expected?: string, actual?: string) => {
+  const invalid = (
+    check: ResourceFailure["check"],
+    expected?: string,
+    actual?: string,
+    cause?: unknown,
+  ) => {
     const failure = {
       ...resource,
       check,
@@ -31,12 +36,13 @@ export async function verifyResource(
       event: "backend.resource.failed",
       path,
       resource: failure,
+      ...(cause === undefined ? {} : { error: cause }),
     });
     return new EmbeddingError(
       resource.kind === "native"
         ? "embedding.native-resource-invalid"
         : "embedding.resource-invalid",
-      undefined,
+      cause === undefined ? undefined : { cause },
       failure,
     );
   };
@@ -57,17 +63,37 @@ export async function verifyResource(
     if (signal.aborted) throw error;
     throw invalid(
       error instanceof Error && "code" in error && error.code === "ENOENT" ? "missing" : "invalid",
+      undefined,
+      undefined,
+      error,
     );
   });
   try {
     const info = await file.stat();
-    if (!info.isFile()) throw invalid("invalid");
+    if (!info.isFile()) {
+      throw invalid(
+        "invalid",
+        undefined,
+        undefined,
+        new Error(`Resource ${path} is not a regular file`),
+      );
+    }
     if (info.size !== bytes) throw invalid("size-mismatch", String(bytes), String(info.size));
     if (
       resource.kind === "native" &&
       (process.platform === "win32" ? !path.endsWith(".exe") : (info.mode & 0o111) === 0)
-    )
-      throw invalid("invalid");
+    ) {
+      throw invalid(
+        "invalid",
+        undefined,
+        undefined,
+        new Error(
+          process.platform === "win32"
+            ? `Native resource ${path} does not end with .exe`
+            : `Native resource ${path} is missing execute permission (mode 0${(info.mode & 0o777).toString(8)})`,
+        ),
+      );
+    }
     const hash = createHash("sha256");
     const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
     let size = 0;
@@ -94,7 +120,7 @@ export async function verifyResource(
     });
   } catch (error) {
     if (signal.aborted || error instanceof EmbeddingError) throw error;
-    throw invalid("invalid");
+    throw invalid("invalid", undefined, undefined, error);
   } finally {
     await file.close();
   }

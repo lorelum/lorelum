@@ -54,8 +54,15 @@ async function expectedArtifactRoot(
 ): Promise<string> {
   try {
     return await realpath(artifactPath(rootPath, entry.storageKey, entry.artifactDigest));
-  } catch {
-    throw new StoreRecoveryRequiredError(`active artifact is missing for ${entry.storageKey}`);
+  } catch (error) {
+    const missing =
+      typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+    throw new StoreRecoveryRequiredError(
+      missing
+        ? `active artifact is missing for ${entry.storageKey}`
+        : `cannot access active artifact for ${entry.storageKey}`,
+      error,
+    );
   }
 }
 
@@ -108,6 +115,7 @@ export async function replaceCurrentPackLocator(
     ) {
       throw new StoreRecoveryRequiredError(
         `cannot inspect current locator for ${entry.storageKey}`,
+        error,
       );
     }
   }
@@ -119,8 +127,11 @@ export async function replaceCurrentPackLocator(
       : entry.artifactDigest;
   try {
     await symlink(target, current, process.platform === "win32" ? "junction" : "dir");
-  } catch {
-    throw new StoreRecoveryRequiredError(`cannot publish current locator for ${entry.storageKey}`);
+  } catch (error) {
+    throw new StoreRecoveryRequiredError(
+      `cannot publish current locator for ${entry.storageKey}`,
+      error,
+    );
   }
   if (!(await currentResolvesTo(rootPath, entry))) {
     throw new StoreRecoveryRequiredError(
@@ -148,7 +159,7 @@ export async function removeCurrentPackLocator(
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
       return;
     }
-    throw new StoreRecoveryRequiredError(`cannot remove current locator for ${storageKey}`);
+    throw new StoreRecoveryRequiredError(`cannot remove current locator for ${storageKey}`, error);
   }
 }
 

@@ -222,30 +222,43 @@ async function throwVisibleQueryError(error: unknown): Promise<never> {
   if (error instanceof InvalidQueryRequestError)
     throw invalidInvocationError(
       "The query or its options are invalid. Check the query text, --top-k and --mode.",
+      { cause: error },
     );
   if (error instanceof BackendError || error instanceof EmbeddingError) {
     throw await backendCliError(error);
   }
   if (error instanceof BackendRemoteError) {
-    throw new CliError(error.code, queryRemoteErrorMessage(error.code));
+    throw new CliError(error.code, queryRemoteErrorMessage(error.code), undefined, {
+      cause: error,
+    });
   }
   if (error instanceof KeywordIndexUnavailableError) {
-    throw new CliError(cliErrorCodes.queryUnavailable, "Keyword query is unavailable.");
+    throw new CliError(cliErrorCodes.queryUnavailable, "Keyword query is unavailable.", undefined, {
+      cause: error,
+    });
   }
   if (error instanceof KeywordIndexError) {
-    throw new CliError(cliErrorCodes.queryFailed, "Keyword query failed.");
+    throw new CliError(cliErrorCodes.queryFailed, "Keyword query failed.", undefined, {
+      cause: error,
+    });
   }
   if (error instanceof StoreBusyError) {
-    throw new CliError(cliErrorCodes.storeBusy, "The local Pack store is busy.");
+    throw new CliError(cliErrorCodes.storeBusy, "The local Pack store is busy.", undefined, {
+      cause: error,
+    });
   }
   if (error instanceof StoreRecoveryRequiredError) {
     throw new CliError(
       cliErrorCodes.storeRecoveryRequired,
       "The local Pack store requires recovery.",
+      undefined,
+      { cause: error },
     );
   }
   if (error instanceof InvalidProjectRootError)
-    throw invalidInvocationError("--project-root must point to a valid project directory.");
+    throw invalidInvocationError("--project-root must point to a valid project directory.", {
+      cause: error,
+    });
   throw error;
 }
 

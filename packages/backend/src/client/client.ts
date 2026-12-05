@@ -176,25 +176,36 @@ function isTimeout(error: unknown): boolean {
   );
 }
 
-function remoteError(body: unknown): Error | undefined {
+function remoteError(body: unknown, httpStatus: number, trustedServer: boolean): Error | undefined {
   const parsed = errorSchema.safeParse(body);
   if (!parsed.success) return undefined;
-  if ((backendErrorCodes as readonly string[]).includes(parsed.data.error.code)) {
-    return new BackendError(parsed.data.error.code as (typeof backendErrorCodes)[number]);
+  const { code, message, resource } = parsed.data.error;
+  if ((backendErrorCodes as readonly string[]).includes(code)) {
+    return new BackendError(
+      code as (typeof backendErrorCodes)[number],
+      trustedServer ? { cause: new Error(`Backend HTTP ${httpStatus}: ${message}`) } : undefined,
+    );
   }
-  if ((backendRemoteErrorCodes as readonly string[]).includes(parsed.data.error.code)) {
+  if ((backendRemoteErrorCodes as readonly string[]).includes(code)) {
     return new BackendRemoteError(
-      parsed.data.error.code as (typeof backendRemoteErrorCodes)[number],
+      code as (typeof backendRemoteErrorCodes)[number],
+      trustedServer ? message : undefined,
     );
   }
-  if ((embeddingErrorCodes as readonly string[]).includes(parsed.data.error.code)) {
+  if ((embeddingErrorCodes as readonly string[]).includes(code)) {
     return new EmbeddingError(
-      parsed.data.error.code as (typeof embeddingErrorCodes)[number],
+      code as (typeof embeddingErrorCodes)[number],
       undefined,
-      parsed.data.error.resource,
+      trustedServer ? resource : undefined,
     );
   }
-  return new BackendError("backend.failed");
+  return new BackendError("backend.failed", {
+    cause: new Error(
+      trustedServer
+        ? `Backend returned unknown error code "${code}" (HTTP ${httpStatus}): ${message}`
+        : `Unverified loopback listener returned HTTP ${httpStatus}`,
+    ),
+  });
 }
 
 function protocolMismatchMessage(
@@ -263,7 +274,14 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
           },
         );
       });
-      if (!response.ok) throw remoteError(body) ?? new BackendError("backend.failed");
+      if (!response.ok) {
+        throw (
+          remoteError(body, response.status, verifiedIdentity !== undefined) ??
+          new BackendError("backend.failed", {
+            cause: new Error(`Backend HTTP ${response.status} on ${path}`),
+          })
+        );
+      }
       return body;
     } finally {
       timeout.dispose();
@@ -278,17 +296,27 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       remaining(requestOptions),
     );
     const parsed = identitySchema.safeParse(body);
-    if (!parsed.success) throw new BackendError("backend.port-conflict");
+    if (!parsed.success) {
+      throw new BackendError("backend.port-conflict", {
+        cause: new Error(`Invalid backend identity payload: ${parsed.error.message}`),
+      });
+    }
     const { proof, ...identity } = parsed.data;
     if (!constantTimeEqual(proof, identityProof(options.secret, nonce, identity))) {
-      throw new BackendError("backend.port-conflict");
+      throw new BackendError("backend.port-conflict", {
+        cause: new Error("Backend identity HMAC proof mismatch"),
+      });
     }
     if (
       identity.instanceId !== options.identity.instanceId ||
       identity.buildIdentity !== options.identity.buildIdentity ||
       identity.protocolVersion !== options.identity.protocolVersion
     )
-      throw new BackendError("backend.state-invalid");
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(
+          `Backend identity mismatch (instanceId=${identity.instanceId === options.identity.instanceId}, buildIdentity=${identity.buildIdentity === options.identity.buildIdentity}, protocolVersion=${identity.protocolVersion} vs ${options.identity.protocolVersion})`,
+        ),
+      });
     if (identity.protocolVersion !== protocolVersion)
       throw new BackendError(
         "backend.protocol-mismatch",
@@ -338,7 +366,11 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
     }
     const body = await send(path, init, remaining(budget, timeout));
     const parsed = schema.safeParse(body);
-    if (!parsed.success) throw new BackendError("backend.failed");
+    if (!parsed.success) {
+      throw new BackendError("backend.failed", {
+        cause: new Error(`Invalid backend response schema on ${path}: ${parsed.error.message}`),
+      });
+    }
     return parsed.data;
   };
   function remaining(requestOptions: BackendRequestOptions, upper = timeoutMs) {
@@ -354,7 +386,11 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       (result.instanceId !== options.identity.instanceId ||
         result.buildIdentity !== options.identity.buildIdentity)
     )
-      throw new BackendError("backend.state-invalid");
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(
+          `Backend status identity mismatch (expected instanceId=${options.identity.instanceId}, got ${result.instanceId ?? "none"})`,
+        ),
+      });
     return result;
   };
   const control = async (path: string, method: "GET" | "POST" = "GET"): Promise<BackendStatus> => {
@@ -441,7 +477,11 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       if (!expectedEncodingId) await modelRequest(BACKEND_ROUTES.modelStatus);
       const result = await request(BACKEND_ROUTES.embeddings, embeddingResultSchema, { payload });
       if (result.vectors.length !== inputs.length || result.encodingId !== expectedEncodingId)
-        throw new BackendError("backend.failed");
+        throw new BackendError("backend.failed", {
+          cause: new Error(
+            `Backend embedding response mismatch: vectors=${result.vectors.length} (expected ${inputs.length}), encodingId=${result.encodingId} (expected ${expectedEncodingId})`,
+          ),
+        });
       return result;
     },
     async query(root, query, requestOptions) {

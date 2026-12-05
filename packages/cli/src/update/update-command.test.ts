@@ -3,6 +3,7 @@ import type { CommandInvocation } from "../registry.js";
 import { createCliUpdateCommand, type UpdateServices } from "./update-command.js";
 import { toolVersion } from "../output/protocol.js";
 import { InstallerFailure } from "./managed-install.js";
+import { ReleaseCheckError } from "./release-client.js";
 
 const managed = {
   entry: "/home/test/.local/bin/lore",
@@ -124,4 +125,38 @@ test("installer Backend failure gives a safe actionable reason", async () => {
     code: "update.apply-failed",
     message: expect.stringContaining("could not safely stop the Backend"),
   });
+});
+
+test("rate-limited release check explains GitHub API limit and logs structured details", async () => {
+  const warnings: Array<{ message: string; context: Record<string, unknown>; error?: unknown }> =
+    [];
+  const inv = {
+    ...invocation(false),
+    log: {
+      warn(message: string, context: Record<string, unknown>, error?: unknown) {
+        warnings.push({ message, context, error });
+      },
+    },
+  } as unknown as CommandInvocation;
+  const command = createCliUpdateCommand({
+    target: () => "darwin-arm64",
+    findInstall: async () => managed,
+    list: async () => {
+      throw new ReleaseCheckError("rate-limited", "GitHub Releases API rate limit exceeded", {
+        status: 403,
+        retryAfterSeconds: 600,
+        resetAt: "2026-12-05T19:46:18.000Z",
+      });
+    },
+  });
+  await expect(command.handler(inv)).rejects.toMatchObject({
+    code: "update.unavailable",
+    message: expect.stringContaining("GitHub Releases API rate limit exceeded"),
+  });
+  expect(warnings).toEqual([
+    expect.objectContaining({
+      message: "update.release-check-failed",
+      context: { kind: "rate-limited", status: 403, resetAt: "2026-12-05T19:46:18.000Z" },
+    }),
+  ]);
 });

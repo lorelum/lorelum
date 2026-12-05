@@ -169,16 +169,22 @@ export function createGetCommand(services: GetCommandServices): CommandDefinitio
         };
       } catch (error) {
         if (error instanceof StoreBusyError) {
-          throw new CliError(cliErrorCodes.storeBusy, "The local Pack store is busy.");
+          throw new CliError(cliErrorCodes.storeBusy, "The local Pack store is busy.", undefined, {
+            cause: error,
+          });
         }
         if (error instanceof StoreRecoveryRequiredError) {
           throw new CliError(
             cliErrorCodes.storeRecoveryRequired,
             "The local Pack store requires recovery.",
+            undefined,
+            { cause: error },
           );
         }
         if (error instanceof InvalidProjectRootError)
-          throw invalidInvocationError("--project-root must point to a valid project directory.");
+          throw invalidInvocationError("--project-root must point to a valid project directory.", {
+            cause: error,
+          });
         throw error;
       }
     },

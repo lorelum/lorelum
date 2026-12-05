@@ -84,8 +84,9 @@ export class NativeArtifactValidationError extends Error {
       | "manifest-mismatch",
     readonly expected?: string,
     readonly actual?: string,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = "NativeArtifactValidationError";
   }
 }
@@ -113,20 +114,26 @@ export async function readNativeArtifactManifest(
   let value: unknown;
   try {
     value = JSON.parse(await readFile(path, "utf8"));
-  } catch {
+  } catch (error) {
     throw new NativeArtifactValidationError(
       "native manifest is not valid JSON",
       "manifest.json",
       "invalid",
+      undefined,
+      undefined,
+      { cause: error },
     );
   }
   try {
     return parseNativeArtifactManifest(value);
-  } catch {
+  } catch (error) {
     throw new NativeArtifactValidationError(
-      "native manifest is invalid",
+      `native manifest is invalid: ${error instanceof Error ? error.message : String(error)}`,
       "manifest.json",
       "invalid",
+      undefined,
+      undefined,
+      { cause: error },
     );
   }
 }
@@ -136,11 +143,14 @@ export async function verifyNativeArtifact(directory: string): Promise<NativeArt
   const manifest = await inspectNativeArtifact(directory);
   await Promise.all(
     manifest.files.map(async (file) => {
-      const actual = await sha256File(join(directory, file.path)).catch(() => {
+      const actual = await sha256File(join(directory, file.path)).catch((error: unknown) => {
         throw new NativeArtifactValidationError(
           `native artifact file cannot be read: ${file.path}`,
           file.path,
           "invalid",
+          undefined,
+          undefined,
+          { cause: error },
         );
       });
       if (actual !== file.sha256)
@@ -215,6 +225,9 @@ async function inspectNativeArtifact(directory: string): Promise<NativeArtifactM
         `native executable is not usable for this platform: ${manifest.executable}`,
         manifest.executable,
         isMissingFile(error) ? "missing" : "invalid",
+        undefined,
+        undefined,
+        { cause: error },
       );
     },
   );

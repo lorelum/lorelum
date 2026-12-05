@@ -355,3 +355,16 @@ test("maps malformed descriptor content over git transport to registry.invalid",
     await removeDescriptorRepository(fixture);
   }
 });
+
+test("retains HTTP status cause on raw Registry fetch failure", async () => {
+  const fetch403 = (async () =>
+    new Response("rate limit", { status: 403 })) as unknown as typeof fetch;
+  try {
+    await loadRegistry("lorelum/lorelum-packs", fetch403);
+    throw new Error("expected failure");
+  } catch (error) {
+    expect(error).toMatchObject({ code: "registry.unavailable" });
+    expect((error as Error).cause).toBeInstanceOf(Error);
+    expect(((error as Error).cause as Error).message).toContain("HTTP 403");
+  }
+});

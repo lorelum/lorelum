@@ -90,5 +90,7 @@ function resourceMessage(code: EmbeddingErrorCode, resource: ResourceFailure): s
   return `${subject} ${resource.file} ${detail}. ${recovery}`;
 }
 export function embeddingFailure(error: unknown): EmbeddingError {
-  return error instanceof EmbeddingError ? error : new EmbeddingError("embedding.failed");
+  return error instanceof EmbeddingError
+    ? error
+    : new EmbeddingError("embedding.failed", { cause: error });
 }

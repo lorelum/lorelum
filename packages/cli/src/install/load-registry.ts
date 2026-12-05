@@ -39,12 +39,22 @@ export interface LoadedRegistry {
   readonly repository: RegistryRepository;
 }
 
-function invalidRegistry(message = "The Pack Registry is invalid."): CliError {
-  return new CliError(cliErrorCodes.registryInvalid, message);
+function invalidRegistry(message = "The Pack Registry is invalid.", cause?: unknown): CliError {
+  return new CliError(
+    cliErrorCodes.registryInvalid,
+    message,
+    undefined,
+    cause === undefined ? undefined : { cause },
+  );
 }
 
-function unavailable(message: string): CliError {
-  return new CliError(cliErrorCodes.registryUnavailable, message);
+function unavailable(message: string, cause?: unknown): CliError {
+  return new CliError(
+    cliErrorCodes.registryUnavailable,
+    message,
+    undefined,
+    cause === undefined ? undefined : { cause },
+  );
 }
 
 function legacyInvalid(): CliError {
@@ -139,12 +149,24 @@ async function fetchRawDescriptor(
   let response: Response;
   try {
     response = await fetchRegistry(descriptorUrl, { signal: AbortSignal.timeout(15_000) });
-  } catch {
-    throw unavailable(RAW_UNAVAILABLE_MESSAGE);
+  } catch (error) {
+    throw unavailable(RAW_UNAVAILABLE_MESSAGE, error);
   }
-  if (!response.ok) throw unavailable(RAW_UNAVAILABLE_MESSAGE);
+  if (!response.ok) {
+    throw unavailable(
+      RAW_UNAVAILABLE_MESSAGE,
+      new Error(`Pack Registry fetch returned HTTP ${response.status} for ${descriptorUrl}`),
+    );
+  }
   const declaredSize = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declaredSize) && declaredSize > MAX_REGISTRY_BYTES) throw invalidRegistry();
+  if (Number.isFinite(declaredSize) && declaredSize > MAX_REGISTRY_BYTES) {
+    throw invalidRegistry(
+      undefined,
+      new Error(
+        `Pack Registry descriptor size ${declaredSize} exceeds limit ${MAX_REGISTRY_BYTES}`,
+      ),
+    );
+  }
   return response.text();
 }
 
@@ -160,8 +182,11 @@ async function readGitDescriptor(
   const unavailableMessage = gitUnavailableMessage(repository);
   try {
     temporaryRoot = await mkdtemp(join(tmpdir(), "lorelum-registry-"));
-  } catch {
-    throw unavailable(unavailableMessage);
+  } catch (error) {
+    throw unavailable(
+      "The Pack Registry is unavailable: could not create a temporary working directory.",
+      error,
+    );
   }
   try {
     const repositoryRoot = join(temporaryRoot, "repository");
@@ -185,8 +210,8 @@ async function readGitDescriptor(
     return new TextDecoder().decode(output);
   } catch (error) {
     if (error instanceof CliError && error.code === cliErrorCodes.sourceInvalid)
-      throw invalidRegistry();
-    throw unavailable(unavailableMessage);
+      throw invalidRegistry(undefined, error);
+    throw unavailable(unavailableMessage, error);
   } finally {
     await rm(temporaryRoot, { force: true, recursive: true }).catch(() => undefined);
   }
@@ -194,11 +219,16 @@ async function readGitDescriptor(
 
 /** Decode the bounded descriptor payload shared by remote and local sources. */
 export function decodeRegistryDescriptor(raw: string): Registry {
-  if (new TextEncoder().encode(raw).byteLength > MAX_REGISTRY_BYTES) throw invalidRegistry();
+  if (new TextEncoder().encode(raw).byteLength > MAX_REGISTRY_BYTES) {
+    throw invalidRegistry(
+      undefined,
+      new Error(`Pack Registry descriptor exceeds max size ${MAX_REGISTRY_BYTES} bytes`),
+    );
+  }
   try {
     return RegistrySchema.parse(parseYaml(raw));
-  } catch {
-    throw invalidRegistry();
+  } catch (error) {
+    throw invalidRegistry(undefined, error);
   }
 }
 
