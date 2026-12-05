@@ -480,8 +480,9 @@ export default function practiceTodo(
               ...record.binding,
               ...(temporary && { sessionId }),
             });
-          } catch {
+          } catch (error) {
             dismissals.delete(callId);
+            writePracticeTodoDiagnostic("save dismissal scope failed", error);
             return {
               block: true,
               reason: "Could not save the dismissal scope. The reminder is still pending.",
@@ -517,10 +518,25 @@ export default function practiceTodo(
           },
         };
       })
-      .catch(() => ({
-        block: true,
-        reason:
-          "Could not open this session's Lorelum reminders. Reopen the session before retrying.",
-      }));
+      .catch((error: unknown) => {
+        writePracticeTodoDiagnostic("open session reminders failed", error);
+        return {
+          block: true,
+          reason:
+            "Could not open this session's Lorelum reminders. Check your local lore installation or reopen the session before retrying.",
+        };
+      });
   };
+}
+
+function writePracticeTodoDiagnostic(stage: string, error: unknown): void {
+  const detail =
+    error instanceof Error && error.message.trim().length > 0
+      ? error.message.replace(/\bBearer\s+\S+/gi, "Bearer [redacted]").slice(0, 200)
+      : undefined;
+  try {
+    process.stderr.write(`lorelum omp reminder: ${stage}${detail ? ` (${detail})` : ""}\n`);
+  } catch {
+    // A diagnostic sink failure must not alter the tool call outcome.
+  }
 }
