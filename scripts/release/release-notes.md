@@ -3,7 +3,11 @@
 > **Upgrade with your coding agent** — copy and paste into your agent:
 >
 > ```text
-> Read the Lorelum __RELEASE_TAG__ release notes (https://github.com/lorelum/lorelum/releases/tag/__RELEASE_TAG__) and https://lorelum.com/en/docs/agents.md, then upgrade my local Lorelum CLI and host plugin to __RELEASE_TAG__ following the Upgrading steps. Handle any required Backend restart safely with --if-idle, and ask me before running optional migrations or changing my config.
+> Read the Lorelum __RELEASE_TAG__ release notes (https://github.com/lorelum/lorelum/releases/tag/__RELEASE_TAG__) and https://lorelum.com/en/docs/agents.md, then upgrade my local Lorelum setup to __RELEASE_TAG__ following the Upgrading steps:
+> 1. Update the `lore` CLI and safely restart the Backend with `--if-idle` if required.
+> 2. Update my current host's Lorelum integration: update its official plugin, migrate from the generic `lorelum` skill if my host now has an official plugin, or update the generic skill if no official plugin exists.
+> 3. Ask me before running optional migrations (such as Store migrations), removing custom setups, or changing my config.
+> 4. When finished, summarize what you changed, the release highlights that actually affect my setup, and any manual step I still need to take (such as starting a new session or approving host hooks).
 > ```
 
 This release makes multi-view + BM25 hybrid retrieval the default, introduces the official **Antigravity** plugin, adds source-aware Pack browsing and batch updates, streamlines Skills across all seven hosts, and reclaims idle embedding model memory automatically.
