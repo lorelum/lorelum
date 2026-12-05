@@ -15,7 +15,7 @@ const skillMarker =
 const recoveryMarker =
   "<!-- Generated from scripts/skill-guidance/content/recovery.md. Run bun run skills:generate to regenerate. -->";
 
-const slots = ["description", "catalog", "readHints", "todo"] as const;
+const slots = ["description", "catalog", "todo"] as const;
 
 export function renderGuidance(
   sources: GuidanceSources,
@@ -39,7 +39,6 @@ function renderSkillTemplate(template: string, profile: GuidanceProfile): string
   const values: Readonly<Record<(typeof slots)[number], string>> = {
     description: profile.description,
     catalog: profile.catalog,
-    readHints: profile.readHints,
     todo: profile.todo ?? "",
   };
 
