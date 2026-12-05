@@ -92,14 +92,29 @@ export async function readActivityRecord(
   if (file === undefined) return undefined;
   try {
     const info = await file.stat();
-    if (
-      info.size > MAX_ACTIVITY_RECORD_BYTES ||
-      (process.platform !== "win32" &&
-        (info.uid !== process.getuid?.() || (info.mode & 0o077) !== 0))
-    )
-      throw new BackendError("backend.state-invalid");
+    if (info.size > MAX_ACTIVITY_RECORD_BYTES) {
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(
+          `Activity record ${path} size ${info.size} exceeds max ${MAX_ACTIVITY_RECORD_BYTES}`,
+        ),
+      });
+    }
+    if (process.platform !== "win32") {
+      const uid = process.getuid?.();
+      if (info.uid !== uid || (info.mode & 0o077) !== 0) {
+        throw new BackendError("backend.state-invalid", {
+          cause: new Error(
+            `Activity record ${path} ownership/mode invalid (uid=${info.uid}, expected=${uid}, mode=0${(info.mode & 0o777).toString(8)})`,
+          ),
+        });
+      }
+    }
     const parsed = runtimeActivityRecordSchema.safeParse(JSON.parse(await file.readFile("utf8")));
-    if (!parsed.success) throw new BackendError("backend.state-invalid");
+    if (!parsed.success) {
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(`Activity record ${path} schema invalid: ${parsed.error.message}`),
+      });
+    }
     return parsed.data;
   } catch (error) {
     if (error instanceof BackendError) throw error;
@@ -114,7 +129,11 @@ export async function writeActivityRecord(
   record: z.input<typeof runtimeActivityRecordSchema>,
 ): Promise<void> {
   const parsed = runtimeActivityRecordSchema.safeParse(record);
-  if (!parsed.success) throw new BackendError("backend.state-invalid");
+  if (!parsed.success) {
+    throw new BackendError("backend.state-invalid", {
+      cause: new Error(`Activity record write schema invalid: ${parsed.error.message}`),
+    });
+  }
   await checkDirectory(directory, true);
   const serialized = JSON.stringify(parsed.data);
   const temporary = join(directory, `activity-${randomUUID()}.tmp`);

@@ -9,7 +9,7 @@ import { indexController } from "./modules/index/controller";
 import type { ContentAddressedSemanticRuntimePort } from "./modules/query/content-addressed-semantic-runtime";
 import { practiceHintController } from "./modules/practice-hints/controller";
 import type { PracticeHintService } from "./modules/practice-hints/service";
-import { localBoundary, reject } from "./plugins/local-auth";
+import { localBoundary, reject, requestTraceId } from "./plugins/local-auth";
 import { BACKEND_HOST, BACKEND_PORT, BACKEND_ROUTES } from "./protocol/constants";
 import { noopEmitter, type LogEmitter } from "@lorelum/log";
 
@@ -57,9 +57,26 @@ export function createBackendApp(options: CreateBackendAppOptions) {
     .onError(({ code, error, request }) => {
       releaseAdmission(request);
       const responseFailure = "type" in error && error.type === "response";
-      return (code === "VALIDATION" && !responseFailure) || code === "PARSE" || code === "NOT_FOUND"
-        ? reject(400, "backend.invalid-request")
-        : reject(500, "backend.failed");
+      const clientError =
+        (code === "VALIDATION" && !responseFailure) || code === "PARSE" || code === "NOT_FOUND";
+      const statusCode = clientError ? 400 : 500;
+      const errorCode = clientError ? "backend.invalid-request" : "backend.failed";
+      const traceId = requestTraceId(request);
+      diagnostics.emit({
+        time: new Date().toISOString(),
+        level: clientError ? "warn" : "error",
+        component: "backend",
+        event: "backend.request.failed",
+        ...(traceId === undefined ? {} : { traceId }),
+        method: request.method,
+        status: statusCode,
+        routeCode: String(code),
+        code: errorCode,
+        // Elysia VALIDATION/PARSE errors embed the raw request body in error.message;
+        // omit the raw exception on client 400s to avoid bypassing field-level redaction.
+        ...(clientError ? {} : { error }),
+      });
+      return reject(statusCode, errorCode);
     })
     .use(backendController(backend))
     .use(

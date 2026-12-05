@@ -36,12 +36,18 @@ export function createLlamaClient(port: number, secret: string, expectedAlias: s
       });
       if (!response.ok) {
         await response.body?.cancel();
-        throw new EmbeddingError("embedding.failed");
+        throw new EmbeddingError("embedding.failed", {
+          cause: new Error(`llama-server returned HTTP ${response.status} for ${path}`),
+        });
       }
       return await readBoundedJson(response, limit);
     } catch (error) {
-      if (signal.aborted) throw new EmbeddingError("embedding.deadline-exceeded");
-      throw error instanceof EmbeddingError ? error : new EmbeddingError("embedding.failed");
+      if (signal.aborted) {
+        throw new EmbeddingError("embedding.deadline-exceeded", { cause: error });
+      }
+      throw error instanceof EmbeddingError
+        ? error
+        : new EmbeddingError("embedding.failed", { cause: error });
     }
   }
   return {
@@ -49,16 +55,27 @@ export function createLlamaClient(port: number, secret: string, expectedAlias: s
       const result = resultSchema.safeParse(
         await send("/v1/embeddings", { input: inputs, encoding_format: "float" }, signal),
       );
-      if (
-        !result.success ||
-        result.data.model !== expectedAlias ||
-        result.data.data.length !== inputs.length
-      )
-        throw new EmbeddingError("embedding.failed");
+      if (!result.success) {
+        throw new EmbeddingError("embedding.failed", {
+          cause: new Error(`Invalid llama-server embedding payload: ${result.error.message}`),
+        });
+      }
+      if (result.data.model !== expectedAlias || result.data.data.length !== inputs.length) {
+        throw new EmbeddingError("embedding.failed", {
+          cause: new Error(
+            `Unexpected llama-server embedding response: model match=${result.data.model === expectedAlias}, count=${result.data.data.length}, expected=${inputs.length}`,
+          ),
+        });
+      }
       const vectors = new Array<number[]>(inputs.length);
       for (const { index, embedding } of result.data.data) {
-        if (index >= inputs.length || vectors[index] !== undefined)
-          throw new EmbeddingError("embedding.failed");
+        if (index >= inputs.length || vectors[index] !== undefined) {
+          throw new EmbeddingError("embedding.failed", {
+            cause: new Error(
+              `Invalid or duplicate embedding index ${index} for batch size ${inputs.length}`,
+            ),
+          });
+        }
         vectors[index] = embedding;
       }
       return vectors;

@@ -669,8 +669,9 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       })
       .catch(async (error: unknown) => {
         const status = await progress.status().catch(() => ({ indexedPracticeCount: 0 }));
+        const failureCode = publicFailureCode(error);
         await this.record(target, operationId, "failed", {
-          error: publicFailureCode(error),
+          error: failureCode,
           indexedPracticeCount: status.indexedPracticeCount,
           totalPracticeCount: target.corpus.practices.length,
           attempts: attempts + 1,
@@ -683,7 +684,8 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
           event: "backend.operation.failed",
           operationId,
           count: status.indexedPracticeCount,
-          code: error instanceof EmbeddingError ? error.code : "backend.failed",
+          code: failureCode,
+          error,
         });
         throw error;
       });
