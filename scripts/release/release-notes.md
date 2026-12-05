@@ -1,6 +1,6 @@
 ## Lorelum __RELEASE_TAG__
 
-This release makes multi-view + BM25 hybrid retrieval the default, introduces the official **Antigravity** plugin with post-compaction recovery, adds source-aware Pack browsing and batch updates, streamlines Skills across all seven hosts, and reclaims idle embedding model memory automatically.
+This release makes multi-view + BM25 hybrid retrieval the default, introduces the official **Antigravity** plugin, adds source-aware Pack browsing and batch updates, streamlines Skills across all seven hosts, and reclaims idle embedding model memory automatically.
 
 ## Highlights
 
@@ -12,20 +12,15 @@ In a blind evaluation across 1,000 frozen public engineering issues, top-5 resul
 
 → [Query reference](https://lorelum.com/en/docs/reference/query) · [Semantic retrieval configuration](https://lorelum.com/en/docs/configuration#semantic-retrieval-method)
 
-### Official Antigravity plugin with compaction recovery
+### Official Antigravity plugin
 
-Lorelum now provides first-class **Antigravity** (`agy`) support:
+Lorelum now ships an official **Antigravity** (`agy`) plugin with full host integration:
 
 ```sh
 agy plugin install https://github.com/lorelum/lorelum/tree/main/plugins/agy/lorelum
 ```
 
-- **Main conversations** automatically receive a compact Installed Pack Catalog and optional async CLI update notices at session start.
-- **Session read tracking** associates `lore get` calls on macOS and Linux with the active conversation without auto-approving shell commands, and passes originating-Main read candidates to `invoke_subagent` subagents (`agent.subagentPackCatalog` defaults to `false`).
-- **Compaction recovery** detects `/compact` and automatic compaction checkpoints and re-injects the Installed Pack Catalog plus recent read candidates on the next turn.
-- **Fail-open hooks** ensure sessions and commands keep running cleanly even if `lore` is missing or not yet upgraded.
-
-([#317](https://github.com/lorelum/lorelum/pull/317), [#323](https://github.com/lorelum/lorelum/pull/323), closes [#316](https://github.com/lorelum/lorelum/issues/316))
+It injects the Installed Pack Catalog and optional CLI update notices into main conversations, tracks `lore get` reads on macOS/Linux without auto-approving shell commands, forwards read candidates to `invoke_subagent` subagents (`agent.subagentPackCatalog` defaults to `false`), and restores the catalog and read candidates after compaction. Hooks fail open if `lore` is missing or not yet upgraded. ([#317](https://github.com/lorelum/lorelum/pull/317), [#323](https://github.com/lorelum/lorelum/pull/323), closes [#316](https://github.com/lorelum/lorelum/issues/316))
 
 → [Antigravity setup guide](https://lorelum.com/en/docs/agy) · [Host capabilities](https://lorelum.com/en/docs/agent-setup#host-capabilities)
 
