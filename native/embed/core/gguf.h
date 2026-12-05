@@ -95,8 +95,12 @@ private:
 };
 
 inline float fp16_bits_to_f32(uint16_t h) {
-#if defined(__aarch64__) || defined(__FLT16_MANT_DIG__)
+#if defined(__aarch64__)
     __fp16 f;
+    __builtin_memcpy(&f, &h, 2);
+    return static_cast<float>(f);
+#elif defined(__FLT16_MANT_DIG__)
+    _Float16 f;
     __builtin_memcpy(&f, &h, 2);
     return static_cast<float>(f);
 #else
@@ -124,8 +128,13 @@ inline float fp16_bits_to_f32(uint16_t h) {
 }
 
 inline uint16_t f32_to_fp16_bits(float v) {
-#if defined(__aarch64__) || defined(__FLT16_MANT_DIG__)
+#if defined(__aarch64__)
     __fp16 f = static_cast<__fp16>(v);
+    uint16_t h;
+    __builtin_memcpy(&h, &f, 2);
+    return h;
+#elif defined(__FLT16_MANT_DIG__)
+    _Float16 f = static_cast<_Float16>(v);
     uint16_t h;
     __builtin_memcpy(&h, &f, 2);
     return h;
