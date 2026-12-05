@@ -1,42 +1,43 @@
 ---
 title: ZCode
-description: 在 ZCode 中安装 Lorelum，并在新任务里使用 /lore 命令。
+description: 在 ZCode 中安装并使用官方 Lorelum Plugin 与 /lore 命令。
 icon: Plug
 ---
 
-Lorelum Plugin 会为 ZCode 提供工程指导和 `/lore` 命令。
-
 ## 开始前
 
-请先完成[快速开始](./quickstart)。运行 ZCode 的环境需要能使用 `lore` 命令，并且至少安装了一个 Pack。
+先完成[快速开始](./quickstart)，确保 ZCode 环境能运行 `lore` 且至少安装了一个 Pack。
 
 ## 安装
 
 1. 在 ZCode 中打开 **Settings → Plugin Management → Discover**。
-2. 点击 **+**，添加 Lorelum 仓库（`lorelum/lorelum`）或本地 checkout 作为 marketplace。
-3. 在 `lorelum-plugins` 中安装 **Lorelum**。
-4. 启动一个新会话。
+2. 点击 **+**，将 `lorelum/lorelum`（或本地 checkout）添加为 marketplace。
+3. 从 `lorelum-plugins` 安装 **Lorelum**，然后开启一个新会话。
 
 ## 使用 Lorelum
 
-确认命令菜单中出现 `/lore`。你可以运行：
+确认命令菜单出现 `/lore`，可直接带任务问题调用（已知精确 Practice ID 时直接运行 `lore get <practice-id>`）：
 
 ```text
 /lore 这个改动应该怎样验证？
 ```
 
-也可以要求 ZCode 在确定重要决定前使用 Lorelum。
+也可以在日常任务中直接让 ZCode 自动调用 Lorelum Skill。
+
+## 功能支持情况与限制
+
+- **支持**：Lorelum Skill、`/lore` 命令、CLI `get`/`query`、startup/resume 时的主会话 Pack Catalog，以及 Bash 会话已读记录（使用 POSIX `export`，适配 ZCode 的 POSIX/Git Bash 工具）。
+- **限制**：ZCode 未提供 compact 后上下文入口或子 Agent 启动事件，因此不支持 compact 后刷新主会话候选、子 Agent 已读提示或子 Agent Catalog；上下文丢失后按需正常 `lore get`/`query` 即可。
+- 会话已读候选与命令前环境变量赋值说明见[接入 Agent](./agent-setup#为什么命令前会出现环境变量赋值)；全宿主对比见[宿主功能对比](./agent-setup#宿主功能对比)。
 
 ## 更新
 
-在 **Settings → Plugin Management** 中选择 Lorelum，安装可用更新。使用本地 checkout 开发时，修改 Plugin 文件后在 Discover 中卸载并重新安装。
+在 **Settings → Plugin Management** 中选择 **Lorelum** 安装更新，完成后开启新会话。
 
 ## 排查问题
 
-如果没有出现 `/lore` 或工程指导：
+1. 在 Plugin Management 中确认 **Lorelum** 已安装并启用。
+2. 确认 ZCode 环境中 `lore --version` 可用。
+3. 安装或更新后开启新会话。
 
-1. 确认 Lorelum 已在 Plugin Management 中安装并启用。
-2. 确认 ZCode 运行环境中的 `lore --version` 可用。
-3. 安装或更新后启动一个新会话。
-
-检索或模型问题请查看[故障排查](./troubleshooting)。
+检索或模型报错见[故障排查](./troubleshooting)。

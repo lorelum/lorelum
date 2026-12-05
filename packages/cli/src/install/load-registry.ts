@@ -2,6 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { validateRemoteLocator } from "@lorelum/config";
 import { parseYaml, RegistrySchema, type Registry } from "@lorelum/format";
 
 import { CliError, cliErrorCodes } from "../runtime/errors.js";
@@ -38,12 +39,22 @@ export interface LoadedRegistry {
   readonly repository: RegistryRepository;
 }
 
-function invalidRegistry(message = "The Pack Registry is invalid."): CliError {
-  return new CliError(cliErrorCodes.registryInvalid, message);
+function invalidRegistry(message = "The Pack Registry is invalid.", cause?: unknown): CliError {
+  return new CliError(
+    cliErrorCodes.registryInvalid,
+    message,
+    undefined,
+    cause === undefined ? undefined : { cause },
+  );
 }
 
-function unavailable(message: string): CliError {
-  return new CliError(cliErrorCodes.registryUnavailable, message);
+function unavailable(message: string, cause?: unknown): CliError {
+  return new CliError(
+    cliErrorCodes.registryUnavailable,
+    message,
+    undefined,
+    cause === undefined ? undefined : { cause },
+  );
 }
 
 function legacyInvalid(): CliError {
@@ -52,42 +63,6 @@ function legacyInvalid(): CliError {
 
 function genericInvalid(): CliError {
   return invalidRegistry("The Registry repository is not a valid Git repository.");
-}
-
-function hasForbiddenCharacters(value: string): boolean {
-  return /[\p{Cc}\s\\]/u.test(value);
-}
-
-function rawPathFromUrlLocator(value: string): string {
-  const authorityStart = value.indexOf("://");
-  if (authorityStart === -1) return "";
-  const pathnameStart = value.indexOf("/", authorityStart + 3);
-  if (pathnameStart === -1) return "";
-  return value.slice(pathnameStart).split(/[?#]/u, 1)[0] ?? "";
-}
-
-function validateRepositoryPath(pathname: string, invalid: () => CliError): void {
-  if (!pathname.startsWith("/")) throw invalid();
-  const segments = pathname.split("/").filter(Boolean);
-  if (segments.length === 0) throw invalid();
-  for (const segment of segments) {
-    let decoded: string;
-    try {
-      decoded = decodeURIComponent(segment);
-    } catch {
-      throw invalid();
-    }
-    if (
-      decoded.length === 0 ||
-      decoded === "." ||
-      decoded === ".." ||
-      decoded.includes("/") ||
-      hasForbiddenCharacters(decoded)
-    ) {
-      throw invalid();
-    }
-  }
-  if (pathname.toLowerCase().includes("/.lorelum/registry.yaml")) throw invalid();
 }
 
 function githubSlugFromPath(pathname: string): string | undefined {
@@ -108,34 +83,12 @@ function legacyRawRepository(slug: string): RegistryRepository {
   });
 }
 
-function gitRepository(
-  gitUrl: string,
-  slug: string,
-  legacyGithub = false,
-): RegistryRepository {
+function gitRepository(gitUrl: string, slug: string, legacyGithub = false): RegistryRepository {
   return Object.freeze({ slug, gitUrl, transport: "git", legacyGithub });
 }
 
 function resolveHttpsLocator(candidate: string): RegistryRepository {
-  if (hasForbiddenCharacters(candidate)) throw genericInvalid();
-  const rawPath = rawPathFromUrlLocator(candidate);
-  validateRepositoryPath(rawPath, genericInvalid);
-  let url: URL;
-  try {
-    url = new URL(candidate);
-  } catch {
-    throw genericInvalid();
-  }
-  if (
-    url.protocol !== "https:" ||
-    url.hostname === "" ||
-    url.username !== "" ||
-    url.password !== "" ||
-    url.search !== "" ||
-    url.hash !== ""
-  ) {
-    throw genericInvalid();
-  }
+  const url = new URL(candidate);
   const slug =
     url.hostname.toLowerCase() === "github.com" && url.port === ""
       ? githubSlugFromPath(url.pathname)
@@ -145,25 +98,7 @@ function resolveHttpsLocator(candidate: string): RegistryRepository {
 }
 
 function resolveSshUrlLocator(candidate: string): RegistryRepository {
-  if (hasForbiddenCharacters(candidate)) throw genericInvalid();
-  const rawPath = rawPathFromUrlLocator(candidate);
-  validateRepositoryPath(rawPath, genericInvalid);
-  let url: URL;
-  try {
-    url = new URL(candidate);
-  } catch {
-    throw genericInvalid();
-  }
-  if (
-    url.protocol !== "ssh:" ||
-    url.hostname === "" ||
-    url.password !== "" ||
-    url.search !== "" ||
-    url.hash !== "" ||
-    (url.username !== "" && !/^[A-Za-z0-9._-]+$/u.test(url.username))
-  ) {
-    throw genericInvalid();
-  }
+  const url = new URL(candidate);
   const slug =
     url.hostname.toLowerCase() === "github.com" && url.port === "" && url.username === "git"
       ? githubSlugFromPath(url.pathname)
@@ -172,15 +107,16 @@ function resolveSshUrlLocator(candidate: string): RegistryRepository {
 }
 
 function resolveScpLocator(candidate: string): RegistryRepository {
-  if (hasForbiddenCharacters(candidate)) throw genericInvalid();
   const match = SCP_PATTERN.exec(candidate);
   if (match === null) throw genericInvalid();
   const [, user, host, rawPath] = match;
-  if (host === undefined || rawPath === undefined || rawPath.startsWith("/")) throw genericInvalid();
-  validateRepositoryPath(`/${rawPath}`, genericInvalid);
+  if (host === undefined || rawPath === undefined || rawPath.startsWith("/"))
+    throw genericInvalid();
   const pathWithoutSuffix = rawPath.replace(/\.git$/iu, "");
   const legacySlug =
-    host.toLowerCase() === "github.com" && user === "git" && GITHUB_SLUG_PATTERN.test(pathWithoutSuffix)
+    host.toLowerCase() === "github.com" &&
+    user === "git" &&
+    GITHUB_SLUG_PATTERN.test(pathWithoutSuffix)
       ? pathWithoutSuffix
       : undefined;
   return gitRepository(candidate, legacySlug ?? candidate, legacySlug !== undefined);
@@ -195,10 +131,15 @@ export function resolveRegistryRepository(locator?: string): RegistryRepository 
   const candidate = locator ?? OFFICIAL_REGISTRY_REPOSITORY;
   if (candidate === "") throw genericInvalid();
   if (GITHUB_SLUG_PATTERN.test(candidate)) return legacyRawRepository(candidate);
+  if (!candidate.includes(":")) throw legacyInvalid();
+  try {
+    validateRemoteLocator(candidate);
+  } catch {
+    throw genericInvalid();
+  }
   if (candidate.startsWith("https://")) return resolveHttpsLocator(candidate);
   if (candidate.startsWith("ssh://")) return resolveSshUrlLocator(candidate);
-  if (candidate.includes(":")) return resolveScpLocator(candidate);
-  throw legacyInvalid();
+  return resolveScpLocator(candidate);
 }
 
 async function fetchRawDescriptor(
@@ -208,12 +149,24 @@ async function fetchRawDescriptor(
   let response: Response;
   try {
     response = await fetchRegistry(descriptorUrl, { signal: AbortSignal.timeout(15_000) });
-  } catch {
-    throw unavailable(RAW_UNAVAILABLE_MESSAGE);
+  } catch (error) {
+    throw unavailable(RAW_UNAVAILABLE_MESSAGE, error);
   }
-  if (!response.ok) throw unavailable(RAW_UNAVAILABLE_MESSAGE);
+  if (!response.ok) {
+    throw unavailable(
+      RAW_UNAVAILABLE_MESSAGE,
+      new Error(`Pack Registry fetch returned HTTP ${response.status} for ${descriptorUrl}`),
+    );
+  }
   const declaredSize = Number(response.headers.get("content-length"));
-  if (Number.isFinite(declaredSize) && declaredSize > MAX_REGISTRY_BYTES) throw invalidRegistry();
+  if (Number.isFinite(declaredSize) && declaredSize > MAX_REGISTRY_BYTES) {
+    throw invalidRegistry(
+      undefined,
+      new Error(
+        `Pack Registry descriptor size ${declaredSize} exceeds limit ${MAX_REGISTRY_BYTES}`,
+      ),
+    );
+  }
   return response.text();
 }
 
@@ -229,8 +182,11 @@ async function readGitDescriptor(
   const unavailableMessage = gitUnavailableMessage(repository);
   try {
     temporaryRoot = await mkdtemp(join(tmpdir(), "lorelum-registry-"));
-  } catch {
-    throw unavailable(unavailableMessage);
+  } catch (error) {
+    throw unavailable(
+      "The Pack Registry is unavailable: could not create a temporary working directory.",
+      error,
+    );
   }
   try {
     const repositoryRoot = join(temporaryRoot, "repository");
@@ -253,8 +209,9 @@ async function readGitDescriptor(
     });
     return new TextDecoder().decode(output);
   } catch (error) {
-    if (error instanceof CliError && error.code === cliErrorCodes.sourceInvalid) throw invalidRegistry();
-    throw unavailable(unavailableMessage);
+    if (error instanceof CliError && error.code === cliErrorCodes.sourceInvalid)
+      throw invalidRegistry(undefined, error);
+    throw unavailable(unavailableMessage, error);
   } finally {
     await rm(temporaryRoot, { force: true, recursive: true }).catch(() => undefined);
   }
@@ -262,11 +219,16 @@ async function readGitDescriptor(
 
 /** Decode the bounded descriptor payload shared by remote and local sources. */
 export function decodeRegistryDescriptor(raw: string): Registry {
-  if (new TextEncoder().encode(raw).byteLength > MAX_REGISTRY_BYTES) throw invalidRegistry();
+  if (new TextEncoder().encode(raw).byteLength > MAX_REGISTRY_BYTES) {
+    throw invalidRegistry(
+      undefined,
+      new Error(`Pack Registry descriptor exceeds max size ${MAX_REGISTRY_BYTES} bytes`),
+    );
+  }
   try {
     return RegistrySchema.parse(parseYaml(raw));
-  } catch {
-    throw invalidRegistry();
+  } catch (error) {
+    throw invalidRegistry(undefined, error);
   }
 }
 

@@ -2,18 +2,16 @@ import {
   isLogLevel,
   pickCorrelation,
   sanitizeLogContext,
+  serializeError,
   type LogContext,
   type LogCorrelation,
   type LogLevel,
+  type SerializedError,
 } from "./context.js";
 
 export const DEFAULT_LOG_RECORD_BYTES = 65_536;
 
-export interface SerializedError {
-  readonly name: string;
-  readonly message: string;
-  readonly stack?: string;
-}
+export { serializeError, type SerializedError };
 
 export interface LogRecord extends LogCorrelation {
   readonly time: string;
@@ -64,29 +62,23 @@ const reservedKeys = new Set([
   "invocationId",
 ]);
 
-export function serializeError(error: unknown): SerializedError | undefined {
-  if (error instanceof Error) {
-    return {
-      name: error.name,
-      message: error.message,
-      ...(error.stack === undefined ? {} : { stack: error.stack }),
-    };
+function isSerializedError(error: unknown, depth = 0): error is SerializedError {
+  if (depth > 8 || typeof error !== "object" || error === null || Array.isArray(error)) {
+    return false;
   }
-  if (typeof error === "string") return { name: "Error", message: error };
-  if (error === undefined || error === null) return undefined;
-  return { name: "Error", message: String(error) };
-}
-
-function isSerializedError(error: unknown): error is SerializedError {
+  if (error instanceof Error) return false;
+  const candidate = error as SerializedError;
   return (
-    typeof error === "object" &&
-    error !== null &&
-    !Array.isArray(error) &&
-    !(error instanceof Error) &&
-    typeof (error as SerializedError).name === "string" &&
-    typeof (error as SerializedError).message === "string" &&
-    ((error as SerializedError).stack === undefined ||
-      typeof (error as SerializedError).stack === "string")
+    typeof candidate.name === "string" &&
+    typeof candidate.message === "string" &&
+    (candidate.code === undefined ||
+      typeof candidate.code === "string" ||
+      typeof candidate.code === "number") &&
+    (candidate.stack === undefined || typeof candidate.stack === "string") &&
+    (candidate.cause === undefined || isSerializedError(candidate.cause, depth + 1)) &&
+    (candidate.errors === undefined ||
+      (Array.isArray(candidate.errors) &&
+        candidate.errors.every((entry) => isSerializedError(entry, depth + 1))))
   );
 }
 
@@ -109,8 +101,37 @@ function contextFromInput(input: LogEventInput): LogContext | undefined {
   return sanitizeLogContext(context);
 }
 
+function compactError(error: SerializedError, depth = 0): SerializedError {
+  const message = error.message.length > 512 ? `${error.message.slice(0, 509)}...` : error.message;
+  return {
+    name: error.name,
+    message,
+    ...(error.code === undefined ? {} : { code: error.code }),
+    ...(depth < 3 && error.cause !== undefined
+      ? { cause: compactError(error.cause, depth + 1) }
+      : {}),
+  };
+}
+
 function transportBound(record: LogRecord, maxBytes: number): LogRecord {
-  if (Buffer.byteLength(JSON.stringify(record), "utf8") <= maxBytes) return record;
+  // Reserve 1 byte for the JSONL trailing newline emitted by serializeLogRecord.
+  const maxJsonBytes = Math.max(1, maxBytes - 1);
+  if (Buffer.byteLength(JSON.stringify(record), "utf8") <= maxJsonBytes) return record;
+  if (record.error !== undefined) {
+    const compactWithError: LogRecord = {
+      time: record.time,
+      level: record.level,
+      source: record.source,
+      message: record.message,
+      ...pickCorrelation({ ...record }),
+      context: { notice: "Log record context exceeded the transport limit and was omitted." },
+      error: compactError(record.error),
+      truncated: true,
+    };
+    if (Buffer.byteLength(JSON.stringify(compactWithError), "utf8") <= maxJsonBytes) {
+      return compactWithError;
+    }
+  }
   const compact: LogRecord = {
     time: record.time,
     level: record.level,
@@ -120,7 +141,7 @@ function transportBound(record: LogRecord, maxBytes: number): LogRecord {
     context: { notice: "Log record context exceeded the transport limit and was omitted." },
     truncated: true,
   };
-  if (Buffer.byteLength(JSON.stringify(compact), "utf8") <= maxBytes) return compact;
+  if (Buffer.byteLength(JSON.stringify(compact), "utf8") <= maxJsonBytes) return compact;
   return {
     time: record.time,
     level: record.level,
@@ -163,7 +184,6 @@ export function createLogRecord(
   return transportBound(record, options.maxBytes ?? DEFAULT_LOG_RECORD_BYTES);
 }
 
-export function serializeLogRecord(record: LogRecord | LogEventInput): string {
-  const normalized = isLogRecord(record) ? record : createLogRecord(record);
-  return `${JSON.stringify(normalized)}\n`;
+export function serializeLogRecord(record: LogRecord): string {
+  return `${JSON.stringify(record)}\n`;
 }

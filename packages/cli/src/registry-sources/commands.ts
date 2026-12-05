@@ -14,13 +14,20 @@ import {
 
 import type { JsonSchema, JsonValue } from "../output/protocol.js";
 import type { CommandDefinition } from "../registry.js";
-import { CliError, cliErrorCodes, frameworkErrorCodes, invalidInvocationError } from "../runtime/errors.js";
+import {
+  CliError,
+  cliErrorCodes,
+  frameworkErrorCodes,
+  invalidInvocationError,
+} from "../runtime/errors.js";
 import { loadLocalRegistry, type LoadedLocalRegistry } from "../install/local-registry.js";
 import {
   loadRegistry,
   resolveRegistryRepository,
   type LoadedRegistry,
 } from "../install/load-registry.js";
+import { selectRegistry } from "../install/registry-selection.js";
+import { latestRegistryRelease } from "../install/resolve-release.js";
 
 const aliasPattern = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const stringSchema: JsonSchema = { type: "string" };
@@ -65,21 +72,35 @@ function resolveServices(services: RegistryCommandServices): ResolvedRegistryCom
 function visibleCatalogError(error: unknown): never {
   if (error instanceof CliError) throw error;
   if (error instanceof RegistryCatalogBusyError) {
-    throw new CliError(cliErrorCodes.registryCatalogBusy, "The Registry source catalog is busy.");
+    throw new CliError(
+      cliErrorCodes.registryCatalogBusy,
+      "The Registry source catalog is busy.",
+      undefined,
+      { cause: error },
+    );
   }
   if (error instanceof RegistryCatalogConflictError) {
     throw new CliError(
       cliErrorCodes.registryAliasConflict,
       "The Registry alias already points to a different source.",
+      undefined,
+      { cause: error },
     );
   }
   if (error instanceof RegistryCatalogNotFoundError) {
-    throw new CliError(cliErrorCodes.registryAliasNotFound, "The Registry alias is not configured.");
+    throw new CliError(
+      cliErrorCodes.registryAliasNotFound,
+      "The Registry alias is not configured.",
+      undefined,
+      { cause: error },
+    );
   }
   if (error instanceof RegistryCatalogError) {
     throw new CliError(
       cliErrorCodes.registryCatalogInvalid,
       "The Registry source catalog is invalid or unreadable.",
+      undefined,
+      { cause: error },
     );
   }
   throw error;
@@ -89,7 +110,10 @@ function validateAlias(alias: string): void {
   if (!aliasPattern.test(alias) || alias === "official") throw invalidInvocationError();
 }
 
-function optionString(options: Readonly<Record<string, unknown>>, name: string): string | undefined {
+function optionString(
+  options: Readonly<Record<string, unknown>>,
+  name: string,
+): string | undefined {
   const value = options[name];
   return typeof value === "string" ? value : undefined;
 }
@@ -165,7 +189,11 @@ const sourceSummarySchema: JsonSchema = {
       type: "object",
       additionalProperties: false,
       required: ["alias", "type", "default"],
-      properties: { alias: stringSchema, type: { const: "local-git" }, default: { type: "boolean" } },
+      properties: {
+        alias: stringSchema,
+        type: { const: "local-git" },
+        default: { type: "boolean" },
+      },
     },
   ],
 };
@@ -217,13 +245,21 @@ function createAddCommand(services: ResolvedRegistryCommandServices): CommandDef
     resultSchema: addResultSchema,
     errorCodes: catalogErrorCodes,
     exitCodes: [0, 2],
+    help: {
+      notes: ["Provide either [locator] or --path <repository>, not both."],
+      examples: [
+        { args: ["team", "https://github.com/org/lorelum-packs.git"] },
+        { args: ["local", "--path", "./my-registry"] },
+      ],
+    },
     async handler(invocation) {
       try {
         const alias = invocation.positionals[0]!;
         const locator = invocation.positionals[1];
         const path = optionString(invocation.options, "path");
         validateAlias(alias);
-        if ((locator === undefined) === (path === undefined) || path === "") throw invalidInvocationError();
+        if ((locator === undefined) === (path === undefined) || path === "")
+          throw invalidInvocationError();
 
         if (locator !== undefined) {
           const loaded = await services.loadRemoteRegistry(locator);
@@ -233,7 +269,11 @@ function createAddCommand(services: ResolvedRegistryCommandServices): CommandDef
           });
           return {
             data: {
-              source: sourceSummary(alias, { kind: "remote-git", locator: loaded.repository.gitUrl }, added.catalog.defaultAlias),
+              source: sourceSummary(
+                alias,
+                { kind: "remote-git", locator: loaded.repository.gitUrl },
+                added.catalog.defaultAlias,
+              ),
               idempotent: added.idempotent,
             },
           };
@@ -246,7 +286,11 @@ function createAddCommand(services: ResolvedRegistryCommandServices): CommandDef
         });
         return {
           data: {
-            source: sourceSummary(alias, { kind: "local-git", worktree: loaded.repository.worktree }, added.catalog.defaultAlias),
+            source: sourceSummary(
+              alias,
+              { kind: "local-git", worktree: loaded.repository.worktree },
+              added.catalog.defaultAlias,
+            ),
             idempotent: added.idempotent,
           },
         };
@@ -276,6 +320,61 @@ function createListCommand(services: ResolvedRegistryCommandServices): CommandDe
   };
 }
 
+function createPacksCommand(services: ResolvedRegistryCommandServices): CommandDefinition {
+  return {
+    name: "registry.packs",
+    summary: "Browse a Registry, showing the newest release of each Pack (including prereleases).",
+    positionals: [{ name: "source", required: false }],
+    options: [],
+    resultSchema: {
+      type: "object",
+      required: ["registry", "packs"],
+      additionalProperties: false,
+      properties: {
+        registry: stringSchema,
+        packs: {
+          type: "array",
+          items: {
+            type: "object",
+            required: ["name", "version"],
+            additionalProperties: false,
+            properties: { name: stringSchema, version: stringSchema },
+          },
+        },
+      },
+    },
+    errorCodes: [
+      ...frameworkErrorCodes,
+      cliErrorCodes.registryAliasNotFound,
+      cliErrorCodes.registryCatalogBusy,
+      cliErrorCodes.registryCatalogInvalid,
+      cliErrorCodes.registryInvalid,
+      cliErrorCodes.registryUnavailable,
+    ],
+    exitCodes: [0, 2],
+    async handler({ positionals }) {
+      const source = await selectRegistry(positionals[0], services.readCatalog);
+      const { registry } =
+        source.kind === "local"
+          ? await services.loadLocalRegistry(source.worktree)
+          : await services.loadRemoteRegistry(source.locator);
+      const packs = registry.packs
+        .map(({ name, releases }) => ({
+          name,
+          version: latestRegistryRelease(releases, "all")!.version,
+        }))
+        .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return {
+        data: { registry: registry.name, packs },
+        textRenderer: () =>
+          packs.length
+            ? `${registry.name}:\n${packs.map(({ name, version }) => `  ${name}@${version}`).join("\n")}`
+            : `${registry.name}: no Packs`,
+      };
+    },
+  };
+}
+
 function createRemoveCommand(services: ResolvedRegistryCommandServices): CommandDefinition {
   return {
     name: "registry.remove",
@@ -301,7 +400,8 @@ function createRemoveCommand(services: ResolvedRegistryCommandServices): Command
 function createSetDefaultCommand(services: ResolvedRegistryCommandServices): CommandDefinition {
   return {
     name: "registry.set-default",
-    summary: "Select the default Registry source for Pack mutations.",
+    summary:
+      "Choose the default Registry for browsing, new installs, and Packs without a recorded update source.",
     positionals: [{ name: "alias|official", required: true }],
     options: [],
     resultSchema: defaultResultSchema,
@@ -329,5 +429,6 @@ export function createRegistryCommands(
     createListCommand(resolved),
     createRemoveCommand(resolved),
     createSetDefaultCommand(resolved),
+    createPacksCommand(resolved),
   ];
 }

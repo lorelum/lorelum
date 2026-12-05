@@ -70,8 +70,9 @@ export function createPackCandidate(
   input: UnvalidatedPackInput,
   sourcePathsByPracticeId: Readonly<Record<string, string>>,
   resources: readonly PackResource[] = [],
+  namePolicy: "portable" | "installed-v1" = "portable",
 ): { candidate: PackCandidate; diagnostics: readonly ValidationIssue[] } {
-  const parsed = parsePackInput(input);
+  const parsed = parsePackInput(input, namePolicy);
   if (!parsed.ok) throw new PackValidationError(parsed.report);
   const { pack, practices, decisions } = parsed.value;
   // Full report: format gate already passed, so the semantic stages decide

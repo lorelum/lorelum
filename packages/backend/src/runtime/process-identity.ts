@@ -30,7 +30,13 @@ export async function processIdentity(pid: number): Promise<ProcessIdentity | un
     const line = stdout.trim();
     const status = line.split(/\s+/).at(-1);
     const startedAt = status === undefined ? "" : line.slice(0, -status.length).trim();
-    if (!startedAt || !status) throw new BackendError("backend.state-invalid");
+    if (!startedAt || !status) {
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(
+          `ps returned unexpected process identity output for PID ${pid}: ${JSON.stringify(line)}`,
+        ),
+      });
+    }
     // A zombie still answers signal 0 but has already exited and cannot own Backend work.
     if (status.startsWith("Z")) return undefined;
     return { pid, startedAt };
@@ -71,8 +77,13 @@ async function processParentPid(pid: number): Promise<number | undefined> {
       env: { ...platformEnvironment(), LC_ALL: "C" },
     });
     const parentPid = Number(stdout.trim());
-    if (!Number.isSafeInteger(parentPid) || parentPid < 1)
-      throw new BackendError("backend.state-invalid");
+    if (!Number.isSafeInteger(parentPid) || parentPid < 1) {
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(
+          `ps returned invalid parent PID for PID ${pid}: ${JSON.stringify(stdout.trim())}`,
+        ),
+      });
+    }
     return parentPid;
   } catch (error) {
     if ((await processIdentity(pid)) === undefined) return undefined;

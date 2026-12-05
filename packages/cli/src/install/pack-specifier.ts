@@ -1,4 +1,4 @@
-import { PACK_NAME_REGEX, SEMVER_REGEX } from "@lorelum/format";
+import { isPortablePackName, SEMVER_REGEX } from "@lorelum/format";
 
 import { invalidInvocationError } from "../runtime/errors.js";
 
@@ -11,7 +11,7 @@ export interface PackSpecifier {
 export function parsePackSpecifier(value: string): PackSpecifier {
   const separator = value.indexOf("@");
   if (separator === -1) {
-    if (!PACK_NAME_REGEX.test(value))
+    if (!isPortablePackName(value))
       throw invalidInvocationError("Use a valid Pack name or pack@version.");
     return { packName: value, requestedVersion: undefined };
   }
@@ -20,7 +20,7 @@ export function parsePackSpecifier(value: string): PackSpecifier {
     throw invalidInvocationError("Use exactly one @ between the Pack name and version.");
   const packName = value.slice(0, separator);
   const requestedVersion = value.slice(separator + 1);
-  if (!PACK_NAME_REGEX.test(packName) || !SEMVER_REGEX.test(requestedVersion)) {
+  if (!isPortablePackName(packName) || !SEMVER_REGEX.test(requestedVersion)) {
     throw invalidInvocationError("Use a valid Pack name and semantic version (pack@version).");
   }
   return { packName, requestedVersion };

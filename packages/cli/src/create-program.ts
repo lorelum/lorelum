@@ -1,7 +1,9 @@
+import type { ConfigReader } from "@lorelum/config";
 import { Argument, Command, Option } from "commander";
 
-import { renderHelpText } from "./output/presentation.js";
-import { renderResult, type OutputFormat } from "./output/render.js";
+import { commandHelpInvocation, commandSegments, commandShellPath } from "./command-path.js";
+import { writeHelpResponse } from "./help/render.js";
+import { renderResult, type OutputFormat, type TextRenderer } from "./output/render.js";
 import type { OutputWriter } from "./output/protocol.js";
 import {
   commandOptionAppliesTo,
@@ -10,8 +12,8 @@ import {
   commandRegistry,
   describeCommand,
   discoveryCommandName,
+  positionalDeclaration,
   positionalValues,
-  requireCommandDescription,
   type CommandOption,
   type CommandDefinition,
   type DescribeCommand,
@@ -34,12 +36,20 @@ export interface CliRuntime {
   readonly log?: LocalLogger;
   readonly diagnostics?: LogEmitter;
   readonly logDirectory?: string;
+  /** Shared lazy document snapshot for this invocation's config consumers. */
+  readonly readConfig?: ConfigReader;
 }
 
 /** Internal callbacks that let `run` own selected-command and process-exit state. */
 export interface ProgramLifecycle {
   selectCommand(definition: CommandDefinition): void;
   setExitCode(code: 1): void;
+  /** Optional local sidecar; it must never wait for release-network work. */
+  updateNotice?(
+    command: string,
+    format: OutputFormat,
+    options: Readonly<Record<string, unknown>>,
+  ): Promise<string | undefined>;
 }
 
 /** Builds a parser from one complete registry snapshot; `run` owns failure rendering. */
@@ -72,6 +82,7 @@ export function createProgram(
         [],
         output,
         lifecycle,
+        registry,
         describeFromRegistry,
         discoveryCommandName,
         outputFormat,
@@ -79,6 +90,7 @@ export function createProgram(
         runtime.diagnostics,
         runtime.log,
         runtime.logDirectory,
+        runtime.readConfig,
       ),
     );
 
@@ -91,14 +103,17 @@ export function createProgram(
     const command = commandForDefinition(program, commands, definition);
     command.description(definition.summary);
     for (const positional of definition.positionals) {
-      const argument = new Argument(
-        positional.required ? `<${positional.name}>` : `[${positional.name}]`,
-      );
+      const argument = new Argument(positionalDeclaration(positional));
       const values = positionalValues(definition, positional, registry);
       if (values !== undefined) {
-        argument.choices([...values]).argParser((value: string) => {
+        argument.choices([...values]).argParser<string | string[]>((value, previous) => {
           if (!values.includes(value))
             throw invalidChoiceError(`<${positional.name}>`, values, definition.name);
+          if (positional.variadic) {
+            const collected = Array.isArray(previous) ? previous : [];
+            collected.push(value);
+            return collected;
+          }
           return value;
         });
       }
@@ -116,10 +131,17 @@ export function createProgram(
         definition,
         commandInstance,
         arguments_
-          .slice(0, -1)
-          .filter((argument): argument is string => typeof argument === "string"),
+          .slice(0, definition.positionals.length)
+          .flatMap((value, index) =>
+            definition.positionals[index]?.variadic && Array.isArray(value)
+              ? (value as string[])
+              : typeof value === "string"
+                ? [value]
+                : [],
+          ),
         output,
         lifecycle,
+        registry,
         describeFromRegistry,
         definition.name,
         outputFormat,
@@ -127,6 +149,7 @@ export function createProgram(
         runtime.diagnostics,
         runtime.log,
         runtime.logDirectory,
+        runtime.readConfig,
       );
     });
   }
@@ -140,6 +163,7 @@ async function executeCommand(
   positionals: string[],
   output: OutputWriter,
   lifecycle: ProgramLifecycle,
+  definitions: readonly CommandDefinition[],
   describeFromRegistry: DescribeCommand,
   responseCommand: string,
   outputFormat: OutputFormat,
@@ -147,6 +171,7 @@ async function executeCommand(
   diagnostics: LogEmitter | undefined,
   log: LocalLogger | undefined,
   logDirectory: string | undefined,
+  readConfig: ConfigReader | undefined,
 ): Promise<void> {
   lifecycle.selectCommand(definition);
   const helpOption = enabledFrameworkOption(command, definition, "help");
@@ -158,30 +183,35 @@ async function executeCommand(
   if (versionOption !== undefined) {
     const response = versionOption.response;
     if (response === undefined) throw new Error("The version registry response is missing.");
+    const { createVersionData } = await import("./version.js");
     renderResult(output, outputFormat, {
       kind: "success",
       command: response.command,
-      data: response.data,
+      data: await createVersionData(import.meta.path),
       ...(response.textRenderer === undefined ? {} : { textRenderer: response.textRenderer }),
       diagnostics: { traceId },
     });
     return;
   }
   if (helpOption !== undefined) {
-    renderResult(output, outputFormat, {
-      kind: "success",
-      command: discoveryCommandName,
-      data: requireCommandDescription(describeFromRegistry, definition.name),
-      textRenderer: renderHelpText,
-      diagnostics: { traceId },
-    });
+    writeHelpResponse(
+      output,
+      outputFormat,
+      definition === rootCommand ? { kind: "root" } : { kind: "command", definition },
+      definitions,
+      traceId,
+    );
     return;
   }
   assertApplicableFrameworkOptions(command, definition);
+  if (definition === rootCommand && outputFormat === "text") {
+    writeHelpResponse(output, "text", { kind: "root" }, definitions, traceId);
+    return;
+  }
   for (const option of definition.options) {
     if (option.optionRequired && !hasParsedOption(command, option)) {
       throw invalidInvocationError(
-        `${option.longFlag} is required for lore ${definition.name.replaceAll(".", " ")}.`,
+        `${option.longFlag} is required for lore ${commandShellPath(definition.name)}.`,
       );
     }
   }
@@ -194,16 +224,27 @@ async function executeCommand(
     ...(diagnostics === undefined ? {} : { diagnostics }),
     ...(log === undefined ? {} : { log }),
     ...(logDirectory === undefined ? {} : { logDirectory }),
+    ...(readConfig === undefined ? {} : { readConfig }),
   });
   const exitCode = result.exitCode ?? 0;
   if (!definition.exitCodes.includes(exitCode)) {
     throw new Error(`Command "${definition.name}" returned undeclared exit code ${exitCode}.`);
   }
+  const textRenderer = result.textRenderer ?? definition.textRenderer;
+  const notice =
+    exitCode === 0
+      ? await lifecycle.updateNotice?.(definition.name, outputFormat, command.optsWithGlobals())
+      : undefined;
+  const noticeRenderer =
+    outputFormat === "text" && notice !== undefined
+      ? (data: Parameters<TextRenderer>[0], fallback: Parameters<TextRenderer>[1]) =>
+          `${(textRenderer ?? fallback)(data, fallback).trimEnd()}\n\n${notice}`
+      : textRenderer;
   renderResult(output, outputFormat, {
     kind: "success",
     command: responseCommand,
     data: result.data,
-    ...(definition.textRenderer === undefined ? {} : { textRenderer: definition.textRenderer }),
+    ...(noticeRenderer === undefined ? {} : { textRenderer: noticeRenderer }),
     diagnostics: { traceId },
   });
   if (exitCode === 1) lifecycle.setExitCode(1);
@@ -219,7 +260,7 @@ function assertApplicableFrameworkOptions(command: Command, definition: CommandD
     }
     if (!commandOptionAppliesTo(option, definition))
       throw invalidInvocationError(
-        `${option.longFlag} is not available for lore ${definition.name.replaceAll(".", " ")}.`,
+        `${option.longFlag} is not available for lore ${commandShellPath(definition.name)}.`,
       );
   }
 }
@@ -229,10 +270,7 @@ function commandForDefinition(
   commands: Map<string, Command>,
   definition: CommandDefinition,
 ): Command {
-  const segments = definition.name.split(".");
-  if (segments.some((segment) => segment.length === 0)) {
-    throw new Error(`Invalid command name: ${definition.name}`);
-  }
+  const segments = commandSegments(definition.name);
 
   let parent = program;
   for (let index = 0; index < segments.length; index += 1) {
@@ -269,10 +307,10 @@ function invalidChoiceError(subject: string, values: readonly string[], command:
   const choices = values.join(", ");
   if (choices.length <= 180)
     return invalidInvocationError(`${subject} must be one of: ${choices}.`);
-  const help =
-    command === rootCommand.name ? "lore --help" : `lore ${command.replaceAll(".", " ")} --help`;
+  const guidance =
+    command === discoveryCommandName ? "lore describe --json" : commandHelpInvocation(command);
   return invalidInvocationError(
-    `${subject} must be an allowed value. Run ${help} to see valid choices.`,
+    `${subject} must be an allowed value. Run ${guidance} to see valid choices.`,
   );
 }
 
@@ -291,7 +329,7 @@ function enabledFrameworkOption(
   if (command.optsWithGlobals()[commandOptionKey(option)] !== true) return undefined;
   if (!commandOptionAppliesTo(option, definition))
     throw invalidInvocationError(
-      `${option.longFlag} is not available for lore ${definition.name.replaceAll(".", " ")}.`,
+      `${option.longFlag} is not available for lore ${commandShellPath(definition.name)}.`,
     );
   return option;
 }

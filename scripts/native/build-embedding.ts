@@ -25,7 +25,7 @@ import { materializeNativeBuildCache } from "./cache-store";
 import { ensurePinnedDownload } from "./download";
 import { EMPTY_SHA256, resolveEmbedSourceIdentity } from "./embed-source";
 import {
-  assertNativePatchDigest,
+  VerifiedNativePatch,
   materializePatchedLlamaSource,
   nativeBuildWorktreeDirectory,
   patchedLlamaSourceDirectory,
@@ -363,7 +363,7 @@ function buildNativeArtifact(outputRoot: string): NativeArtifactManifest {
   return manifest;
 }
 
-if (!isLoreEmbed) assertNativePatchDigest(repositoryRoot);
+const verifiedPatch = isLoreEmbed ? undefined : VerifiedNativePatch.read(repositoryRoot);
 
 const recipeIdentity = stableSha256({
   schemaVersion: config.schemaVersion,
@@ -388,7 +388,7 @@ const manifest = await materializeNativeBuildCache({
   validate: (candidate) => assertSourceNativeArtifactMatch(artifact.manifest, candidate),
   async build(outputDirectory) {
     await toolchain.prepare();
-    if (!isLoreEmbed) await materializePatchedLlamaSource(repositoryRoot);
+    if (verifiedPatch !== undefined) await materializePatchedLlamaSource(verifiedPatch);
     buildNativeArtifact(outputDirectory);
   },
   report: (message) => console.log(message),

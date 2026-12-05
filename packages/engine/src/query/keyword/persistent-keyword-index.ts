@@ -347,8 +347,8 @@ export async function forkPersistentKeywordIndexAt(
       } finally {
         sourceConnection.close();
       }
+      await copyFile(source.active, temporary);
     });
-    await copyFile(source.active, temporary);
     connection = openSqliteConnection(temporary, definition.schema);
     migrateSqlite(connection, definition);
     connection.orm.transaction(() => {

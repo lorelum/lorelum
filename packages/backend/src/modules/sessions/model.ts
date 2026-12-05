@@ -1,8 +1,20 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 
-export const hostKeySchema = z.enum(["codex", "cursor", "workbuddy", "zcode"]);
+export const hostKeySchema = z.enum([
+  "agy",
+  "claude",
+  "codex",
+  "cursor",
+  "workbuddy",
+  "zcode",
+  "omp",
+]);
 export type HostKey = z.infer<typeof hostKeySchema>;
+
+// Reject lone UTF-16 surrogates without allocating a round-trip Buffer.
+const loneSurrogatePattern =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
 const sessionIdSchema = z
   .string()
@@ -10,7 +22,7 @@ const sessionIdSchema = z
   .refine(
     (value) =>
       Buffer.byteLength(value, "utf8") <= 120 &&
-      Buffer.from(value, "utf8").toString("utf8") === value &&
+      !loneSurrogatePattern.test(value) &&
       value !== "." &&
       value !== ".." &&
       !/[\\/]/.test(value) &&

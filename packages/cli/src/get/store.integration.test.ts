@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -102,6 +102,26 @@ async function get(directory: string, rootName = "store", practiceId = id) {
   return { exitCode, response, output: stdout.value };
 }
 
+async function getText(directory: string, practiceId = id): Promise<string> {
+  const stdout = {
+    value: "",
+    write(message: string) {
+      this.value += message;
+    },
+  };
+  const definition = createGetCommand({
+    store: createLocalStore(),
+    storageRoot: { rootPath: join(directory, "unused-default") },
+  });
+  expect(
+    await runCli(["get", practiceId, "--store-root", join(directory, "store")], {
+      registry: snapshotCommandDefinitions([definition]),
+      stdout,
+    }),
+  ).toBe(0);
+  return stdout.value;
+}
+
 test("returns canonical defaults, author order and merged sources independent of install order", async () => {
   await withDirectory(async (directory) => {
     const root = await install(directory, "z-pack");
@@ -126,12 +146,12 @@ test("returns canonical defaults, author order and merged sources independent of
       {
         packName: "a-pack",
         sourcePath: "practices/read.md",
-        packRoot: expect.stringMatching(/[\\/]packs[\\/]p-a-pack[\\/]/),
+        packRoot: expect.stringMatching(/[\\/]packs[\\/]a-pack[\\/]/),
       },
       {
         packName: "z-pack",
         sourcePath: "practices/read.md",
-        packRoot: expect.stringMatching(/[\\/]packs[\\/]p-z-pack[\\/]/),
+        packRoot: expect.stringMatching(/[\\/]packs[\\/]z-pack[\\/]/),
       },
     ]);
     const reverse = await get(directory, "reverse");
@@ -173,7 +193,7 @@ test.each(["artifact", "sqlite"] as const)(
       const root = await install(directory);
       await install(directory, "other", "store", "Other guidance.\n", "example.other");
       if (damage === "artifact") {
-        const artifactRoot = join(root.rootPath, "packs/p-other");
+        const artifactRoot = join(root.rootPath, "packs", "other");
         const [digest] = await readdir(artifactRoot);
         expect(digest).toBeDefined();
         await writeFile(join(artifactRoot, digest!, "practices/read.md"), "Changed artifact.\n");
@@ -195,13 +215,11 @@ test.each(["artifact", "sqlite"] as const)(
   },
 );
 
-test("requires a valid selected artifact before returning a source locator", async () => {
+test("reports recovery required when the selected source artifact is missing", async () => {
   await withDirectory(async (directory) => {
     const root = await install(directory);
-    const artifactRoot = join(root.rootPath, "packs/p-sample");
-    const [digest] = await readdir(artifactRoot);
-    expect(digest).toBeDefined();
-    await writeFile(join(artifactRoot, digest!, "practices/read.md"), "Changed artifact.\n");
+    const artifactRoot = join(root.rootPath, "packs", "sample");
+    await rm(await realpath(join(artifactRoot, "current")), { recursive: true });
     const result = await get(directory, "store", id);
     expect(result.exitCode).toBe(2);
     expect(result.response.error.code).toBe("store.recovery-required");
@@ -214,14 +232,14 @@ test("resource-only upgrade keeps the current locator while updating resource by
       directory,
       "resource-pack",
       "store",
-      "Complete guidance.\n",
+      "Read [API details](resource:references/api.md) when needed.\n",
       id,
       "first resource bytes\n",
     );
     const first = await get(directory);
     expect(first.exitCode).toBe(0);
     const firstSource = first.response.data.sources[0];
-    expect(firstSource.packRoot).toBe(join(root.rootPath, "packs", "p-resource-pack", "current"));
+    expect(firstSource.packRoot).toBe(join(root.rootPath, "packs", "resource-pack", "current"));
 
     const packPath = join(directory, "resource-pack");
     await writeFile(join(packPath, "references", "api.md"), "second resource bytes\n");
@@ -238,6 +256,10 @@ test("resource-only upgrade keeps the current locator while updating resource by
     expect(await readFile(join(secondSource.packRoot, "references", "api.md"), "utf8")).toBe(
       "second resource bytes\n",
     );
+    const text = await getText(directory);
+    expect(text).toContain("[API details](resource:references/api.md)");
+    expect(text).toContain(`packRoot: ${secondSource.packRoot}`);
+    expect(text).not.toContain("contentDigest:");
   });
 });
 

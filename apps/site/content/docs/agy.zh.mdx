@@ -1,0 +1,64 @@
+---
+title: Antigravity
+description: 在 Antigravity（App、CLI 或 IDE）中安装并使用官方 Lorelum Plugin。
+icon: Plug
+---
+
+Antigravity（以下简称 `agy`，对应其命令行名称）在 App、CLI 与 IDE 间共用 `~/.gemini/config/plugins/`，安装一次即可互通。
+
+## 开始前
+
+先完成[快速开始](./quickstart)，并确保使用支持 `lore hook agy` 的 CLI 版本（高于 `0.1.0-alpha.7`；旧版会 fail-open 放行不阻塞命令）且至少安装了一个 Pack。shell 会话关联支持 macOS/Linux（Windows 跳过命令改写，`lore query`/`get` 照常可用）。
+
+## 安装
+
+```sh
+agy plugin install https://github.com/lorelum/lorelum/tree/main/plugins/agy/lorelum
+agy plugin list
+```
+
+安装后开启新对话。若只想在单个项目共享，可在项目 `.agents/plugins.json` 中声明路径（或放到 `.agents/plugins/lorelum/`）。
+
+## 使用 Lorelum
+
+新开对话后正常提需求即可，也可以直接输入 `/lorelum` 显式调用：
+
+```text
+在开始设计或评审前，先用 Lorelum 查找相关 Practice。
+```
+
+- 主会话启动时自动注入 Pack Catalog。直接运行 `/compact` 后，会在下一轮自动恢复 Pack Catalog 与已读候选；带后续指令（`/compact <指令>`）时在下一步生效（本地 Backend 未运行时仍会恢复 Pack Catalog，仅不含已读候选）。
+- 通过 `invoke_subagent` 派发的子 Agent 默认接收源头主会话已读候选；如需同时注入 Pack 目录元数据，在[配置](./configuration#子-agent-pack-目录)中设 `agent.subagentPackCatalog: true`。
+
+## 功能支持情况
+
+- **支持**：Lorelum Skill（`/lorelum`）、CLI `get`/`query`、主会话 Pack Catalog、`run_command` 会话关联（macOS/Linux；改写命令前注入会话环境变量时 Antigravity 会显示一行 `CommandLine` 透明提示，Windows 跳过改写）、`invoke_subagent` 子 Agent 源头主会话已读候选、可选的子 Agent Pack Catalog，以及主会话 `/compact` 后的 Pack Catalog 与已读候选自动恢复。
+- **限制**：`/swarm` worker 不触发用户插件 Hook/Skill（worker 仍可直接运行 `lore` 或由 coordinator 传入 Practice ID）。
+- 命令前环境变量赋值说明见[接入 Agent](./agent-setup#为什么命令前会出现环境变量赋值)；全宿主对比见[宿主功能对比](./agent-setup#宿主功能对比)。
+
+## 更新
+
+重复执行安装命令即可就地升级并保留启用状态：
+
+```sh
+agy plugin install https://github.com/lorelum/lorelum/tree/main/plugins/agy/lorelum
+```
+
+更新后开启新对话。
+
+## 移除
+
+```sh
+agy plugin uninstall lorelum
+```
+
+也可在 Antigravity App 的 **Customizations > Installed** 中卸载。移除插件会保留 `lore` CLI、已安装 Pack 与 Backend 数据。
+
+## 没有生效怎么办
+
+1. 运行 `agy plugin list`，确认 `lorelum` 已安装并启用。
+2. 确认 Antigravity 环境中 `lore --version` 可用且支持 `lore hook agy`。
+3. 安装或更新后开启新对话。
+4. 若子 Agent 没收到已读候选，确认主会话 `lore get` 时本机 Backend 已运行（macOS/Linux）。
+
+检索或模型报错见[故障排查](./troubleshooting)。

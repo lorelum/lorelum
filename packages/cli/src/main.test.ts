@@ -1,10 +1,17 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { readManagedLogs } from "@lorelum/log";
+import { PROTOCOL_VERSION } from "@lorelum/backend/protocol";
 import { isInternalBackendDaemonLaunch, isInternalBackendServeInvocation, run } from "./main.js";
-import { protocolResponseSchema, toolVersion, type JsonSchema } from "./output/protocol.js";
+import {
+  protocolResponseSchema,
+  protocolVersion,
+  toolVersion,
+  type JsonSchema,
+} from "./output/protocol.js";
 import {
   validateJsonSchema,
   validateProtocolSchema,
@@ -29,7 +36,10 @@ interface CliProcessResult {
   readonly stderr: string;
 }
 
-async function runCliProcess(arguments_: string[], home: string): Promise<CliProcessResult> {
+async function runCliProcess(
+  arguments_: readonly string[],
+  home: string,
+): Promise<CliProcessResult> {
   const child = Bun.spawn([process.execPath, join(import.meta.dir, "main.ts"), ...arguments_], {
     env: { ...process.env, HOME: home, USERPROFILE: home },
     stdout: "pipe",
@@ -48,6 +58,60 @@ test("recognizes only the exact private backend daemon invocation", () => {
   expect(isInternalBackendServeInvocation([])).toBe(false);
   expect(isInternalBackendServeInvocation(["--internal-backend-serve", "extra"])).toBe(false);
   expect(isInternalBackendServeInvocation(["backend", "start"])).toBe(false);
+});
+
+test("only a bound omp lookup reads stdin as one literal positional", async () => {
+  const target = '--help 90% %PATH% "quoted" $HOME; $(echo sample)';
+  const received: string[][] = [];
+  const registry = commandRegistry.map((definition) =>
+    definition.name === "query" || definition.name === "get"
+      ? {
+          ...definition,
+          handler: async ({ positionals }: Parameters<typeof definition.handler>[0]) => {
+            received.push([...positionals]);
+            return { data: {} };
+          },
+        }
+      : definition,
+  );
+  let reads = 0;
+  const options = {
+    registry,
+    stdout: new MemoryWriter(),
+    environment: { PI_TOOL_CALL_ID: "lookup" },
+    stdin: {
+      async text() {
+        reads++;
+        return target;
+      },
+    },
+  };
+  for (const action of ["query", "get"]) {
+    expect(await run([action, "--json", "--omp-reminder-stdin"], options)).toBe(0);
+    expect(await run([action, "ordinary", "--json"], options)).toBe(0);
+  }
+  expect(
+    await run(["query", "--json", "--omp-reminder-stdin"], { ...options, environment: {} }),
+  ).toBe(2);
+  expect(reads).toBe(2);
+  expect(received).toEqual([[target], ["ordinary"], [target], ["ordinary"]]);
+});
+
+test("pack migrate reports the missing Store root instead of creating it", async () => {
+  const home = await mkdtemp(join(tmpdir(), "lorelum-migrate-"));
+  try {
+    const root = join(home, "wrong-store");
+    const result = await runCliProcess(["--store-root", root, "pack", "migrate", "--json"], home);
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      command: "pack.migrate",
+      ok: false,
+      error: { code: "usage.invalid", message: expect.stringContaining(root) },
+    });
+    await expect(lstat(root)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
 });
 
 test("CLI update reports a complete JSON result without invoking the installer", async () => {
@@ -152,7 +216,7 @@ test("CLI update applies only a newer version and verifies the new default entry
     data: { status: "updated", currentVersion: toolVersion, installedVersion: nextCliVersion },
   });
   expect(calls).toBe(1);
-  expect(progress.value).toContain("Installing Lore CLI");
+  expect(progress.value).toContain("Installing Lorelum");
 });
 
 test("requires private lifecycle environment before entering the backend daemon", () => {
@@ -184,11 +248,15 @@ test("returns machine-readable root capability discovery when explicitly request
         { name: "describe" },
         { name: "pack.install" },
         { name: "pack.update" },
+        { name: "pack.outdated" },
+        { name: "pack.migrate" },
         { name: "update" },
         { name: "registry.add" },
         { name: "registry.list" },
         { name: "registry.remove" },
         { name: "registry.set-default" },
+        { name: "registry.packs" },
+        { name: "reminder.dismiss" },
         { name: "pack.remove" },
         { name: "get" },
         { name: "init" },
@@ -280,11 +348,10 @@ test("uses readable Help and version by default while preserving explicit JSON",
   const jsonVersion = new MemoryWriter();
 
   expect(await run(["describe", "--help"], { stdout: help })).toBe(0);
-  expect(help.value).toContain("Usage: describe [command]");
-  expect(help.value).toContain("Complete command contract:");
-  expect(help.value).toContain("resultSchema:");
-  expect(help.value).toContain("errorCodes:");
-  expect(help.value).toContain("exitCodes:");
+  expect(help.value).toContain("Usage: lore describe [command] [options]");
+  expect(help.value).toContain("lore describe --json");
+  expect(help.value).not.toContain("Complete command contract:");
+  expect(help.value).not.toContain("resultSchema:");
 
   expect(await run(["describe", "--help", "--json"], { stdout: jsonHelp })).toBe(0);
   expect(JSON.parse(jsonHelp.value)).toMatchObject({
@@ -294,8 +361,19 @@ test("uses readable Help and version by default while preserving explicit JSON",
   });
   expect(validateProtocolSchema(JSON.parse(jsonHelp.value), protocolResponseSchema)).toEqual([]);
 
+  const describeText = new MemoryWriter();
+  expect(await run(["describe", "describe"], { stdout: describeText })).toBe(0);
+  expect(describeText.value).toContain("resultSchema:");
+  expect(describeText.value).toContain("errorCodes:");
+  expect(describeText.value).toContain("exitCodes:");
+
   expect(await run(["--version"], { stdout: version })).toBe(0);
-  expect(version.value).toBe(`Lorelum ${toolVersion} (protocol 2)\n`);
+  expect(version.value).toContain(`Lorelum ${toolVersion}`);
+  expect(version.value).toContain(`CLI envelope protocol ${protocolVersion}`);
+  expect(version.value).toContain(`Backend internal protocol ${PROTOCOL_VERSION}`);
+  expect(version.value).toMatch(
+    /Build [a-f0-9]{12} \(source\), revision (?:[a-f0-9]{12}|unknown), (?:clean|dirty|dirty state unknown)\n/,
+  );
 
   expect(
     await run(["--version", "--json"], {
@@ -304,18 +382,24 @@ test("uses readable Help and version by default while preserving explicit JSON",
     }),
   ).toBe(0);
   const versionResponse = JSON.parse(jsonVersion.value);
-  expect(versionResponse).toEqual({
-    protocolVersion: 2,
+  expect(versionResponse).toMatchObject({
+    protocolVersion,
     toolVersion,
     command: "version",
     diagnostics: { traceId: "00000000-0000-4000-8000-000000000001" },
     ok: true,
-    data: { protocolVersion: 2, toolVersion },
+    data: {
+      protocolVersion,
+      backendProtocolVersion: PROTOCOL_VERSION,
+      toolVersion,
+      buildKind: "source",
+    },
   });
+  expect(versionResponse.data.buildIdentity).toMatch(/^[a-f0-9]{64}$/);
   expect(validateProtocolSchema(versionResponse, protocolResponseSchema)).toEqual([]);
   const versionResultSchema = optionResultSchemaFor("lore", "version");
   expect(validateJsonSchema(versionResponse.data, versionResultSchema)).toEqual([]);
-  expect(validateJsonSchema({ protocolVersion: 2 }, versionResultSchema)).not.toEqual([]);
+  expect(validateJsonSchema({ protocolVersion, toolVersion }, versionResultSchema)).not.toEqual([]);
 });
 
 test("accepts the documented equals form of global options", async () => {
@@ -407,33 +491,20 @@ test("every registered command has one actionable message for invalid invocation
 });
 
 test.each([
-  {
-    args: ["query", "text", "--mode", "private-token"],
-    message: "--mode must be one of: semantic, keyword.",
-  },
-  {
-    args: ["logs", "--level", "private-token"],
-    message: "--level must be one of: error, warn, info, debug.",
-  },
-  {
-    args: ["--log-level", "private-token"],
-    message: "--log-level must be one of: error, warn, info, debug.",
-  },
-  {
-    args: ["logs", "private-token"],
-    message: "<action> must be one of: prune.",
-  },
-])("uses registry choices in parser errors for $args", async ({ args, message }) => {
+  { args: ["query", "text", "--mode", "private-token"] },
+  { args: ["logs", "--level", "private-token"] },
+  { args: ["--log-level", "private-token"] },
+  { args: ["logs", "private-token"] },
+])("rejects invalid choices without exposing the input for $args", async ({ args }) => {
   const stdout = new MemoryWriter();
   expect(await run(["--json", ...args], { stdout })).toBe(2);
   const response = JSON.parse(stdout.value);
-  expect(response.error).toEqual({ code: "usage.invalid", message });
+  expect(response).toMatchObject({ ok: false, error: { code: "usage.invalid" } });
   expect(stdout.value).not.toContain("private-token");
   expect(validateProtocolSchema(response, protocolResponseSchema)).toEqual([]);
 
   const stderr = new MemoryWriter();
   expect(await run([...args], { stderr })).toBe(2);
-  expect(stderr.value).toContain(`message: ${message}`);
   expect(stderr.value).not.toContain("private-token");
 });
 
@@ -443,7 +514,7 @@ test("long dynamic command choices identify the positional without echoing input
   const response = JSON.parse(stdout.value);
   expect(response.error).toEqual({
     code: "usage.invalid",
-    message: "<command> must be an allowed value. Run lore describe --help to see valid choices.",
+    message: "<command> must be an allowed value. Run lore describe --json to see valid choices.",
   });
   expect(stdout.value).not.toContain("private-token");
 });
@@ -548,25 +619,156 @@ test("returns a configuration repair target in one message in both formats", asy
     const json = await runCliProcess(["--json", "query", "release validation"], home);
     expect(json.exitCode).toBe(2);
     const response = JSON.parse(json.stdout);
+    const message = response.error.message;
     expect(response).toMatchObject({
       protocolVersion: 2,
       command: "query",
       ok: false,
       error: {
         code: "query.config-invalid",
-        message:
-          "query.maxWaitMs must be an integer from 0 through 120000. Fix or remove it in ~/.lorelum/config.yaml.",
       },
     });
+    expect(message).toContain("integer from 0 through 120000");
+    expect(message).toContain(join(home, ".lorelum", "config.yaml"));
+    expect(message).toContain("Received string");
+    expect(message).not.toContain("nope");
     expect(validateProtocolSchema(response, protocolResponseSchema)).toEqual([]);
 
     const text = await runCliProcess(["query", "release validation"], home);
     expect(text.exitCode).toBe(2);
     expect(text.stdout).toBe("");
     expect(text.stderr).toContain("code: query.config-invalid");
-    expect(text.stderr).toContain(
-      "  message: query.maxWaitMs must be an integer from 0 through 120000. Fix or remove it in ~/.lorelum/config.yaml.\n",
+    expect(text.stderr).toContain(`  message: ${message}\n`);
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("query keeps its method snapshot until the next run when config changes between consumers", async () => {
+  const home = await mkdtemp(join(tmpdir(), "lorelum-invocation-config-"));
+  try {
+    const child = Bun.spawn(
+      [
+        process.execPath,
+        "--eval",
+        `
+          import { mkdir, writeFile } from "node:fs/promises";
+          import { resolveLorelumPaths } from "@lorelum/config";
+          import { run } from ${JSON.stringify(join(import.meta.dir, "main.ts"))};
+          import { createQueryCommand } from ${JSON.stringify(join(import.meta.dir, "query/query-command.ts"))};
+          import { loadQuerySettings } from ${JSON.stringify(join(import.meta.dir, "query/settings.ts"))};
+
+          const paths = resolveLorelumPaths();
+          await mkdir(paths.rootDirectory, { recursive: true });
+          await writeFile(paths.configFile, "query:\\n  maxWaitMs: 100\\n");
+          const definition = createQueryCommand({
+            storageRoot: { rootPath: ${JSON.stringify(join(home, "store"))} },
+            queryService: { async query() { throw new Error("semantic query must use Backend"); } },
+            createClient: async () => ({
+              query: async () => ({
+                mode: "semantic", profileId: "a".repeat(64), coverage: "complete", ranking: "rrf60", results: [],
+              }),
+            }),
+            loadSettings: async (readConfig) => {
+              const settings = await loadQuerySettings({}, readConfig);
+              await writeFile(paths.configFile, "query:\\n  maxWaitMs: invalid\\n  retrievalMethod: single-vector\\n");
+              return settings;
+            },
+          });
+          const responses = [];
+          for (let invocation = 0; invocation < 2; invocation++) {
+            let output = "";
+            const exitCode = await run(["--json", "query", "snapshot"], {
+              registry: [definition],
+              stdout: { write(message) { output += message; } },
+              stderr: { write(message) { throw new Error(message); } },
+            });
+            responses.push({ exitCode, response: JSON.parse(output) });
+          }
+          console.log(JSON.stringify(responses));
+        `,
+      ],
+      {
+        cwd: import.meta.dir,
+        env: { ...process.env, HOME: home, USERPROFILE: home },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
     );
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(child.stdout).text(),
+      new Response(child.stderr).text(),
+      child.exited,
+    ]);
+    expect(stderr).toBe("");
+    expect(exitCode).toBe(0);
+    const [first, second] = JSON.parse(stdout);
+    expect(first).toMatchObject({
+      exitCode: 0,
+      response: {
+        ok: true,
+        data: { mode: "semantic", retrievalMethod: "multi-view-vector", ranking: "rrf60" },
+      },
+    });
+    expect(second).toMatchObject({
+      exitCode: 2,
+      response: { ok: false, error: { code: "query.config-invalid" } },
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  { args: ["--json", "describe"], failed: false },
+  { args: ["--json", "query", "--help"], failed: false },
+  { args: ["--json", "query", "text", "--top-k", "bad"], failed: true },
+])("persists one lifecycle path for $args and retains failure stacks", async ({ args, failed }) => {
+  const home = await mkdtemp(join(tmpdir(), "lorelum-command-lifecycle-"));
+  try {
+    const result = await runCliProcess(args, home);
+    expect(result.exitCode).toBe(failed ? 2 : 0);
+    const response = JSON.parse(result.stdout);
+    const logs = await readManagedLogs({
+      rootDirectory: join(home, ".lorelum", "logs"),
+      traceId: response.diagnostics.traceId,
+    });
+    expect(logs.missing).toEqual([]);
+    expect(logs.records.map((record) => record.message)).toEqual(
+      failed
+        ? ["cli.command.started", "cli.command.completed", "command.failed"]
+        : ["cli.command.started", "cli.command.completed"],
+    );
+    if (failed) {
+      expect(
+        logs.records.find((record) => record.message === "command.failed")?.error,
+      ).toMatchObject({
+        stack: expect.any(String),
+      });
+    }
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test.each([
+  { args: ["query", "text", "--top-k", "invalid"] },
+  { args: ["query", "text", "--max-wait-ms", "-1"] },
+  { args: ["query", "", "--mode", "keyword"] },
+])("invalid CLI input retains priority over an unreadable document for $args", async ({ args }) => {
+  const home = await mkdtemp(join(tmpdir(), "lorelum-input-config-priority-"));
+  try {
+    await mkdir(join(home, ".lorelum"));
+    await writeFile(join(home, ".lorelum", "config.yaml"), "query: [broken\n");
+    const result = await runCliProcess(
+      ["--json", "--store-root", join(home, "store"), ...args],
+      home,
+    );
+    expect(result.exitCode).toBe(2);
+    expect(JSON.parse(result.stdout)).toMatchObject({
+      ok: false,
+      error: { code: "usage.invalid" },
+    });
   } finally {
     await rm(home, { recursive: true, force: true });
   }

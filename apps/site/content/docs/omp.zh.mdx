@@ -1,0 +1,64 @@
+---
+title: Oh-My-Pi
+description: 在 Oh-My-Pi 中安装并使用官方 Lorelum Plugin。
+icon: Plug
+---
+
+Oh-My-Pi（以下简称 `omp`，对应其命令行名称）通过原生扩展和 Skill 接入 Lorelum。
+
+## 开始前
+
+先完成[快速开始](./quickstart)，确保 Oh-My-Pi 继承的 `PATH` 中有支持 `lore hook omp` 的 `lore` 命令，并至少安装了一个 Pack。Oh-My-Pi 接入已在 macOS Apple Silicon 上验证。
+
+## 安装
+
+```sh
+omp plugin marketplace add https://github.com/lorelum/lorelum.git
+omp plugin install lorelum@lorelum-plugins
+```
+
+如需仅在单个项目安装，在 `install` 后追加 `--scope project`。安装后开启新会话。
+
+## 使用 Lorelum
+
+新开会话后正常提需求即可——扩展会自动为主会话提供 Pack Catalog。也可以直接点名：
+
+```text
+在开始设计或评审前，先用 Lorelum 查找相关 Practice。
+```
+
+- **Todo 待查提醒**：可在 todo 步骤写 `[query: 具体问题]` 或 `[get: 精确.practice.id]`，再用独立 Bash 命令 `lore query "..." --todo P1` 或 `lore get <id> --todo P2` 执行，不再适用时运行 `lore reminder dismiss P2`。需高于 `0.1.0-alpha.7` 的 CLI 版本（[查看升级说明](./agent-setup#oh-my-pi-todo-提醒所需的-cli)）。
+- **子 Agent Pack Catalog（可选）**：task/eval 子 Agent 默认只收源头主会话的已读候选、不收 Pack Catalog。如需同时注入目录元数据，在[配置](./configuration#子-agent-pack-目录)中设 `agent.subagentPackCatalog: true`。
+- **外部 shell 语法覆盖**：普通 Bash 自动走 POSIX；若外部 shell 无法自动识别，可用 `agent.omp.shell` 覆盖（见[配置](./configuration#agent-shell-会话身份)）。
+
+## 功能支持情况
+
+- **支持**：Lorelum Skill、CLI `get`/`query`、主会话 Pack Catalog、会话已读记录、嵌套 task/eval 子 Agent 的源头主会话已读候选、可选的子 Agent Pack Catalog、compact 后刷新主会话候选，以及 Oh-My-Pi todo 待查提醒。
+- 会话已读候选共用说明见[接入 Agent](./agent-setup#会话中的已读候选)；全宿主对比见[宿主功能对比](./agent-setup#宿主功能对比)。
+
+## 更新
+
+```sh
+omp plugin marketplace update lorelum-plugins
+omp plugin upgrade lorelum@lorelum-plugins
+```
+
+更新后开启新会话。更新 Plugin 不会替换 `lore` CLI。
+
+## 移除
+
+```sh
+omp plugin uninstall lorelum@lorelum-plugins
+# 可选：同时移除 marketplace 来源
+omp plugin marketplace remove lorelum-plugins
+```
+
+移除插件会保留 `lore` CLI、已安装 Pack 与 Backend 数据。
+
+## 没有生效怎么办
+
+1. 运行 `omp plugin list`，确认 `lorelum` 已安装并启用。
+2. 确认 Oh-My-Pi 环境中 `lore --version` 可用且 CLI 支持 `lore hook omp`。
+3. 升级 CLI 或 Plugin 后开启新会话。默认配置下子 Agent 不收 Pack Catalog 是正常行为。
+
+检索或模型报错见[故障排查](./troubleshooting)。

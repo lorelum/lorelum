@@ -1,6 +1,8 @@
 /* eslint-disable no-await-in-loop -- Wait for the exact test child to exit before testing recovery. */
 import { expect, test } from "bun:test";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { createConnection } from "node:net";
 import { mkdtemp, realpath, rm, stat, readFile, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,13 +13,31 @@ import { createBackendSupervisor } from "./supervisor";
 import { readRecord, writeRecord } from "./runtime-state";
 import { isSameProcess, processIdentity } from "./process-identity";
 import { PROTOCOL_VERSION } from "../protocol/constants";
-import { removeActivityRecord, setRuntimeActivity, withActivityLock } from "./activity-state";
+import {
+  grantTaskLease,
+  removeActivityRecord,
+  setRuntimeActivity,
+  withActivityLock,
+} from "./activity-state";
 
 const execute = promisify(execFile);
 
 async function processDisplayName(pid: number): Promise<string> {
   const { stdout } = await execute("ps", ["-o", "comm=", "-p", String(pid)]);
   return stdout.trim();
+}
+
+async function listenerHasClosed(port: number): Promise<boolean> {
+  const socket = createConnection({ host: "127.0.0.1", port });
+  try {
+    await once(socket, "connect");
+    return false;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ECONNREFUSED") throw error;
+    return true;
+  } finally {
+    socket.destroy();
+  }
 }
 
 async function fixture(
@@ -48,6 +68,24 @@ async function fixture(
     await removeTemporarily(temporary);
   }
 }
+
+test("isolated daemon logging fallback is persisted once without a CLI trace", async () => {
+  const integration = fileURLToPath(
+    new URL("../../integration/daemon-config-fallback.integration.ts", import.meta.url),
+  );
+  const child = Bun.spawn([process.execPath, integration], {
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([
+    new Response(child.stdout).text(),
+    new Response(child.stderr).text(),
+    child.exited,
+  ]);
+  expect(exitCode).toBe(0);
+  expect(stdout).toContain('"scenario":"daemon-config-fallback"');
+  expect(stderr).toBe("");
+}, 20_000);
 
 /** Windows releases directory handles asynchronously; bounded retries avoid EBUSY flakes. */
 async function removeTemporarily(directory: string): Promise<void> {
@@ -88,7 +126,9 @@ test.concurrent(
       };
       const controllers = Array.from({ length: 3 }, () => createBackendSupervisor(options));
       const results = await Promise.all(controllers.map((c) => c.start()));
-      expect(new Set(results.map((r) => r.instanceId)).size).toBe(1);
+      expect(
+        new Set(results.map((r) => (r.state === "stopped" ? undefined : r.instanceId))).size,
+      ).toBe(1);
       expect(results[0]?.state).toBe("ready");
       const record = (await readRecord(directory))!;
       expect(record.pid).not.toBe(process.pid);
@@ -101,13 +141,44 @@ test.concurrent(
         expect((await stat(join(directory, "instance.json"))).mode & 0o777).toBe(0o600);
       }
       const mismatched = createBackendSupervisor({ ...options, buildIdentity: "different-build" });
-      await expect(mismatched.status()).rejects.toMatchObject({ code: "backend.build-mismatch" });
-      await expect(mismatched.start()).rejects.toMatchObject({ code: "backend.build-mismatch" });
+      expect(await mismatched.status()).toMatchObject({ instanceId: record.instanceId });
+      expect(await mismatched.start()).toMatchObject({ instanceId: record.instanceId });
+      expect(await isSameProcess(record)).toBe(true);
       expect(await mismatched.stop()).toEqual({ state: "stopped", model: "unloaded" });
       expect(await isSameProcess(record)).toBe(false);
       expect(await readRecord(directory)).toBeUndefined();
       const log = await readFile(join(directory, "logs", "backend", "current.jsonl"), "utf8");
       expect(log).not.toContain(record.secret);
+    }),
+  20_000,
+);
+
+test.concurrent(
+  "current-build start changes only an idle owner and is idempotent",
+  async () =>
+    fixture(async (directory, port, command) => {
+      const options = { command, runtimeDirectory: directory, baseUrl: `http://127.0.0.1:${port}` };
+      const original = createBackendSupervisor({ ...options, buildIdentity: "integration-build" });
+      await original.start();
+      const firstRecord = (await readRecord(directory))!;
+      const current = createBackendSupervisor({
+        ...options,
+        command: [...command, "different-build"],
+        buildIdentity: "different-build",
+      });
+      const lease = await original.acquireTaskLease(60_000);
+      expect(await current.start({ requireCurrentBuild: true })).toEqual({
+        state: "deferred",
+        reason: "active-long-task",
+      });
+      expect(await isSameProcess(firstRecord)).toBe(true);
+      await original.releaseTaskLease(lease.leaseId);
+      const switched = await current.start({ requireCurrentBuild: true });
+      expect(switched.state).toBe("ready");
+      expect("buildIdentity" in switched && switched.buildIdentity).toBe("different-build");
+      expect("instanceId" in switched && switched.instanceId).not.toBe(firstRecord.instanceId);
+      expect(await isSameProcess(firstRecord)).toBe(false);
+      expect(await current.start({ requireCurrentBuild: true })).toEqual(switched);
     }),
   20_000,
 );
@@ -144,6 +215,81 @@ test.concurrent(
       expect(await recovery.stop()).toEqual({ state: "stopped", model: "unloaded" });
       expect(await isSameProcess(record)).toBe(false);
       expect(await readRecord(directory)).toBeUndefined();
+    }),
+  20_000,
+);
+
+test.concurrent(
+  "current-build start reports replacement launch failure after stopping the old owner",
+  async () =>
+    fixture(async (directory, port, command) => {
+      const options = { runtimeDirectory: directory, baseUrl: `http://127.0.0.1:${port}` };
+      const original = createBackendSupervisor({
+        ...options,
+        command,
+        buildIdentity: "integration-build",
+      });
+      await original.start();
+      const old = (await readRecord(directory))!;
+      const replacement = createBackendSupervisor({
+        ...options,
+        command: ["/nonexistent/lorelum-daemon"],
+        buildIdentity: "replacement-build",
+      });
+      await expect(replacement.start({ requireCurrentBuild: true })).rejects.toMatchObject({
+        code: "backend.failed",
+      });
+      expect(await isSameProcess(old)).toBe(false);
+      expect(await replacement.status()).toEqual({ state: "stopped", model: "unloaded" });
+      expect(await readRecord(directory)).toBeUndefined();
+    }),
+  20_000,
+);
+
+test.concurrent(
+  "default and current-build starts serialize a v4 handoff with an expired lease",
+  async () =>
+    fixture(async (directory, port, command) => {
+      const options = { runtimeDirectory: directory, baseUrl: `http://127.0.0.1:${port}` };
+      await createBackendSupervisor({
+        ...options,
+        command,
+        buildIdentity: "integration-build",
+        protocolVersion: 4,
+      }).start();
+      const old = (await readRecord(directory))!;
+      await withActivityLock(directory, 1_000, () =>
+        grantTaskLease(
+          directory,
+          old.instanceId,
+          { pid: old.pid, startedAt: old.startedAt },
+          1_000,
+          Date.now() - 2_000,
+          4,
+        ),
+      );
+      const current = createBackendSupervisor({
+        ...options,
+        command: [...command, "current-build"],
+        buildIdentity: "current-build",
+      });
+      const [explicit, ordinary] = await Promise.allSettled([
+        current.start({ requireCurrentBuild: true }),
+        current.start(),
+      ]);
+      if (explicit.status !== "fulfilled") throw explicit.reason;
+      if (explicit.value.state !== "ready")
+        throw new Error("Explicit handoff did not become ready");
+      expect(explicit.value).toMatchObject({ state: "ready", buildIdentity: "current-build" });
+      // The default start may win the lock before the explicit handoff. It must
+      // report the old protocol, not independently replace the old owner.
+      if (ordinary.status === "fulfilled") expect(ordinary.value).toEqual(explicit.value);
+      else expect(ordinary.reason).toMatchObject({ code: "backend.protocol-mismatch" });
+      expect(await readRecord(directory)).toMatchObject({
+        buildIdentity: "current-build",
+        protocolVersion: PROTOCOL_VERSION,
+      });
+      expect(await isSameProcess(old)).toBe(false);
     }),
   20_000,
 );
@@ -211,11 +357,6 @@ test.concurrent(
       const otherBuild = createBackendSupervisor({ ...options, buildIdentity: "different-build" });
       await owner.start();
       const record = (await readRecord(directory))!;
-      expect(await otherBuild.inspectCompatibilityRecovery()).toMatchObject({
-        automation: "auto",
-        reason: "idle",
-      });
-
       const lease = await owner.acquireTaskLease(60_000);
       expect(await otherBuild.stopIfIdle()).toEqual({
         state: "deferred",
@@ -278,14 +419,20 @@ test.concurrent(
         runtimeDirectory: directory,
         baseUrl: `http://127.0.0.1:${port}`,
       });
-      const first = await controller.start();
+      await controller.start();
       const record = (await readRecord(directory))!;
       process.kill(record.pid, "SIGKILL");
-      for (let i = 0; i < 100 && (await isSameProcess(record)); i++) await Bun.sleep(25);
+      // A dead process identity can precede release of its listening socket.
+      // Each observation awaits actual process/TCP I/O, not a guessed sleep.
+      const deadline = performance.now() + 2_500;
+      while (performance.now() < deadline) {
+        if (!(await isSameProcess(record)) && (await listenerHasClosed(port))) break;
+      }
       expect(await isSameProcess(record)).toBe(false);
+      expect(await listenerHasClosed(port)).toBe(true);
       expect((await controller.status()).state).toBe("stopped");
       const second = await controller.start();
-      expect(second.instanceId).not.toBe(first.instanceId);
+      expect(second).not.toMatchObject({ instanceId: record.instanceId });
       expect(second.state).toBe("ready");
     }),
   20_000,

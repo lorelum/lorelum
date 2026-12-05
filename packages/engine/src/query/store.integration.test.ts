@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { Database } from "bun:sqlite";
+import { access, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reactPack, type PackInput } from "@lorelum/format";
@@ -13,6 +14,9 @@ import {
 } from "../local-store/storage/journal/operation-journal";
 import { openStoreDatabase } from "../local-store/storage/sqlite/database";
 import { createQueryService } from "./query-service";
+import { contentKeywordIndexPaths, indexCorpusDigest } from "./artifacts/cache";
+import { createContentAddressedSemanticServices } from "./artifacts/semantic";
+import { createVectorExecution, resolveVectorRetrievalMethod } from "./semantic";
 
 async function withRoot(run: (root: StorageRoot) => Promise<void>): Promise<void> {
   const rootPath = await mkdtemp(join(tmpdir(), "lorelum-query-test-"));
@@ -71,6 +75,83 @@ test("query-to-get preserves IDs and digest on the public React fixture", async 
     }
   });
 });
+
+test("fuses the Store snapshot's top 50 branches, reuses its keyword file, and repairs corruption", () =>
+  withRoot(async (root) => {
+    const store = createLocalStore();
+    const id = (i: number) => `platform.method-${String(i).padStart(2, "0")}`;
+    const practices = Array.from({ length: 52 }, (_, i) => {
+      const text = i === 47 || i === 51 ? "rarebird" : "ordinary";
+      return singlePracticePack("platform", id(i), text).practices[0]!;
+    });
+    await store.install(
+      root,
+      candidate({ pack: { name: "platform", version: "1.0.0" }, practices, decisions: [] }),
+    );
+    const snapshot = await store.readEffectivePracticeSnapshot(root);
+    const corpus = {
+      practices: snapshot.practices,
+      indexCorpusDigest: indexCorpusDigest(snapshot.practices),
+    };
+    const cache = join(root.rootPath, "cache");
+    const encodingId = "a".repeat(64);
+    const execution = createVectorExecution(
+      { encodingId, dimensions: 2 },
+      resolveVectorRetrievalMethod("multi-view-vector"),
+    );
+    const embedding = {
+      maxBatchSize: 32,
+      async embed(inputs: readonly string[]) {
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    };
+    const pure = createContentAddressedSemanticServices(corpus, cache, execution, embedding);
+    const fused = createContentAddressedSemanticServices(
+      corpus,
+      cache,
+      execution,
+      embedding,
+      "rrf60",
+    );
+    await pure.index.build(pure.root);
+    const query = (limit: number) => fused.query.query(fused.root, { text: "  rarebird  ", limit });
+    const active = contentKeywordIndexPaths(cache, corpus).active;
+    const baseline = await pure.query.query(pure.root, { text: "rarebird", limit: 5 });
+    expect(baseline.results.map((row) => row.practiceId)).toEqual([0, 1, 2, 3, 4].map(id));
+    await expect(access(active)).rejects.toThrow();
+    const first = await query(5);
+    expect(first.results.map((row) => row.practiceId)).toEqual([47, 0, 1, 51, 2].map(id));
+    const lexicalOnly = await store.getEffectivePractice(root, id(51));
+    expect(first.results[3]?.contentDigest).toBe(lexicalOnly?.contentDigest);
+    const before = await stat(active);
+    const all = await query(50);
+    expect(first.results).toEqual(all.results.slice(0, 5));
+    expect((await query(1)).results).toEqual(first.results.slice(0, 1));
+    expect((await stat(active)).ino).toBe(before.ino);
+    // The second BM25 row lies below K=1. Its digest still needs to trigger repair.
+    const database = new Database(active);
+    try {
+      database
+        .query("UPDATE keyword_documents SET content_digest = ? WHERE practice_id = ?")
+        .run("bad-digest", id(51));
+    } finally {
+      database.close();
+    }
+    expect((await query(1)).results).toEqual(first.results.slice(0, 1));
+    const recovered = new Database(active, { readonly: true });
+    try {
+      expect(
+        recovered
+          .query("SELECT content_digest FROM keyword_documents WHERE practice_id = ?")
+          .get(id(51)),
+      ).toEqual({ content_digest: lexicalOnly?.contentDigest });
+    } finally {
+      recovered.close();
+    }
+    await writeFile(active, "corrupt sqlite artifact");
+    const repaired = await Promise.all([query(5), query(5)]);
+    expect(repaired).toEqual([first, first]);
+  }));
 
 test("new queries reflect install, upgrade and uninstall without an index migration", async () => {
   await withRoot(async (root) => {

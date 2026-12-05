@@ -25,6 +25,19 @@ bun run lint
 - The current handwritten locale catalog is a temporary compatibility layer in `src/shared/i18n/legacy-translations.ts`. Do not redesign or replace i18n as part of a directory-only migration.
 - User documentation lives in `content/docs/`. Repository-root `docs/` holds development and maintenance documentation; do not duplicate user guides there. `src/routeTree.gen.ts` is generated and must never be edited.
 
+## User documentation standards (`content/docs/` and root READMEs)
+
+- **Separate audiences instead of piling everything onto one page:**
+  - *Onboarding* (`index`, `quickstart`, `installation`, `why-lorelum`): keep the happy path short and concrete—show commands and real observable output. Do not front-load JSON envelopes, error-recovery matrices, private transport rules, or alpha migration steps onto first-time readers.
+  - *Everyday guides & host setup* (`retrieval`, `packs`, `agent-setup`, host guides): lead with the 80% workflow. Put private registries, manual snapshots, low-frequency options, and legacy migrations in clearly separated later sections or reference pages.
+  - *Pack authoring* (`create-pack`, `reference/pack-format`, `reference/authoring`): focus on writing, validating, and structuring Packs without repeating end-user CLI tutorials.
+  - *Advanced / automation reference* (`cli`, `reference/*`, `configuration`, `troubleshooting`, `agents`): provide scannable tables, exact flags/fields/error codes, and concrete recovery commands.
+- **Do not copy OpenSpec clauses or test assertions into user docs:** write what a feature does, its default, how to use it, and how to recover when it fails. Omit internal concurrency, cancellation, cooldown state machines, snapshot reuse, and negative "does not guarantee / does not prove" disclaimers unless a user would genuinely hit a dangerous misconception without them.
+- **Keep one source of truth across the site:** state cross-cutting rules once on their owning page and link from elsewhere rather than pasting them repeatedly—platform support tiers live in `installation` (and `alpha`), CLI output/exit-code/trace/feedback conventions live in `cli`, and shared session read-hint semantics live in `agent-setup`.
+- **Write plain, scannable prose in both languages:** prefer short paragraphs, bullet points, tables, and realistic cross-domain examples (not only one repeated UI scenario) over dense 150+ word walls of text. Write natural Chinese and natural English; avoid spec-translation phrasing (e.g., "调用方", "合格的会话 Hook", "只表示非终态").
+- **Use full product names for AI agents:** refer to hosts by their full names in headings, tables, and prose (**Oh-My-Pi**, **Antigravity**, **Claude Code**, **Codex**, **Cursor**, **WorkBuddy**, **ZCode**). Introduce short CLI/host keys like `omp` or `agy` only where helpful (e.g., first mention on a host guide or when showing actual CLI commands and config keys such as `omp plugin install`, `agy plugin install`, `lore hook omp`, or `agent.omp.shell`).
+- **Keep locales aligned and keep temporary transition notes out of first-screen flows:** update matching `*.mdx` and `*.zh.mdx` pages together with equivalent structure and facts, and isolate version-specific migration notes into dedicated upgrade/compatibility sections instead of cluttering onboarding banners or main workflows.
+
 ## Runtime rules
 
 - Keep SSR safe: access `window`, `document`, `matchMedia`, and `localStorage` only in effects, event handlers, or other client-only callbacks.

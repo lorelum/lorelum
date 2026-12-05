@@ -1,5 +1,6 @@
 import packageManifest from "../../package.json";
 import { createTraceId, type TraceId } from "@lorelum/log";
+import type { ResourceFailure } from "@lorelum/backend/protocol";
 
 /** Version of the process-envelope contract. */
 export const protocolVersion = 2;
@@ -52,15 +53,8 @@ export interface ProtocolFailure extends EnvelopeBase {
   error: {
     code: string;
     message: string;
-    recovery?: ErrorRecovery;
+    resource?: ResourceFailure;
   };
-}
-
-export interface ErrorRecovery {
-  readonly action: "backend.stop-if-idle";
-  readonly automation: "auto" | "defer";
-  readonly reason: "idle" | "active-long-task" | "unknown-activity";
-  readonly retry: "original-command";
 }
 
 /** Validates the outer response only; command `data` uses its registry result schema. */
@@ -106,15 +100,24 @@ export const protocolResponseSchema = {
           properties: {
             code: { type: "string" },
             message: { type: "string" },
-            recovery: {
+            resource: {
               type: "object",
               additionalProperties: false,
-              required: ["action", "automation", "reason", "retry"],
+              required: ["kind", "file", "check"],
               properties: {
-                action: { const: "backend.stop-if-idle" },
-                automation: { enum: ["auto", "defer"] },
-                reason: { enum: ["idle", "active-long-task", "unknown-activity"] },
-                retry: { const: "original-command" },
+                kind: { enum: ["model", "native"] },
+                file: { type: "string" },
+                check: {
+                  enum: [
+                    "missing",
+                    "invalid",
+                    "size-mismatch",
+                    "sha256-mismatch",
+                    "manifest-mismatch",
+                  ],
+                },
+                expected: { type: "string" },
+                actual: { type: "string" },
               },
             },
           },
@@ -144,8 +147,8 @@ export function createFailureEnvelope(
   command: string,
   code: string,
   message: string,
-  recovery?: ErrorRecovery,
   diagnostics: ProtocolDiagnostics = { traceId: createTraceId() },
+  resource?: ResourceFailure,
 ): ProtocolFailure {
   return {
     protocolVersion,
@@ -153,7 +156,11 @@ export function createFailureEnvelope(
     command,
     diagnostics,
     ok: false,
-    error: { code, message, ...(recovery === undefined ? {} : { recovery }) },
+    error: {
+      code,
+      message,
+      ...(resource === undefined ? {} : { resource }),
+    },
   };
 }
 

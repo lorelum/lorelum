@@ -5,7 +5,7 @@ description: 查看、构建或重建当前 query context 的 semantic artifact�
 
 query 会自动启动所需的 index 工作；这组命令用于查看、显式构建、强制重建或恢复当前 context。
 
-所有命令支持 `--store-root <path>`、`--cache-root <path>` 与 `--log-level <level>`。Store 只提供基础语料，derived artifact 位于用户级 cache；Backend 和模型设置仍属于用户级。目录中有 `.lorelum/` 时默认使用 ProjectContext，`--no-project` 可只用 Store。
+status、build 和 rebuild 支持 `--store-root <path>`、`--cache-root <path>` 与 `--log-level <level>`；operation 按 ID 查看已接受的工作，不接受 `--cache-root`。Store 只提供基础语料，derived artifact 位于用户级 cache；Backend 和模型设置仍属于用户级。目录中有 `.lorelum/` 时默认使用 ProjectContext，`--no-project` 可只用 Store。
 
 ```sh
 lore index status
@@ -14,9 +14,15 @@ lore index rebuild
 lore index operation <operation-id>
 ```
 
+## 检索方法
+
+Index status、build 和 rebuild 使用当前 [`query.retrievalMethod` 配置](../configuration#semantic-检索方法)：默认 `multi-view-vector`，或显式选择 `single-vector`。Semantic query 和安装后的 index synchronization 也使用同一选择。每次命令都会重新读取选择，即使 Backend 是同一个运行中的实例；修改后无需重启。非法值返回 `query.config-invalid`，修正或删除该字段即可使用 multi-view 默认方法。旧的 `simple` 和 `multi-view` ID 不是别名。
+
+Status 只报告当前方法的 artifact 与 progress，不显示另一种方法的工作。因此，即使之前的方法已 `ready`，切换后也可能显示 `missing` 或 `indexing`。已有 single-vector artifact 会保留在缓存中，但默认方法需要独立构建 multi-view index；兼容的 multi-view artifact 不会仅因默认值切换而重建。各方法保留独立的缓存工作，切回时可复用兼容的 artifact。切换前已接受的 operation ID 仍指向原方法的工作。
+
 ## 构建与重建
 
-`build` 复用兼容 artifact 与 `(profileId, projectionDigest)` vector，必要时启动 Backend 并准备模型。如果 complete artifact 已覆盖 current context，可以直接返回。相同最终语料会 join 同一 operation；不同 target 排队而不是返回 `backend.busy`。
+`build` 复用当前方法的兼容 artifact 与缓存 vector，必要时启动 Backend 并准备模型。如果 complete artifact 已覆盖 current context，可以直接返回。同一方法下相同最终语料会 join 同一 operation；不同 target 排队而不是返回 `backend.busy`。
 
 `rebuild` 完整构建替换版本。Lorelum 报告 index 不兼容时使用它。
 

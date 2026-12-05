@@ -20,6 +20,10 @@ import {
   BackendError,
   backendErrorCodes,
 } from "../protocol/errors";
+import {
+  resolveRequestedQueryRanking,
+  resolveRequestedRetrievalMethod,
+} from "../protocol/retrieval-method";
 import { EmbeddingError, embeddingErrorCodes } from "../modules/embedding/errors";
 import { constantTimeEqual, identityProof, type InstanceIdentity } from "../protocol/identity";
 import {
@@ -28,12 +32,15 @@ import {
   type BackendQueryResult,
   type ProjectContextTargetRequest,
   type QueryMode,
+  type QueryRanking,
 } from "../modules/query/model";
 import {
   identitySchema,
   statusSchema,
+  stopResponseSchema,
   type BackendIdentity,
   type BackendStatus,
+  type StopResponse,
 } from "../modules/backend/model";
 import {
   embeddingRequestSchema,
@@ -57,7 +64,7 @@ import {
 import { ENCODING_ID } from "../modules/embedding/model";
 import type { EmbeddingResult } from "../modules/embedding/model";
 import { DEFAULT_BACKEND_SETTINGS } from "../config/model";
-import type { QueryRequest, StorageRoot } from "@lorelum/engine";
+import type { QueryRequest, StorageRoot, VectorRetrievalMethodId } from "@lorelum/engine";
 import type { SessionRef } from "../modules/sessions/model";
 import {
   practiceHintAckSchema,
@@ -71,6 +78,8 @@ import {
 
 export type BackendQueryRequest = QueryRequest & {
   readonly mode?: QueryMode;
+  readonly retrievalMethod?: VectorRetrievalMethodId;
+  readonly ranking?: QueryRanking;
   readonly projectContext?: ProjectContextTargetRequest;
   readonly cacheRoot?: string;
   readonly maxWaitMs?: number;
@@ -88,6 +97,7 @@ export interface BackendRequestOptions {
 export interface BackendIndexRequestOptions extends BackendRequestOptions {
   readonly projectContext?: ProjectIndexRequest;
   readonly cacheRoot?: string;
+  readonly retrievalMethod?: VectorRetrievalMethodId;
 }
 
 export interface CreateBackendClientOptions {
@@ -95,7 +105,6 @@ export interface CreateBackendClientOptions {
   readonly secret: string;
   /** Test-only alternate loopback HTTP address. */
   readonly baseUrl?: string;
-  readonly buildIdentity: string;
   /** Timeout for ordinary control and embedding requests. */
   readonly timeoutMs?: number;
   /** Timeout budget for local file verification and native model startup. */
@@ -114,6 +123,7 @@ export interface BackendClient {
   identity(options?: BackendRequestOptions): Promise<BackendIdentity>;
   status(): Promise<BackendStatus>;
   stop(): Promise<BackendStatus>;
+  stopIfIdle(): Promise<StopResponse>;
   loadModel(options?: { onProgress?: (status: ModelStatus) => void }): Promise<ModelStatus>;
   statusModel(): Promise<ModelStatus>;
   beginModelPreparation(options?: BackendRequestOptions): Promise<ModelPreparation>;
@@ -166,27 +176,54 @@ function isTimeout(error: unknown): boolean {
   );
 }
 
-function remoteError(body: unknown): Error | undefined {
+function remoteError(body: unknown, httpStatus: number, trustedServer: boolean): Error | undefined {
   const parsed = errorSchema.safeParse(body);
   if (!parsed.success) return undefined;
-  if ((backendErrorCodes as readonly string[]).includes(parsed.data.error.code)) {
-    return new BackendError(parsed.data.error.code as (typeof backendErrorCodes)[number]);
-  }
-  if ((backendRemoteErrorCodes as readonly string[]).includes(parsed.data.error.code)) {
-    return new BackendRemoteError(
-      parsed.data.error.code as (typeof backendRemoteErrorCodes)[number],
+  const { code, message, resource } = parsed.data.error;
+  if ((backendErrorCodes as readonly string[]).includes(code)) {
+    return new BackendError(
+      code as (typeof backendErrorCodes)[number],
+      trustedServer ? { cause: new Error(`Backend HTTP ${httpStatus}: ${message}`) } : undefined,
     );
   }
-  if ((embeddingErrorCodes as readonly string[]).includes(parsed.data.error.code)) {
-    return new EmbeddingError(parsed.data.error.code as (typeof embeddingErrorCodes)[number]);
+  if ((backendRemoteErrorCodes as readonly string[]).includes(code)) {
+    return new BackendRemoteError(
+      code as (typeof backendRemoteErrorCodes)[number],
+      trustedServer ? message : undefined,
+    );
   }
-  return new BackendError("backend.failed");
+  if ((embeddingErrorCodes as readonly string[]).includes(code)) {
+    return new EmbeddingError(
+      code as (typeof embeddingErrorCodes)[number],
+      undefined,
+      trustedServer ? resource : undefined,
+    );
+  }
+  return new BackendError("backend.failed", {
+    cause: new Error(
+      trustedServer
+        ? `Backend returned unknown error code "${code}" (HTTP ${httpStatus}): ${message}`
+        : `Unverified loopback listener returned HTTP ${httpStatus}`,
+    ),
+  });
+}
+
+function protocolMismatchMessage(
+  identity: InstanceIdentity,
+  currentProtocolVersion: number,
+): string {
+  return [
+    "The local backend uses an incompatible Lorelum protocol.",
+    `CLI Backend protocol: ${currentProtocolVersion}.`,
+    `Backend: version unknown, build ${identity.buildIdentity}, Backend protocol ${identity.protocolVersion}.`,
+    "Run `lore backend stop --if-idle`; only if stopped, run `lore backend start`, then retry this command.",
+    "If deferred, leave it running; do not retry in the background or run `lore backend stop` without explicit user approval.",
+  ].join(" ");
 }
 
 /** A fetch-only client boundary; it has no runtime dependency on Engine or Elysia. */
 export function createBackendClient(options: CreateBackendClientOptions): BackendClient {
   if (options.secret.length === 0) throw new TypeError("Backend secret must not be empty");
-  if (options.buildIdentity.length === 0) throw new TypeError("Build identity must not be empty");
   const timeoutMs = options.timeoutMs ?? DEFAULT_BACKEND_SETTINGS.requestTimeoutMs;
   const startupTimeoutMs = options.startupTimeoutMs ?? DEFAULT_BACKEND_SETTINGS.startupTimeoutMs;
   const shutdownTimeoutMs = options.shutdownTimeoutMs ?? DEFAULT_BACKEND_SETTINGS.shutdownTimeoutMs;
@@ -204,6 +241,7 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
     throw new TypeError("Diagnostic level must be debug when provided.");
   }
   let expectedEncodingId: string | undefined;
+  let verifiedIdentity: InstanceIdentity | undefined;
   const baseUrl = validatedLoopbackUrl(options.baseUrl ?? BACKEND_URL);
 
   const send = async (
@@ -237,17 +275,21 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
           },
         );
       });
-      if (!response.ok) throw remoteError(body) ?? new BackendError("backend.failed");
+      if (!response.ok) {
+        throw (
+          remoteError(body, response.status, verifiedIdentity !== undefined) ??
+          new BackendError("backend.failed", {
+            cause: new Error(`Backend HTTP ${response.status} on ${path}`),
+          })
+        );
+      }
       return body;
     } finally {
       timeout.dispose();
     }
   };
 
-  const identify = async (
-    requestOptions: BackendRequestOptions = {},
-    allowCurrentBuildMismatch = false,
-  ): Promise<BackendIdentity> => {
+  const identify = async (requestOptions: BackendRequestOptions = {}): Promise<BackendIdentity> => {
     const nonce = randomBytes(32).toString("hex");
     const body = await send(
       `${BACKEND_ROUTES.identity}?nonce=${nonce}`,
@@ -255,20 +297,34 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       remaining(requestOptions),
     );
     const parsed = identitySchema.safeParse(body);
-    if (!parsed.success) throw new BackendError("backend.port-conflict");
+    if (!parsed.success) {
+      throw new BackendError("backend.port-conflict", {
+        cause: new Error(`Invalid backend identity payload: ${parsed.error.message}`),
+      });
+    }
     const { proof, ...identity } = parsed.data;
     if (!constantTimeEqual(proof, identityProof(options.secret, nonce, identity))) {
-      throw new BackendError("backend.port-conflict");
+      throw new BackendError("backend.port-conflict", {
+        cause: new Error("Backend identity HMAC proof mismatch"),
+      });
     }
     if (
       identity.instanceId !== options.identity.instanceId ||
-      identity.buildIdentity !== options.identity.buildIdentity
+      identity.buildIdentity !== options.identity.buildIdentity ||
+      identity.protocolVersion !== options.identity.protocolVersion
     )
-      throw new BackendError("backend.state-invalid");
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(
+          `Backend identity mismatch (instanceId=${identity.instanceId === options.identity.instanceId}, buildIdentity=${identity.buildIdentity === options.identity.buildIdentity}, protocolVersion=${identity.protocolVersion} vs ${options.identity.protocolVersion})`,
+        ),
+      });
     if (identity.protocolVersion !== protocolVersion)
-      throw new BackendError("backend.protocol-mismatch");
-    if (!allowCurrentBuildMismatch && identity.buildIdentity !== options.buildIdentity)
-      throw new BackendError("backend.build-mismatch");
+      throw new BackendError(
+        "backend.protocol-mismatch",
+        undefined,
+        protocolMismatchMessage(identity, protocolVersion),
+      );
+    verifiedIdentity = identity;
     return parsed.data;
   };
 
@@ -285,7 +341,6 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       deadline,
       traceId: requestTraceId,
       diagnosticLevel: requestDiagnosticLevel,
-      allowCurrentBuildMismatch = false,
     }: {
       payload?: unknown;
       method?: "GET" | "POST";
@@ -295,11 +350,10 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       deadline?: number | undefined;
       traceId?: TraceId | undefined;
       diagnosticLevel?: "debug" | undefined;
-      allowCurrentBuildMismatch?: boolean;
     } = {},
   ): Promise<T> => {
     const budget = { signal, deadline: deadline ?? Date.now() + timeout };
-    await identify(budget, allowCurrentBuildMismatch);
+    if (verifiedIdentity === undefined) await identify(budget);
     const traceId = requestTraceId ?? options.traceId;
     const diagnosticLevel = requestDiagnosticLevel ?? options.diagnosticLevel;
     const headers: Record<string, string> = {
@@ -315,7 +369,11 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
     }
     const body = await send(path, init, remaining(budget, timeout), maxResponseBytes);
     const parsed = schema.safeParse(body);
-    if (!parsed.success) throw new BackendError("backend.failed");
+    if (!parsed.success) {
+      throw new BackendError("backend.failed", {
+        cause: new Error(`Invalid backend response schema on ${path}: ${parsed.error.message}`),
+      });
+    }
     return parsed.data;
   };
   function remaining(requestOptions: BackendRequestOptions, upper = timeoutMs) {
@@ -325,21 +383,24 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
     return Math.max(1, Math.ceil(value));
   }
 
-  const control = async (
-    path: string,
-    method: "GET" | "POST" = "GET",
-    allowCurrentBuildMismatch = false,
-  ): Promise<BackendStatus> => {
+  const assertOwnedStatus = (result: BackendStatus): BackendStatus => {
+    if (
+      result.state !== "stopped" &&
+      (result.instanceId !== options.identity.instanceId ||
+        result.buildIdentity !== options.identity.buildIdentity)
+    )
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(
+          `Backend status identity mismatch (expected instanceId=${options.identity.instanceId}, got ${result.instanceId ?? "none"})`,
+        ),
+      });
+    return result;
+  };
+  const control = async (path: string, method: "GET" | "POST" = "GET"): Promise<BackendStatus> => {
     const result = await request(path, statusSchema, {
       method,
-      allowCurrentBuildMismatch,
     });
-    if (
-      result.instanceId !== options.identity.instanceId ||
-      result.buildIdentity !== options.identity.buildIdentity
-    )
-      throw new BackendError("backend.failed");
-    return result;
+    return assertOwnedStatus(result);
   };
 
   async function modelRequest(
@@ -364,7 +425,13 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
   return Object.freeze({
     identity: identify,
     status: () => control(BACKEND_ROUTES.status),
-    stop: () => control(BACKEND_ROUTES.stop, "POST", true),
+    stop: () => control(BACKEND_ROUTES.stop, "POST"),
+    async stopIfIdle() {
+      const result = await request(BACKEND_ROUTES.stop, stopResponseSchema, {
+        payload: { ifIdle: true },
+      });
+      return result.state === "deferred" ? result : assertOwnedStatus(result);
+    },
     async loadModel({ onProgress } = {}) {
       let result = await modelRequest(BACKEND_ROUTES.modelLoad, { payload: {} });
       // Explicit load admits retries; automatic admission only joins/starts a nonfailed task.
@@ -385,7 +452,8 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
           throw new EmbeddingError("embedding.preparation-expired");
         result = observed.status;
       }
-      if (result.state === "failed") throw new EmbeddingError(result.error ?? "embedding.failed");
+      if (result.state === "failed")
+        throw new EmbeddingError(result.error ?? "embedding.failed", undefined, result.resource);
       if (result.state !== "ready") throw new EmbeddingError("embedding.not-loaded");
       return result;
     },
@@ -420,18 +488,29 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
         maxResponseBytes: Math.max(MAX_RESPONSE_BYTES, 1024 * 1024),
       });
       if (result.vectors.length !== inputs.length || result.encodingId !== expectedEncodingId)
-        throw new BackendError("backend.failed");
+        throw new BackendError("backend.failed", {
+          cause: new Error(
+            `Backend embedding response mismatch: vectors=${result.vectors.length} (expected ${inputs.length}), encodingId=${result.encodingId} (expected ${expectedEncodingId})`,
+          ),
+        });
       return result;
     },
     async query(root, query, requestOptions) {
       const payload = { storageRoot: root.rootPath, query };
       if (!queryRequestSchema.safeParse(payload).success)
         throw new BackendRemoteError("usage.invalid");
+      if (query.mode !== "keyword") {
+        resolveRequestedRetrievalMethod(query.retrievalMethod);
+        resolveRequestedQueryRanking(query);
+      }
       return request(BACKEND_ROUTES.query, queryResultSchema, { payload, ...requestOptions });
     },
     async indexStatus(root, requestOptions) {
       const payload = {
         storageRoot: root.rootPath,
+        ...(requestOptions?.retrievalMethod === undefined
+          ? {}
+          : { retrievalMethod: requestOptions.retrievalMethod }),
         ...(requestOptions?.projectContext !== undefined
           ? {
               ...(requestOptions.projectContext.projectRoot === undefined
@@ -448,7 +527,11 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       };
       if (!indexStatusQuerySchema.safeParse(payload).success)
         throw new BackendError("backend.invalid-request");
+      resolveRequestedRetrievalMethod(requestOptions?.retrievalMethod);
       const search = new URLSearchParams({ storageRoot: root.rootPath });
+      if (requestOptions?.retrievalMethod !== undefined) {
+        search.set("retrievalMethod", requestOptions.retrievalMethod);
+      }
       if (requestOptions?.projectContext !== undefined) {
         if (requestOptions.projectContext.projectRoot !== undefined) {
           search.set("projectRoot", requestOptions.projectContext.projectRoot);
@@ -469,6 +552,9 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
     async buildIndex(root, requestOptions) {
       const payload = {
         storageRoot: root.rootPath,
+        ...(requestOptions?.retrievalMethod === undefined
+          ? {}
+          : { retrievalMethod: requestOptions.retrievalMethod }),
         ...(requestOptions?.projectContext !== undefined
           ? { projectContext: requestOptions.projectContext }
           : requestOptions?.cacheRoot === undefined
@@ -477,6 +563,7 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       };
       if (!indexMutationSchema.safeParse(payload).success)
         throw new BackendError("backend.invalid-request");
+      resolveRequestedRetrievalMethod(requestOptions?.retrievalMethod);
       return request(BACKEND_ROUTES.indexBuild, indexOperationSchema, {
         payload,
         ...requestOptions,
@@ -485,6 +572,9 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
     async rebuildIndex(root, requestOptions) {
       const payload = {
         storageRoot: root.rootPath,
+        ...(requestOptions?.retrievalMethod === undefined
+          ? {}
+          : { retrievalMethod: requestOptions.retrievalMethod }),
         ...(requestOptions?.projectContext !== undefined
           ? { projectContext: requestOptions.projectContext }
           : requestOptions?.cacheRoot === undefined
@@ -493,6 +583,7 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       };
       if (!indexMutationSchema.safeParse(payload).success)
         throw new BackendError("backend.invalid-request");
+      resolveRequestedRetrievalMethod(requestOptions?.retrievalMethod);
       return request(BACKEND_ROUTES.indexRebuild, indexOperationSchema, {
         payload,
         ...requestOptions,

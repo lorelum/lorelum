@@ -1,8 +1,11 @@
 import { createHash, randomUUID } from "node:crypto";
-import { noopEmitter, type LogEmitter } from "@lorelum/log";
+import { noopEmitter, withDiagnosticLevel, type LogEmitter } from "@lorelum/log";
 
 import {
   createContentAddressedSemanticServices,
+  createVectorExecution,
+  DEFAULT_VECTOR_RETRIEVAL_METHOD_ID,
+  resolveVectorRetrievalMethod,
   indexCorpusDigest,
   InvalidProjectRootError,
   ContentAddressedSemanticProgressService,
@@ -15,7 +18,9 @@ import {
   type ContentAddressedCorpus,
   type ContentAddressedSemanticProgressSeed,
   type EmbeddingPort,
-  type EmbeddingProfile,
+  type EncodingContract,
+  type VectorExecution,
+  type VectorRetrievalMethodId,
   type LocalStore,
   type QueryRequest,
   type SemanticQueryResult,
@@ -27,8 +32,10 @@ import {
 import { waitForCompletionOrDeadline } from "../../lifecycle/deadline";
 import { BackendError } from "../../protocol/errors";
 import { EmbeddingError, embeddingErrorCodes } from "../embedding/errors";
+import type { PreparationDiagnosticContext } from "../embedding/service";
 import type { ModelPreparation, ModelStatus } from "../embedding/dto";
 import type { IndexOperation, IndexOperationErrorCode, IndexStatus } from "../index/model";
+import type { QueryRanking } from "./model";
 import {
   SemanticOperationJournal,
   type SemanticOperationRecord,
@@ -37,10 +44,12 @@ import {
 export interface StoreTargetRequest {
   readonly kind: "store";
   readonly cacheRoot: string;
+  readonly retrievalMethod?: VectorRetrievalMethodId;
 }
 export interface ProjectContextTargetRequest {
   readonly kind: "project";
   readonly cacheRoot: string;
+  readonly retrievalMethod?: VectorRetrievalMethodId;
   /** CLI working directory used for Backend-side automatic layer discovery. */
   readonly startDirectory?: string;
   /** Explicit leaf supplied by --project-root, when present. */
@@ -70,13 +79,17 @@ export interface ContentAddressedSemanticPreparingResult {
   readonly context?: QueryContextSummary;
 }
 export interface ContentAddressedSemanticPartialResult extends SemanticQueryResult {
+  readonly ranking: "vector";
   readonly indexedPracticeCount: number;
   readonly totalPracticeCount: number;
   readonly operationId: string;
   readonly context?: QueryContextSummary;
 }
 export type ContentAddressedSemanticQueryResult =
-  | (SemanticQueryResult & { readonly context?: QueryContextSummary })
+  | (SemanticQueryResult & {
+      readonly ranking: QueryRanking;
+      readonly context?: QueryContextSummary;
+    })
   | ContentAddressedSemanticPartialResult
   | ContentAddressedSemanticIndexingResult
   | ContentAddressedSemanticPreparingResult;
@@ -87,10 +100,19 @@ export interface ContentAddressedSemanticRuntimePort {
     target: ContentAddressedTargetRequest,
     query: QueryRequest,
     policy: QueryPolicy,
+    diagnosticContext?: PreparationDiagnosticContext,
   ): Promise<ContentAddressedSemanticQueryResult>;
   indexStatus(root: StorageRoot, target: ContentAddressedTargetRequest): Promise<IndexStatus>;
-  build(root: StorageRoot, target: ContentAddressedTargetRequest): Promise<IndexOperation>;
-  rebuild(root: StorageRoot, target: ContentAddressedTargetRequest): Promise<IndexOperation>;
+  build(
+    root: StorageRoot,
+    target: ContentAddressedTargetRequest,
+    diagnosticContext?: PreparationDiagnosticContext,
+  ): Promise<IndexOperation>;
+  rebuild(
+    root: StorageRoot,
+    target: ContentAddressedTargetRequest,
+    diagnosticContext?: PreparationDiagnosticContext,
+  ): Promise<IndexOperation>;
   indexOperation(operationId: string): Promise<IndexOperation | undefined>;
   waitForIdle(deadline?: number): Promise<void>;
 }
@@ -102,6 +124,7 @@ export interface ContentAddressedSemanticModelPreparation {
 }
 
 interface QueryPolicy {
+  readonly ranking: QueryRanking;
   readonly maxWaitMs: number;
   readonly minCoveragePercent: number;
 }
@@ -113,6 +136,7 @@ interface SemanticTarget {
   readonly artifactId: string;
   readonly corpus: ContentAddressedCorpus;
   readonly cacheRoot: string;
+  readonly execution: VectorExecution;
   /** Store revision is only an opaque cache checkpoint, never an artifact key. */
   readonly sourceRevision?: number;
   readonly seed?: ContentAddressedSemanticProgressSeed;
@@ -124,6 +148,7 @@ interface SemanticOperation {
   readonly key: string;
   readonly target: SemanticTarget;
   readonly task: Promise<void>;
+  readonly attachPreparationDiagnostics: (context?: PreparationDiagnosticContext) => void;
 }
 
 /** Shared persistent target queue for Store-only and ProjectContext corpora. */
@@ -135,9 +160,12 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
   private readonly recovered: Promise<readonly SemanticOperationRecord[]>;
 
   constructor(
-    private readonly store: Pick<LocalStore, "readEffectivePracticeSnapshot"> &
+    private readonly store: Pick<
+      LocalStore,
+      "readEffectivePracticeSnapshot" | "readSnapshotIdentity"
+    > &
       Partial<Pick<LocalStore, "readEffectivePracticeChanges">>,
-    private readonly profile: EmbeddingProfile,
+    private readonly encoding: EncodingContract,
     private readonly documentEmbedding: EmbeddingPort,
     private readonly queryEmbedding: EmbeddingPort,
     private readonly modelPreparation: ContentAddressedSemanticModelPreparation,
@@ -163,12 +191,13 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     kind: SemanticTarget["kind"],
     sourceId: string,
     cacheScopeId: string,
+    execution: VectorExecution,
   ): string {
     return ContentAddressedSemanticRuntime.hash([
       "semantic-target-slot/v1",
       kind,
       sourceId,
-      this.profile.profileId,
+      execution.profile.profileId,
       cacheScopeId,
     ]);
   }
@@ -275,7 +304,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       cacheScopeId: target.cacheScopeId,
       artifactId: target.artifactId,
       corpusDigest: target.corpus.indexCorpusDigest,
-      profileId: this.profile.profileId,
+      profileId: target.execution.profile.profileId,
       state,
       ...(input.preparationId === undefined ? {} : { preparationId: input.preparationId }),
       ...(state !== "failed" ? {} : { error: input.error ?? "backend.failed" }),
@@ -301,12 +330,24 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     });
     if (snapshot === undefined) {
       if (request.projectRoot !== undefined) throw new InvalidProjectRootError();
-      return this.storeTarget(root, { kind: "store", cacheRoot: request.cacheRoot });
+      return this.storeTarget(root, {
+        kind: "store",
+        cacheRoot: request.cacheRoot,
+        ...(request.retrievalMethod === undefined
+          ? {}
+          : { retrievalMethod: request.retrievalMethod }),
+      });
     }
     const corpus: ContentAddressedCorpus = snapshot;
     const cacheScopeId = this.cacheScopeId(request.cacheRoot);
-    const targetSlotId = this.targetSlotId("project", snapshot.projectRootId, cacheScopeId);
-    const artifactId = contentSemanticArtifactId(corpus, this.profile.profileId);
+    const execution = this.executionFor(request);
+    const targetSlotId = this.targetSlotId(
+      "project",
+      snapshot.projectRootId,
+      cacheScopeId,
+      execution,
+    );
+    const artifactId = contentSemanticArtifactId(corpus, execution.profile.profileId);
     const seed = await this.predecessorSeed(request.cacheRoot, targetSlotId, artifactId);
     return Object.freeze({
       kind: "project",
@@ -316,6 +357,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       artifactId,
       corpus,
       cacheRoot: request.cacheRoot,
+      execution,
       ...(seed === undefined ? {} : { seed }),
       context: Object.freeze({
         state: snapshot.state,
@@ -360,8 +402,9 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       "semantic-store-source/v1",
       root.rootPath,
     ]);
-    const targetSlotId = this.targetSlotId("store", sourceId, cacheScopeId);
-    const artifactId = contentSemanticArtifactId(corpus, this.profile.profileId);
+    const execution = this.executionFor(request);
+    const targetSlotId = this.targetSlotId("store", sourceId, cacheScopeId, execution);
+    const artifactId = contentSemanticArtifactId(corpus, execution.profile.profileId);
     const deltaSeed = await this.storeDeltaSeed({
       root,
       cacheRoot: request.cacheRoot,
@@ -380,12 +423,24 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       artifactId,
       corpus,
       cacheRoot: request.cacheRoot,
+      execution,
       sourceRevision: snapshot.identity.effectiveRevision,
       ...(seed === undefined ? {} : { seed }),
-      isCurrent: async () =>
-        indexCorpusDigest((await this.store.readEffectivePracticeSnapshot(root)).practices) ===
-        corpus.indexCorpusDigest,
+      isCurrent: async () => {
+        const current = await this.store.readSnapshotIdentity(root);
+        return (
+          current.rootBinding === snapshot.identity.rootBinding &&
+          current.effectiveRevision === snapshot.identity.effectiveRevision
+        );
+      },
     });
+  }
+
+  private executionFor(request: ContentAddressedTargetRequest): VectorExecution {
+    return createVectorExecution(
+      this.encoding,
+      resolveVectorRetrievalMethod(request.retrievalMethod ?? DEFAULT_VECTOR_RETRIEVAL_METHOD_ID),
+    );
   }
 
   private async resolveTarget(
@@ -401,7 +456,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     return new ContentAddressedSemanticProgressService(
       target.corpus,
       target.cacheRoot,
-      this.profile,
+      target.execution,
       this.documentEmbedding,
       undefined,
       undefined,
@@ -419,7 +474,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     if ((status.state === "indexing" || status.state === "missing") && operationId !== undefined) {
       return Object.freeze({
         state: "indexing",
-        profileId: this.profile.profileId,
+        profileId: target.execution.profile.profileId,
         operationId,
         indexedPracticeCount:
           status.state === "indexing"
@@ -432,24 +487,35 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       });
     }
     if (status.state === "missing")
-      return Object.freeze({ state: "missing", profileId: this.profile.profileId });
+      return Object.freeze({ state: "missing", profileId: target.execution.profile.profileId });
     if (status.state === "indexing")
-      return Object.freeze({ state: "stale", profileId: this.profile.profileId });
+      return Object.freeze({ state: "stale", profileId: target.execution.profile.profileId });
     return Object.freeze({
       state: status.state,
-      profileId: this.profile.profileId,
+      profileId: target.execution.profile.profileId,
       ...(status.state === "ready" ? { vectorCount: status.indexedPracticeCount } : {}),
     });
   }
 
-  private async start(target: SemanticTarget, force = false): Promise<SemanticOperation> {
+  private async start(
+    target: SemanticTarget,
+    force = false,
+    diagnosticContext?: PreparationDiagnosticContext,
+  ): Promise<SemanticOperation> {
     const key = this.operationKey(target);
     this.desiredTargetBySlot.set(target.targetSlotId, key);
     const live = this.operations.get(key);
-    if (live !== undefined) return live;
+    if (live !== undefined) {
+      live.attachPreparationDiagnostics(diagnosticContext);
+      return live;
+    }
     const pending = this.starting.get(key);
-    if (pending !== undefined) return pending;
-    const work = this.startNew(target, force, key);
+    if (pending !== undefined) {
+      const operation = await pending;
+      operation.attachPreparationDiagnostics(diagnosticContext);
+      return operation;
+    }
+    const work = this.startNew(target, force, key, diagnosticContext);
     this.starting.set(key, work);
     try {
       return await work;
@@ -462,16 +528,41 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     target: SemanticTarget,
     force: boolean,
     key: string,
+    diagnosticContext?: PreparationDiagnosticContext,
   ): Promise<SemanticOperation> {
     await this.recovered;
     const active = this.operations.get(key);
-    if (active !== undefined) return active;
+    if (active !== undefined) {
+      active.attachPreparationDiagnostics(diagnosticContext);
+      return active;
+    }
     const previous = await this.journal?.latestForSlot(target.targetSlotId);
     const recovered = await this.journal?.findByTarget(target.artifactId, target.cacheScopeId);
     const reuse = force !== true && recovered !== undefined && isPending(recovered.state);
     const operationId = reuse ? recovered.operationId : randomUUID();
     const createdAt = reuse ? recovered.createdAt : new Date().toISOString();
     const attempts = reuse ? recovered.attempts : 0;
+    let preparationId: string | undefined;
+    const preparationObservers: PreparationDiagnosticContext[] = [];
+    const recordPreparationAcceptance = (context: PreparationDiagnosticContext) => {
+      withDiagnosticLevel(this.diagnostics, context.diagnosticLevel).emit({
+        level: "info",
+        component: "backend",
+        event: "trace.preparation.accepted",
+        traceId: context.traceId,
+        requestId: context.requestId ?? randomUUID(),
+        preparationId,
+        operationId,
+      });
+    };
+    // Joining callers must be linked before shared preparation can fail, including
+    // when a normal request created the operation before a debug caller arrived.
+    const attachPreparationDiagnostics = (context?: PreparationDiagnosticContext) => {
+      if (context?.traceId === undefined) return;
+      if (preparationId === undefined) preparationObservers.push(context);
+      else recordPreparationAcceptance(context);
+    };
+    attachPreparationDiagnostics(diagnosticContext);
     if (
       previous !== undefined &&
       previous.operationId !== operationId &&
@@ -503,7 +594,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       const tracked = new ContentAddressedSemanticProgressService(
         target.corpus,
         target.cacheRoot,
-        this.profile,
+        target.execution,
         this.documentEmbedding,
         desired,
         async (status) => {
@@ -540,6 +631,9 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
         if (!(error instanceof EmbeddingError) || error.code !== "embedding.not-loaded")
           throw error;
         const preparation = this.modelPreparation.beginModelPreparation();
+        preparationId = preparation.preparationId;
+        for (const context of preparationObservers) recordPreparationAcceptance(context);
+        preparationObservers.length = 0;
         await this.record(target, operationId, "preparing", {
           preparationId: preparation.preparationId,
           indexedPracticeCount: (await tracked.status()).indexedPracticeCount,
@@ -575,8 +669,9 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       })
       .catch(async (error: unknown) => {
         const status = await progress.status().catch(() => ({ indexedPracticeCount: 0 }));
+        const failureCode = publicFailureCode(error);
         await this.record(target, operationId, "failed", {
-          error: publicFailureCode(error),
+          error: failureCode,
           indexedPracticeCount: status.indexedPracticeCount,
           totalPracticeCount: target.corpus.practices.length,
           attempts: attempts + 1,
@@ -589,12 +684,19 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
           event: "backend.operation.failed",
           operationId,
           count: status.indexedPracticeCount,
-          code: error instanceof EmbeddingError ? error.code : "backend.failed",
+          code: failureCode,
+          error,
         });
         throw error;
       });
     this.queue = task.catch(() => undefined);
-    const operation = Object.freeze({ operationId, key, target, task });
+    const operation = Object.freeze({
+      operationId,
+      key,
+      target,
+      task,
+      attachPreparationDiagnostics,
+    });
     this.operations.set(key, operation);
     void task
       .finally(async () => {
@@ -613,36 +715,42 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     target: SemanticTarget,
     query: QueryRequest,
     policy: QueryPolicy,
+    diagnosticContext?: PreparationDiagnosticContext,
   ): Promise<ContentAddressedSemanticQueryResult> {
     const progress = this.progress(target);
-    const complete = async (): Promise<SemanticQueryResult> => {
+    const complete = async () => {
       const paths = contentSemanticIndexPaths(
         target.cacheRoot,
         target.corpus,
-        this.profile.profileId,
+        target.execution.profile.profileId,
       );
       return withContentArtifactLease(paths.directory, async () => {
         const services = createContentAddressedSemanticServices(
           target.corpus,
           target.cacheRoot,
-          this.profile,
+          target.execution,
           this.queryEmbedding,
+          policy.ranking,
+          target.targetSlotId,
         );
-        return services.query.query(services.root, query);
+        const result = await services.query.query(services.root, query);
+        return Object.freeze({
+          ...result,
+          ranking: policy.ranking,
+          ...(target.corpus.practices.length === 0 ? { emptyReason: "corpus-empty" as const } : {}),
+        });
       });
     };
     if ((await progress.status()).state === "ready")
       return this.withContext(target, await complete());
     const previousFailure = await this.unrecoveredEmbeddingFailure(target);
     if (previousFailure !== undefined) throwIndexOperationFailure(previousFailure);
-    const operation = await this.start(target);
+    const operation = await this.start(target, false, diagnosticContext);
     if (policy.maxWaitMs > 0) {
       await waitForCompletionOrDeadline(
         operation.task.catch(() => undefined),
         Date.now() + policy.maxWaitMs,
       );
-      if ((await progress.status()).state === "ready")
-        return this.withContext(target, await complete());
     }
     const pending = async (): Promise<ContentAddressedSemanticQueryResult> => {
       const observed = await this.indexOperation(operation.operationId);
@@ -653,6 +761,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
           preparationId: observed.preparationId,
         });
       const status = await progress.status();
+      if (status.state === "ready") return this.withContext(target, await complete());
       return this.withContext(target, {
         state: "indexing",
         operationId: operation.operationId,
@@ -661,10 +770,12 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       });
     };
     const available = await progress.status();
+    if (available.state === "ready") return this.withContext(target, await complete());
     // Do not spend the single local model slot on a query embedding when the
     // caller cannot accept the resulting partial coverage anyway. This keeps
     // strict queries observational while a document batch continues indexing.
     if (
+      policy.minCoveragePercent === 100 ||
       available.state !== "indexing" ||
       available.indexedPracticeCount === 0 ||
       available.indexedPracticeCount * 100 <
@@ -690,6 +801,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     ) {
       return this.withContext(target, {
         ...partial.result,
+        ranking: "vector",
         indexedPracticeCount: partial.indexedPracticeCount,
         totalPracticeCount: partial.totalPracticeCount,
         operationId: operation.operationId,
@@ -728,14 +840,15 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     resolve: () => Promise<SemanticTarget>,
     query: QueryRequest,
     policy: QueryPolicy,
+    diagnosticContext?: PreparationDiagnosticContext,
     attempts = 0,
   ): Promise<ContentAddressedSemanticQueryResult> {
     const target = await resolve();
-    const result = await this.queryTarget(target, query, policy);
+    const result = await this.queryTarget(target, query, policy, diagnosticContext);
     if (await target.isCurrent()) return result;
-    if (attempts === 0) return this.queryCurrent(resolve, query, policy, 1);
+    if (attempts === 0) return this.queryCurrent(resolve, query, policy, diagnosticContext, 1);
     const latest = await resolve();
-    const operation = await this.start(latest);
+    const operation = await this.start(latest, false, diagnosticContext);
     const status = await this.progress(latest).status();
     return this.withContext(latest, {
       state: "indexing",
@@ -750,15 +863,25 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     target: ContentAddressedTargetRequest,
     query: QueryRequest,
     policy: QueryPolicy,
+    diagnosticContext?: PreparationDiagnosticContext,
   ): Promise<ContentAddressedSemanticQueryResult> {
-    return this.queryCurrent(() => this.resolveTarget(root, target), query, policy);
+    return this.queryCurrent(
+      () => this.resolveTarget(root, target),
+      query,
+      policy,
+      diagnosticContext,
+    );
   }
 
-  private async buildTarget(target: SemanticTarget, force: boolean): Promise<IndexOperation> {
+  private async buildTarget(
+    target: SemanticTarget,
+    force: boolean,
+    diagnosticContext?: PreparationDiagnosticContext,
+  ): Promise<IndexOperation> {
     const status = await this.indexStatusForTarget(target);
     if (!force && status.state === "ready")
       return Object.freeze({ operationId: randomUUID(), state: "ready", index: status });
-    const operation = await this.start(target, force);
+    const operation = await this.start(target, force, diagnosticContext);
     const record = await this.journal?.findById(operation.operationId);
     return this.toIndexOperation(
       record ?? this.fallbackRecord(operation, "queued", 0, target.corpus.practices.length),
@@ -770,11 +893,19 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
   ): Promise<IndexStatus> {
     return this.indexStatusForTarget(await this.resolveTarget(root, target));
   }
-  async build(root: StorageRoot, target: ContentAddressedTargetRequest): Promise<IndexOperation> {
-    return this.buildTarget(await this.resolveTarget(root, target), false);
+  async build(
+    root: StorageRoot,
+    target: ContentAddressedTargetRequest,
+    diagnosticContext?: PreparationDiagnosticContext,
+  ): Promise<IndexOperation> {
+    return this.buildTarget(await this.resolveTarget(root, target), false, diagnosticContext);
   }
-  async rebuild(root: StorageRoot, target: ContentAddressedTargetRequest): Promise<IndexOperation> {
-    return this.buildTarget(await this.resolveTarget(root, target), true);
+  async rebuild(
+    root: StorageRoot,
+    target: ContentAddressedTargetRequest,
+    diagnosticContext?: PreparationDiagnosticContext,
+  ): Promise<IndexOperation> {
+    return this.buildTarget(await this.resolveTarget(root, target), true, diagnosticContext);
   }
 
   async indexOperation(operationId: string): Promise<IndexOperation | undefined> {
@@ -813,7 +944,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       cacheScopeId: operation.target.cacheScopeId,
       artifactId: operation.target.artifactId,
       corpusDigest: operation.target.corpus.indexCorpusDigest,
-      profileId: this.profile.profileId,
+      profileId: operation.target.execution.profile.profileId,
       state,
       indexedPracticeCount,
       totalPracticeCount,

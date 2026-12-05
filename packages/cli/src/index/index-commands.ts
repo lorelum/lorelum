@@ -1,3 +1,5 @@
+import type { ConfigReader } from "@lorelum/config";
+import { backendCliError } from "../backend/error";
 import type { BackendClient } from "@lorelum/backend/client";
 import type { IndexRuntimeClient } from "@lorelum/backend/coordination";
 import {
@@ -21,6 +23,7 @@ import {
   backendProjectTargetOptions,
   resolveProjectInvocationOptions,
 } from "../project-context/service";
+import { loadSemanticRetrievalSettings, type SemanticRetrievalSettings } from "../query/settings";
 
 export interface IndexCommandServices {
   /** Read-only status keeps its existing non-starting Backend path. */
@@ -28,6 +31,7 @@ export interface IndexCommandServices {
   /** Build/rebuild observe Backend-owned execution without waiting for model downloads. */
   readonly createRuntimeClient: (traceId?: TraceId, debug?: boolean) => Promise<IndexRuntimeClient>;
   readonly storageRoot: StorageRoot;
+  readonly loadSemanticSettings?: (readConfig?: ConfigReader) => Promise<SemanticRetrievalSettings>;
 }
 
 const indexStatusResultSchema: JsonSchema = {
@@ -132,9 +136,17 @@ function toOperation(value: IndexOperation): JsonValue {
     ) {
       throw storeCliError(value.error as (typeof indexOperationStoreErrorCodes)[number]);
     }
-    throw new BackendError("backend.failed");
+    throw new BackendError("backend.failed", {
+      cause: new Error(
+        `Index operation ${value.operationId} failed with error "${value.error ?? "unknown"}"`,
+      ),
+    });
   }
-  if (value.index === undefined) throw new BackendError("backend.failed");
+  if (value.index === undefined) {
+    throw new BackendError("backend.failed", {
+      cause: new Error(`Index operation ${value.operationId} completed without index status`),
+    });
+  }
   return { operationId: value.operationId, state: value.state, index: toStatus(value.index) };
 }
 
@@ -153,11 +165,13 @@ function command(
     resultSchema: isStatus ? indexStatusResultSchema : indexOperationResultSchema,
     errorCodes: [
       ...frameworkErrorCodes,
+      "query.config-invalid",
       ...backendErrorCodes,
       ...embeddingErrorCodes,
       ...indexOperationStoreErrorCodes,
     ],
     exitCodes: [0, 2],
+    ...(isOperation ? {} : { usesStoreRoot: true as const }),
     async handler(invocation) {
       try {
         const root = resolveInvocationStorageRoot(
@@ -165,7 +179,14 @@ function command(
           services.storageRoot,
         );
         const projectOptions = resolveProjectInvocationOptions(invocation.options);
-        const indexOptions = isOperation ? undefined : backendProjectTargetOptions(projectOptions);
+        const indexOptions = isOperation
+          ? undefined
+          : {
+              ...backendProjectTargetOptions(projectOptions),
+              ...(await (services.loadSemanticSettings === undefined
+                ? loadSemanticRetrievalSettings({}, invocation.readConfig)
+                : services.loadSemanticSettings(invocation.readConfig))),
+            };
         if (isStatus || isOperation) {
           const client = await services.createClient(
             invocation.traceId,
@@ -192,14 +213,14 @@ function command(
         };
       } catch (error) {
         if (error instanceof BackendError || error instanceof EmbeddingError)
-          throw new CliError(error.code, error.message);
+          throw await backendCliError(error);
         if (
           error instanceof BackendRemoteError &&
           indexOperationStoreErrorCodes.includes(
             error.code as (typeof indexOperationStoreErrorCodes)[number],
           )
         ) {
-          throw storeCliError(error.code as (typeof indexOperationStoreErrorCodes)[number]);
+          throw storeCliError(error.code as (typeof indexOperationStoreErrorCodes)[number], error);
         }
         throw error;
       }
@@ -207,12 +228,17 @@ function command(
   };
 }
 
-function storeCliError(code: (typeof indexOperationStoreErrorCodes)[number]): CliError {
+function storeCliError(
+  code: (typeof indexOperationStoreErrorCodes)[number],
+  cause?: unknown,
+): CliError {
   return new CliError(
     code,
     code === "store.busy"
       ? "The local Pack store is busy."
       : "The local Pack store requires recovery.",
+    undefined,
+    cause === undefined ? undefined : { cause },
   );
 }
 

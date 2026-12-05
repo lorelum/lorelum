@@ -1,47 +1,81 @@
 # Skill guidance fixtures
 
-Use these scenarios to review the observable behavior of Lorelum's generic and Codex Skills. They validate the public retrieval contract without requiring the two host-specific Skill documents to use identical wording.
+Use these scenarios to review the observable behavior of Lorelum's generated portable and host Skills. Shared guidance is maintained under `scripts/skill-guidance/content/`; only native metadata and proven host-specific behavior belong in `scripts/skill-guidance/profiles.ts`. Regenerate with `bun run skills:generate` and check with `bun run skills:check` before reviewing the installation artifacts. Exact generated-content checks prove distribution consistency, not successful native discovery or Agent behavior.
 
 [Agent integration](../../openspec/specs/agent-integration/spec.md) owns the host retrieval flow. [Retrieval query](../../openspec/specs/retrieval-query/spec.md), [local model runtime](../../openspec/specs/local-model-runtime/spec.md), and [semantic index](../../openspec/specs/semantic-index/spec.md) own the CLI readiness and recovery states exercised below.
 
-## Generic Skill: Catalog already in context
+## Known exact Practice ID (Catalog entry, read hint, or user input)
 
-**Given:** the current task context already contains a usable `lore pack list --details` result.
+**Given:** the visible Pack Catalog advertises an entry Practice ID for the current task (or a read-Practice hint / user message provides an applicable exact ID).
 
-**When:** the Agent reaches a material design decision where installed guidance may help.
+**When:** the Agent starts that task or reaches the relevant step.
 
-**Expected:** reuse the Catalog without another list, issue one targeted natural-language semantic query, then read each Practice it will use with `lore get <practice-id>`.
+**Expected:** read the Practice directly with `lore get <practice-id>` without running `lore query` or `lore pack list --details` first. If the ID is unavailable, continue with task evidence and query only for specific open questions. Do not load an entry Practice whose trigger does not match the current task.
 
-## Generic Skill: Catalog absent
+## `/lore`: unrelated Catalog entry
 
-**Given:** a new engineering task has no Pack Catalog in its context.
+**Given:** a Cursor, WorkBuddy, or ZCode user asks `/lore` about React state management and the only exact entry ID in the Catalog is for backend code review.
 
-**When:** the Agent begins the task.
+**Expected:** issue a targeted query about React state management; do not `get` the backend review entry. When the user instead supplies an applicable exact ID, read it directly without a query first.
 
-**Expected:** run `lore pack list --details` once, retain that Catalog for the task, and do not list again before ordinary edits, commands, or replies.
+## Generic Skill: Catalog absent vs already in context
 
-## Codex Skill: Hook-injected Catalog
+**Given:** a new engineering task uses the portable Skill without Hook injection.
 
-**Given:** SessionStart injected an Installed Pack Catalog that includes each listed Pack's `packRoot` but no resource list or Practice body.
+**When:** the Agent needs Pack discovery for a material decision with no usable Catalog in context.
 
-**When:** the Agent reaches a material decision.
+**Expected:** run `lore pack list --details` once and reuse that Catalog; do not list merely because a task started or when only reading a known exact Practice ID. If a usable Catalog is already in context, reuse it without another list.
 
-**Expected:** reuse the injected Catalog, including a Pack root when that Pack context is already clear; do not rerun `lore pack list --details`, issue a targeted natural-language semantic query, then read any Practice it will use in full. For a resource link on a selected Practice, preserve the matching source root rather than silently choosing another Catalog entry.
+## Hook-injected hosts (Claude Code, Codex, WorkBuddy, ZCode)
 
-## Semantic preparation
+**Given:** SessionStart injected an Installed Pack Catalog with Pack names and routing hints, but no resource locators.
 
-**Given:** the initial semantic query returns `data.state: "preparing"`.
+**When:** the Agent handles a matching task or material engineering decision.
 
-**Expected:** do not treat this as an empty result and do not switch to keyword mode. Read the relevant recovery reference only now, follow the preparation path, then retry the same semantic query.
+**Expected:** reuse the Catalog without another `lore pack list --details`, then either `lore get <practice-id>` directly when an exact ID applies or run a targeted natural-language `lore query` and `lore get` any Practice before applying it. For a `resource:` link, resolve against the matching Store source's `packRoot` from `lore get`. On WorkBuddy and ZCode, `/lore` follows the same get-first/query order.
+
+## Cursor Skill: Asynchronous `sessionStart` Catalog
+
+**Given:** Cursor's `sessionStart` Hook is asynchronous and may not be visible before the first turn.
+
+**When:** the Agent needs guidance discovery.
+
+**Expected:** reuse the injected Catalog when visible; if no Catalog is visible yet and Pack discovery is needed, run `lore pack list --details` once and reuse it. `/lore` follows the same rule.
+
+## omp and Antigravity (`agy`) Skills: Subagent Catalog, read hints, and omp todo reminders
+
+**Given:** Main receives a Pack Catalog; subagents (omp task/eval children and Antigravity subagents) receive bounded originating-Main read-Practice hints by default (`agent.subagentPackCatalog: false`).
+
+**Expected:** reuse any usable Catalog without another list. Do not list Packs merely because a subagent has no Catalog; independent Pack discovery is allowed only when the subagent's own assigned task needs it. Read any hint in full with `lore get` before applying it. In omp, record deferred lookups on a todo step as `[query: ...]` / `[get: ...]`, execute as a standalone foreground Bash command with `--todo P1`, or cancel with `lore reminder dismiss P2`.
+
+## Semantic preparation and runtime recovery
+
+**Given:** a semantic `lore query` returns `state: "preparing"`/`"indexing"`, or a Lorelum command fails in a way that blocks the task.
+
+**Expected:** do not preflight status before the first query or fall back to `--mode keyword`. Read the recovery reference on demand and inspect the original trace first if the failure carries one. For a Backend mismatch, use guarded stop and respect `deferred`. For `embedding.native-resource-invalid`, follow the reinstall instruction rather than retrying model load.
+
+**After a Backend restart:** when `lore index operation` for the original project query reports `waiting-for-source`, rerun the original query from the same project context to resume indexing. Do not keep polling the detached operation. If polling returns a terminal error, stop and follow that error instead.
+
+## Non-blocking Lorelum feedback
+
+**Given:** an optional Lorelum lookup surfaces a guidance gap (without a `traceId`) or a non-blocking Lorelum failure (with a `traceId`), while the main task can continue and the user did not ask for diagnosis.
+
+**Expected:** finish the task without reading logs or retrying for diagnosis, and do not read the recovery reference early. At completion or a safe stopping point, briefly explain the visible facts at most once; offer a local feedback draft only when an original `traceId` is available. Read the recovery reference's draft section only if the user agrees, and never create a draft without agreement or send anything without separate authorization.
 
 ## Explicit keyword lookup
 
 **Given:** the user explicitly requests offline lexical lookup or semantic-runtime diagnosis.
 
-**Expected:** use `lore query "idempotency key database uniqueness safe retry" --mode keyword`, identify the result as keyword retrieval, and do not present it as semantic retrieval.
+**Expected:** use `lore query "<concise terms>" --mode keyword` and identify the result as keyword retrieval.
+
+## Long-task Backend lease
+
+**Given:** a multi-step task needs an already-running Lorelum Backend to stay available between calls.
+
+**Expected:** consult `references/semantic-query-recovery.md` and use `lore backend lease acquire`, `renew`, and `release`. A single query does not need a lease.
 
 ## Unrelated low-risk work
 
-**Given:** the Agent makes an ordinary low-risk edit or response without a material engineering decision.
+**Given:** the Agent makes an ordinary low-risk edit or response without a material engineering decision or matching Catalog entry.
 
-**Expected:** do not run a query merely because Lorelum is available.
+**Expected:** do not run `lore pack list --details`, `lore query`, or `lore get` merely because Lorelum is available.

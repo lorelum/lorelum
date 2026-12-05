@@ -1,68 +1,81 @@
 ---
 title: 接入 Agent
-description: 为编码 Agent 接入 Lorelum，并在新任务中开始使用。
+description: 将 Lorelum 接入你的编码 Agent，并对比各宿主支持的能力。
 icon: Bot
 ---
 
-Lorelum 帮助编码 Agent 在工作过程中找到相关的工程指导。请先完成[快速开始](./quickstart)，确保运行 Agent 的环境已经有 `lore` 命令和至少一个 Pack。
+先完成[快速开始](./quickstart)，确保 Agent 所在的命令行环境能运行 `lore` 且至少安装了一个 Pack。
 
 ## 选择你的 Agent
 
-| Agent | 推荐接入方式 |
+| Agent | 接入方式 |
 | --- | --- |
-| Codex | 安装 [Lorelum Plugin](./codex)。 |
-| WorkBuddy | 安装 [Lorelum Plugin](./workbuddy)。 |
-| ZCode | 安装 [Lorelum Plugin](./zcode)。 |
-| Claude Code | 将 Lorelum Skill 放入项目或个人 Skills 目录。 |
-| Cursor | 安装 [Lorelum Plugin](./cursor)。 |
-| 其他能执行命令的 Agent | 使用宿主支持的 Skill 机制或项目指令。 |
+| Codex | [Codex Plugin](./codex) |
+| Oh-My-Pi | [Oh-My-Pi Plugin](./omp)（命令行简称 `omp`；如需 todo 提醒，请[检查 CLI 版本](#oh-my-pi-todo-提醒所需的-cli)） |
+| Antigravity | [Antigravity Plugin](./agy)（命令行简称 `agy`） |
+| Claude Code | [Claude Code Plugin](./claude) |
+| Cursor | [Cursor Plugin](./cursor) |
+| WorkBuddy | [WorkBuddy Plugin](./workbuddy) |
+| ZCode | [ZCode Plugin](./zcode) |
+| 其他能执行命令的 Agent | 安装通用 Skill（`skills/lorelum/`）或将检索规则写入项目指令 |
 
-## 安装 Skill
+## 宿主功能对比
 
-Claude Code 的项目级安装：
+所有官方 Plugin 共用同一套 Lorelum Skill、`lore get` 和 `lore query`，但各宿主暴露的生命周期能力不同：
 
-```sh
-mkdir -p .claude/skills/lorelum
-curl -fsSL https://raw.githubusercontent.com/lorelum/lorelum/main/skills/lorelum/SKILL.md \
-  -o .claude/skills/lorelum/SKILL.md
-```
+**图例：** ✓ 完整支持 · △ 部分支持或需显式开启 · ✗ 宿主未提供对应入口。
 
-Claude Code 的个人级安装使用同一文件，路径为
-`~/.claude/skills/lorelum/SKILL.md`。
+<div className="[&_table]:min-w-3xl [&_th:first-child]:w-64 [&_td:first-child]:min-w-64">
 
-Cursor 请安装 [Lorelum Plugin](./cursor)，而不是文件式 Skill。
+| 功能 | [Codex](./codex) | [Oh-My-Pi](./omp) | [Antigravity](./agy) | [Claude Code](./claude) | [Cursor](./cursor) | [WorkBuddy](./workbuddy) | [ZCode](./zcode) |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| Skill 与 CLI `get` / `query` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 主会话自动注入 Pack Catalog | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ |
+| 将成功 `lore get` 关联到会话 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 向新子 Agent 提供已读候选 | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| 向子 Agent 提供 Pack Catalog（可选） | ✗ | △ | △ | ✗ | ✗ | ✗ | ✗ |
+| compact 后刷新主会话已读候选 | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
 
-## 其他 Agent
+</div>
 
-能够执行命令的 Agent 可以调用同一套 CLI。按宿主支持的方式安装 Skill；若宿主使用项目指令，则将 Skill 的检索指导放入对应指令文件。
-
-核心行为是：用 `lore query` 描述任务和当前判断，用 `lore get` 读取相关结果，再按适用条件应用指导。Agent 直接阅读默认 text，而不解析其排版。取回的 Practice 包含 `resource:` link 时，已安装 Skill 会说明如何用显示出的可变 current `packRoot` 解析它、按需读取 reference、复制 asset 后编辑，以及只在当前任务授权下显式运行 script。只有结果异常、需要排查或核对 protocol 细节时才使用 `--json`。完整执行约定见 [Agent 使用说明](./agents)。
-
-## 第一次使用
-
-启动一个新任务，告诉 Agent：
-
-```text
-请在确定这个任务的计划前，用 Lorelum 查找相关的工程指导。
-```
-
-当设计、实现、验证或恢复需要工程判断时，Agent 会使用已安装的指导。
+- **Cursor Catalog（`△`）**：Cursor 的启动 Hook 异步执行，首轮可能尚不可见；看不到 Catalog 且需要发现 Pack 时，Skill 会自动列一次本地 Pack（已知精确 ID 直读时会跳过）。
+- **子 Agent Pack Catalog（`△`）**：在 Oh-My-Pi 和 Antigravity 中，子 Agent 默认只收主会话的已读候选、不收 Pack Catalog。如需同时注入目录元数据，在[配置](./configuration#子-agent-pack-目录)中设 `agent.subagentPackCatalog: true`。
+- **Oh-My-Pi todo 提醒**：在 Oh-My-Pi 中可在 todo 步骤写 `[query: 具体问题]` 或 `[get: 精确.practice.id]`，用独立的 Bash 命令 `lore query "..." --todo P1` / `lore get <id> --todo P2` 执行，不再适用时运行 `lore reminder dismiss P2`。
 
 ## 会话中的已读候选
 
-Lorelum 可以为 Agent 对话保留一份简短的已读 Practice 候选列表。`lore get` 成功、本机 Backend 已在运行，且宿主集成能将读取关联到会话时，CLI 才报告这次读取。宿主可以向命令传递会话身份，也可以使用受支持的活动窗口后备。列表由 Backend 存在 `~/.lorelum/sessions/<宿主>/<会话 ID>/practice-reads.jsonl`；重启 Backend 或删除原 worktree 不会清除记录。读取失败或无法关联会话就不记，不改变 `get` 的结果。
+本地 Backend 运行中且宿主传递了会话身份时，成功的 `lore get` 会把精简元数据记入 `~/.lorelum/sessions/<宿主>/<会话 ID>/practice-reads.jsonl`。
 
-接入了子 Agent 启动 Hook 的宿主可以把候选 ID、标题和适用条件传给新子 Agent，由它决定是否自行 `lore get`，不会自动注入正文。列表可能不完整，只说明某个 Practice 被读过，不代表主 Agent 已采纳；它不是任务日志或权限依据。这项能力属于 Agent 集成的共用层；各宿主 Plugin 分别说明支持哪些 Hook。
+- 受支持的宿主会把这些候选（仅含 ID、标题和适用时机）透传给新子 Agent，或在 compact 后恢复给主会话。
+- 候选只是历史提示，不包含正文也不代表已采纳；需要时 Agent 仍会调用 `lore get <practice-id>` 读全文。
+- 没有候选或 Backend 未运行不会阻塞任务，也不影响 `lore get` 本身。
+- 哪些 shell 命令注入会话身份由共用的 [`agent.shellSessionInjection`](./configuration#agent-shell-会话身份) 控制（默认 `lore-only`）。
 
-支持在 shell 命令中传递会话身份的宿主共用[注入范围配置](./configuration#agent-shell-会话身份)；各宿主指南说明对应的 Hook 行为。
+### 为什么命令前会出现环境变量赋值
 
-## 没有生效怎么办
+在支持 shell 会话关联的宿主（Codex、Oh-My-Pi、Antigravity、Claude Code、Cursor、WorkBuddy、ZCode）中，当命令命中 [`agent.shellSessionInjection`](./configuration#agent-shell-会话身份)（默认 `lore-only`）时，Plugin 的前置 Hook 会在命令前加上 `LORELUM_HOST_KEY=<宿主>` 与 `LORELUM_HOST_SESSION_ID=<会话 ID>`（macOS/Linux 与 Git Bash 使用 `export`，受支持的 Windows PowerShell 使用 `$env:`，Oh-My-Pi 外部 shell 可用 `agent.omp.shell` 覆盖）。
 
-1. 在 Agent 实际运行命令的环境中确认 `lore --version` 可用。
-2. 确认 Skill 或 Plugin 已安装并启用。
-3. 安装或更新 Plugin 后，启动一个新任务。
-4. 如果 Lorelum 可以启动但无法检索指导，查看[故障排查](./troubleshooting)。
+- 这两个变量只是用来把成功的 `lore get` 关联到当前对话的标识，**不是凭据**。
+- 该改写不会改变或绕过宿主原有的权限审批与沙箱策略（部分宿主如 Antigravity 会在改写发生时显示一行透明提示）。
+- 停用前置 Hook 或设为跳过会停止记录会话已读候选，不影响 `lore get`、`lore query` 或 Pack Catalog（Oh-My-Pi 的前置处理还负责 `--todo` 待查提醒与 `lore reminder dismiss`）。
 
-## 更新
+## 其他 Agent
 
-文件安装的 Skill 直接用最新版 `SKILL.md` 替换即可。Codex、WorkBuddy、ZCode 和 Cursor 用户在宿主应用中更新 Plugin；具体步骤见各自的安装页。
+没有专用 Plugin 的命令型 Agent，可直接安装通用 Skill（`skills/lorelum/SKILL.md` 及 `references/semantic-query-recovery.md`），或把 [Agent 自动配置参考](./agents) 交给它。
+
+## 开始使用
+
+装好 Plugin 后新开一个会话，直接发起真实任务即可：
+
+```text
+在确定这个改动的设计或评审结论前，先用 Lorelum 查找相关 Practice。
+```
+
+## 更新与快速排查
+
+- **更新**：Plugin 通过各自宿主的插件管理器更新（见对应宿主页）；文件版 Skill 直接替换 `SKILL.md` 与 `references/semantic-query-recovery.md`。
+- **没生效？** 依次检查：(1) Agent 终端里 `lore --version` 可用；(2) Plugin / Skill 已启用；(3) 安装或更新后开启了新会话。模型或检索报错见[故障排查](./troubleshooting)。
+
+### Oh-My-Pi todo 提醒所需的 CLI
+
+Oh-My-Pi 的 todo 提醒需要高于 `0.1.0-alpha.7`、包含 `--todo` 与 `lore reminder dismiss` 的 CLI 版本（旧版仍可正常用普通 `lore query`/`get`）。若 CLI 是由官方安装脚本装在默认路径，可运行 `lore update --channel prerelease` 与 `lore update --channel prerelease --apply`（否则从 [GitHub Releases](https://github.com/lorelum/lorelum/releases) 下载新版重装），再重启 Oh-My-Pi。

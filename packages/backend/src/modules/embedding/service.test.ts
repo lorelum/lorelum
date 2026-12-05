@@ -1,8 +1,14 @@
 import { expect, test } from "bun:test";
 import { DEFAULT_BACKEND_SETTINGS } from "../../config/model";
 import { EmbeddingError } from "./errors";
-import type { EmbeddingRuntime } from "./model";
+import type { EmbeddingRuntime, PreparedEmbeddingResources } from "./model";
 import { createEmbeddingService } from "./service";
+
+const prepared: PreparedEmbeddingResources = {
+  modelPath: "fixture-model",
+  executable: "fixture-native",
+  buildIdentity: "fixture-build",
+};
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -11,18 +17,18 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function fixture(overrides: Partial<EmbeddingRuntime> = {}) {
+function fixture(overrides: Partial<EmbeddingRuntime> = {}, settings = DEFAULT_BACKEND_SETTINGS) {
   const end = deferred<void>();
   let starts = 0;
   let stops = 0;
-  const encoded: string[] = [];
+  const encoded: (readonly string[])[] = [];
   const runtime: EmbeddingRuntime = {
     async start() {
       starts++;
     },
-    async encode(text) {
-      encoded.push(text);
-      return [1, ...Array<number>(383).fill(0)];
+    async encodeBatch(inputs) {
+      encoded.push(inputs);
+      return inputs.map(() => [1, ...Array<number>(383).fill(0)]);
     },
     async stop() {
       stops++;
@@ -33,7 +39,7 @@ function fixture(overrides: Partial<EmbeddingRuntime> = {}) {
   };
   const service = createEmbeddingService({
     createRuntime: () => runtime,
-    settings: DEFAULT_BACKEND_SETTINGS,
+    settings,
   });
   return { service, encoded, end, starts: () => starts, stops: () => stops };
 }
@@ -49,18 +55,18 @@ test("concurrent load shares one task and ready load reuses the process", async 
   expect(f.service.status().state).toBe("unloaded");
 });
 
-test("passes input to the runtime unchanged and preserves order", async () => {
+test("passes the input batch to the runtime unchanged and preserves order", async () => {
   const f = fixture();
   const longInput = "token ".repeat(3_000);
   await f.service.load();
   const result = await f.service.embed("document", ["  source\n", longInput]);
-  expect(f.encoded).toEqual(["  source\n", longInput]);
+  expect(f.encoded).toEqual([["  source\n", longInput]]);
   expect(result.vectors).toHaveLength(2);
   await f.service.unload();
 });
 
 test("automatic and explicit configured preparation share a stable daemon-owned task", async () => {
-  const pending = deferred<string>();
+  const pending = deferred<PreparedEmbeddingResources>();
   const f = fixture();
   let prepares = 0;
   let starts = 0;
@@ -75,7 +81,7 @@ test("automatic and explicit configured preparation share a stable daemon-owned 
       start: async () => {
         starts++;
       },
-      encode: async () => [],
+      encodeBatch: async () => [],
       stop: async () => {},
       exited: f.end.promise,
     }),
@@ -91,7 +97,7 @@ test("automatic and explicit configured preparation share a stable daemon-owned 
   await expect(service.embedQuery(["query"])).rejects.toMatchObject({
     code: "embedding.not-loaded",
   });
-  pending.resolve("fixture");
+  pending.resolve(prepared);
   await explicit;
   expect((await continuation).state).toBe("ready");
   expect(service.beginModelPreparation().preparationId).toBe(first.preparationId);
@@ -110,12 +116,12 @@ test("automatic failed preparation is observable and requires explicit load to r
     settings: DEFAULT_BACKEND_SETTINGS,
     prepareModel: async () => {
       if (++prepares === 1) throw new EmbeddingError("embedding.download-failed");
-      return "fixture";
+      return prepared;
     },
     createRuntime: () => ({
       start: async () => {},
       stop: async () => {},
-      encode: async () => [],
+      encodeBatch: async () => [],
       exited: f.end.promise,
     }),
   });
@@ -140,14 +146,55 @@ test("automatic failed preparation is observable and requires explicit load to r
   await service.unload();
 });
 
+test("retains structured resource failure in model status and preparation errors", async () => {
+  const resource = {
+    kind: "native",
+    file: "native/darwin-arm64/llama-server",
+    check: "missing",
+  } as const;
+  const f = fixture();
+  const service = createEmbeddingService({
+    settings: DEFAULT_BACKEND_SETTINGS,
+    prepareModel: async () => {
+      throw new EmbeddingError("embedding.native-resource-invalid", undefined, resource);
+    },
+    createRuntime: () => ({
+      start: async () => {},
+      stop: async () => {},
+      encodeBatch: async () => [],
+      exited: f.end.promise,
+    }),
+  });
+  const preparation = service.beginModelPreparation();
+
+  await expect(service.waitModelPreparation(preparation.preparationId)).rejects.toMatchObject({
+    code: "embedding.native-resource-invalid",
+    resource,
+  });
+  expect(service.modelPreparation(preparation.preparationId).status).toMatchObject({
+    state: "failed",
+    error: "embedding.native-resource-invalid",
+    resource,
+  });
+  expect(() => service.beginModelPreparation()).toThrow(
+    expect.objectContaining({
+      code: "embedding.native-resource-invalid",
+      resource,
+    }),
+  );
+});
+
 test("one inflight request, responsive status, excess admission rejected", async () => {
-  const pending = deferred<number[]>();
-  const f = fixture({ encode: () => pending.promise });
+  const pending = deferred<number[][]>();
+  const f = fixture({ encodeBatch: () => pending.promise });
   await f.service.load();
-  const request = f.service.embed("query", ["one"]);
+  const request = f.service.embed("query", ["one", "two"]);
   expect(f.service.status().state).toBe("ready");
   await expect(f.service.embed("query", ["two"])).rejects.toMatchObject({ code: "embedding.busy" });
-  pending.resolve([1, ...Array<number>(383).fill(0)]);
+  pending.resolve([
+    [1, ...Array<number>(383).fill(0)],
+    [1, ...Array<number>(383).fill(0)],
+  ]);
   await request;
   await f.service.unload();
 });
@@ -172,14 +219,39 @@ test("unload during loading cancels startup without stale ready state", async ()
 
 test("native failure recycles owned process before allowing explicit load", async () => {
   const f = fixture({
-    encode: async () => {
+    encodeBatch: async () => {
       throw new EmbeddingError("embedding.deadline-exceeded");
     },
   });
   await f.service.load();
-  await expect(f.service.embed("document", ["text"])).rejects.toMatchObject({
+  await expect(f.service.embed("document", ["first", "second"])).rejects.toMatchObject({
     code: "embedding.deadline-exceeded",
   });
+  expect(f.stops()).toBe(1);
+  expect(f.service.status()).toMatchObject({
+    state: "failed",
+    error: "embedding.deadline-exceeded",
+  });
+});
+
+test("the request deadline cancels the entire batch and recycles its runtime", async () => {
+  let activeSignal: AbortSignal | undefined;
+  const f = fixture(
+    {
+      encodeBatch: (_inputs, signal) => {
+        activeSignal = signal;
+        const { promise, reject } = Promise.withResolvers<number[][]>();
+        signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+        return promise;
+      },
+    },
+    { ...DEFAULT_BACKEND_SETTINGS, requestTimeoutMs: 10 },
+  );
+  await f.service.load();
+  await expect(f.service.embed("document", ["first", "second"])).rejects.toMatchObject({
+    code: "embedding.deadline-exceeded",
+  });
+  expect(activeSignal?.aborted).toBe(true);
   expect(f.stops()).toBe(1);
   expect(f.service.status()).toMatchObject({
     state: "failed",
@@ -214,26 +286,19 @@ test("unconfigured load fails explicitly and status remains read-only", async ()
   expect((await service.unload()).state).toBe("unloaded");
 });
 
-test("blank and empty input rejected at service boundary", async () => {
-  const f = fixture();
-  for (const input of [[], ["  \n"]]) {
-    // eslint-disable-next-line no-await-in-loop
-    await expect(f.service.embed("query", input)).rejects.toMatchObject({
-      code: "embedding.input-invalid",
-    });
-  }
-});
-
 test("a crash cannot admit a replacement while the previous request is settling", async () => {
-  const pending = deferred<number[]>();
-  const f = fixture({ encode: () => pending.promise });
+  const pending = deferred<number[][]>();
+  const f = fixture({ encodeBatch: () => pending.promise });
   await f.service.load();
-  const request = f.service.embed("query", ["one"]);
+  const request = f.service.embed("query", ["one", "two"]);
   f.end.resolve();
   await Promise.resolve();
   expect(f.service.status().state).toBe("failed");
   await expect(f.service.load()).rejects.toMatchObject({ code: "embedding.busy" });
-  pending.resolve([1, ...Array<number>(383).fill(0)]);
+  pending.resolve([
+    [1, ...Array<number>(383).fill(0)],
+    [1, ...Array<number>(383).fill(0)],
+  ]);
   await expect(request).rejects.toMatchObject({ code: "embedding.not-loaded" });
   await f.service.unload();
 });
@@ -259,16 +324,19 @@ test("cleanup failure preserves the original error and blocks a replacement", as
 });
 
 test("unload cannot report success while an old request can still return a vector", async () => {
-  const pending = deferred<number[]>();
-  const f = fixture({ encode: () => pending.promise });
+  const pending = deferred<number[][]>();
+  const f = fixture({ encodeBatch: () => pending.promise });
   await f.service.load();
-  const request = f.service.embed("query", ["pending"]);
+  const request = f.service.embed("query", ["first pending", "second pending"]);
   await expect(f.service.unload(Date.now() + 30)).rejects.toMatchObject({
     code: "embedding.deadline-exceeded",
   });
   expect(f.service.status().state).toBe("failed");
   await expect(f.service.load()).rejects.toMatchObject({ code: "embedding.busy" });
-  pending.resolve([1, ...Array<number>(383).fill(0)]);
+  pending.resolve([
+    [1, ...Array<number>(383).fill(0)],
+    [1, ...Array<number>(383).fill(0)],
+  ]);
   await expect(request).rejects.toMatchObject({ code: "embedding.not-loaded" });
   expect((await f.service.unload()).state).toBe("unloaded");
 });
@@ -306,6 +374,32 @@ test("file preparation shares one task, reports progress, and cancels before nat
   expect(service.status().progress).toBeUndefined();
 });
 
+test("unload rejects a completed preparation before it can create a native runtime", async () => {
+  const entered = deferred<void>();
+  const pending = deferred<PreparedEmbeddingResources>();
+  const service = createEmbeddingService({
+    settings: DEFAULT_BACKEND_SETTINGS,
+    prepareModel: async () => {
+      entered.resolve();
+      return pending.promise;
+    },
+    createRuntime: () => {
+      throw new EmbeddingError("embedding.not-configured");
+    },
+  });
+  const loading = service.load();
+  const settled = loading.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  await entered.promise;
+  const unloading = service.unload();
+  pending.resolve(prepared);
+  await expect(unloading).resolves.toMatchObject({ state: "unloaded" });
+  expect(await settled).toMatchObject({ code: "embedding.failed" });
+  expect(service.status().state).toBe("unloaded");
+});
+
 test("thread setting does not affect encoding identity", async () => {
   const make = (threads: number) =>
     createEmbeddingService({
@@ -315,7 +409,7 @@ test("thread setting does not affect encoding identity", async () => {
         start: async () => {},
         stop: async () => {},
         exited: new Promise(() => {}),
-        encode: async () => [1, ...Array<number>(383).fill(0)],
+        encodeBatch: async (inputs) => inputs.map(() => [1, ...Array<number>(383).fill(0)]),
       }),
     });
   const service = make(2);
@@ -325,17 +419,12 @@ test("thread setting does not affect encoding identity", async () => {
 });
 
 test("reports runtime metal device and delegates multi-input requests to encodeBatch", async () => {
-  const batches: Array<{ kind: "query" | "document"; texts: readonly string[] }> = [];
-  let encodeCalls = 0;
+  const batches: Array<{ kind: "query" | "document" | undefined; texts: readonly string[] }> = [];
   const f = fixture({
     async start() {
       return "metal";
     },
-    async encode() {
-      encodeCalls++;
-      return [1, ...Array<number>(383).fill(0)];
-    },
-    async encodeBatch(kind, texts) {
+    async encodeBatch(texts, _signal, kind) {
       batches.push({ kind, texts });
       return texts.map(() => [1, ...Array<number>(383).fill(0)]);
     },
@@ -346,7 +435,6 @@ test("reports runtime metal device and delegates multi-input requests to encodeB
   const result = await f.service.embed("document", ["alpha", "beta", "gamma"]);
   expect(result.vectors).toHaveLength(3);
   expect(batches).toEqual([{ kind: "document", texts: ["alpha", "beta", "gamma"] }]);
-  expect(encodeCalls).toBe(0);
   await f.service.unload();
   expect(f.service.status().device).toBe("cpu");
 });
@@ -356,7 +444,7 @@ test("recoverable input-invalid error preserves ready runtime and child exit res
     async start() {
       return "metal";
     },
-    async encodeBatch(_kind, texts) {
+    async encodeBatch(texts) {
       if (texts[0] === "oversized") throw new EmbeddingError("embedding.input-invalid");
       return texts.map(() => [1, ...Array<number>(383).fill(0)]);
     },

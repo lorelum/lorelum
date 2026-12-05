@@ -3,8 +3,10 @@ export {
   type BackendClient,
   type BackendQueryRequest,
   type BackendRequestOptions,
+  type BackendIndexRequestOptions,
   type CreateBackendClientOptions,
 } from "./client";
+export type { QueryRanking } from "../modules/query/model";
 export type { ModelPreparation } from "../modules/embedding/dto";
 export {
   hostKeySchema,
@@ -12,4 +14,9 @@ export {
   type HostKey,
   type SessionRef,
 } from "../modules/sessions/model";
+export {
+  createSessionService,
+  ensureSessionDirectory,
+  existingSessionDirectory,
+} from "../modules/sessions/service";
 export * from "../modules/practice-hints/model";

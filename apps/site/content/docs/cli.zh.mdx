@@ -1,66 +1,87 @@
 ---
 title: CLI 参考
-description: 命令发现、默认 text 输出、JSON 机器响应和退出码。
+description: 全局选项、默认文本与 JSON 输出、退出码、本机日志与本地 feedback 草稿。
 icon: Terminal
 ---
 
-`lore` CLI 默认向 stdout 输出完整、可读的 text，包括 help 和 version。它是命令公开 `data` 的可视化，而不是摘要：source locator、ID、状态、进度、diagnostic 和 metadata 都会保留。Agent 直接阅读默认 text；只有结果异常、需要排查或核对 protocol 细节，以及脚本或 CI 需要程序化解析完整单行 JSON envelope 时，才显式传入 `--json`。诊断和进度输出到 stderr；默认命令失败也输出到 stderr，并附带该原始调用的本机 `diagnostics.traceId`。
+`lore` 默认向 stdout 输出可读文本（`pack list`、`query`、`get` 输出精简视图）。加 `--verbose` 可看完整文本字段，加 `--json` 返回单行机读 JSON envelope。默认文本模式下，诊断、进度与报错（含 `diagnostics.traceId`）输出到 stderr；传入 `--json` 时，失败 envelope 及 `diagnostics.traceId` 输出在 **stdout**。
 
-## 命令目录
+> **面向 Agent / 纯 Markdown 直读：** 每个文档页都可通过追加 `.md` 获取纯 Markdown 原文，例如 [`cli.md`](./cli.md) 与 [`reference/commands.md`](./reference/commands.md)。站点内容跟随源码构建，本机已安装版本请始终以本机 `--help` 和 `describe --json` 为准。
 
-| 命令 | 用途 |
-| --- | --- |
-| [query](./reference/query) | 围绕任务和时刻检索 Practice 摘要。 |
-| [get](./reference/get) | 读取已安装 Practice 的全文。 |
-| [pack](./reference/packs) | 安装、列出、更新和移除 Pack。 |
-| [index](./reference/indexing) | 检查、构建和重建 semantic index。 |
-| [model](./reference/model) | 检查、加载和卸载 embedding 模型。 |
-| [backend](./reference/backend) | 启动、检查和停止本地服务。 |
-| `logs` | 按 source、level 或 trace 查看受管理的本机日志；`logs prune` 只清理过期的 Lorelum 日志文件。 |
-| `feedback draft` | 生成可审阅的本地 bug 或 improvement 草稿；不会提交 Issue 或上传诊断。 |
-| [validate、format、i18n sync](./reference/authoring) | 验证 Pack 内容并维护本地化。 |
-| `describe` | 返回命令能力和 schema。 |
+## 优先在本机查 Help
 
-## 查询已安装版本的合同
+默认 `--help` 完全离线，并按需展开：
+
+```sh
+lore --help                # 按任务分组的命令入口与上手示例
+lore pack --help           # 查看命令组内的直属子命令
+lore query --help          # 查看单条命令的参数、默认值与约束
+lore describe query --json # 获取完整机读 schema、错误码与退出码
+```
+
+完整的自动同步命令与参数速查表见[全部命令与参数速查](./reference/commands)。
+
+## 命令一览
+
+| 分组 | 命令 | 用途 |
+| --- | --- | --- |
+| **首次使用** | [`pack`](./reference/packs)、[`init`](./packs#仓库内自动加载的-pack) | 安装、列出、检查更新、升级、移除或迁移 Pack；初始化 `.lorelum/config.yaml`。 |
+| **知识检索** | [`query`](./reference/query)、[`get`](./reference/get)、[`registry`](./packs#团队与自定义-registry-来源) | 按任务检索 Practice、读取全文与 `packRoot`、管理 Registry 源。 |
+| **诊断排障** | `logs`、[`context status`](./packs#仓库内自动加载的-pack)、`cache`、`feedback draft` | 查看/清理本机日志、检查生效项目层、清理查询缓存或生成本地反馈草稿。 |
+| **进阶管理** | [`backend`](./reference/backend)、[`model`](./reference/model)、[`index`](./reference/indexing)、[`validate`、`format`、`i18n sync`](./reference/authoring)、`update`、`describe` | 管理本地 Backend、embedding 模型、语义索引、Pack 编写工具、CLI 自更新与机读发现。 |
+
+所有命令的精确语法、选项与上下文参数见[全部命令与参数速查](./reference/commands)。
+
+## 查看已安装版本的精确契约
+
+编写自动化脚本时，直接向已安装的 CLI 查询 schema：
 
 ```sh
 lore describe --json
 lore describe query --json
 lore describe index.build --json
-lore --help --json
 lore --version --json
 ```
 
-`describe` 返回参数、选项、结果 schema、错误码和退出码。嵌套命令使用点号标识：`index.build` 对应 `lore index build`。
-
-针对某个发行版本编写自动化时，以已安装的 schema 为准。Alpha 版本可能调整命令合同。
+子命令使用点号表示（如 `index.build` 对应 `lore index build`）。
 
 ## 全局选项
 
-| 选项                  | 用途                                               |
-| --------------------- | -------------------------------------------------- |
-| `--store-root <path>` | 选择 Pack、query、get 和 index 命令使用的 Store。  |
-| `--debug`             | 仅为本次调用记录 debug 级本机日志，不改写配置。    |
-| `--log-level <level>` | 设置 stderr 诊断级别，默认 `error`。               |
-| `--json`              | 返回完整、单行的 JSON protocol envelope。          |
-| `--help`、`-h`        | 显示可读 Help；需要能力数据时追加 `--json`。       |
-| `--version`、`-V`     | 显示工具/协议版本；需要 envelope 时追加 `--json`。 |
+| 选项 | 用途 |
+| --- | --- |
+| `--store-root <path>` | 指定 `pack`、`query`、`get` 和 `index` 使用的 Store（相对路径基于当前目录解析）。 |
+| `--project-root <path>` / `--no-project` | 显式指定含 `.lorelum/` 的项目根目录，或禁用项目层仅查用户 Store（用于 `query`、`get`、`index`、`context status`）。 |
+| `--debug` | 仅为本次调用（含对应 Backend 请求）记录 debug 日志，不改写配置。 |
+| `--log-level <level>` | 设置 stderr 诊断级别（默认 `error`）。 |
+| `--json` | 输出完整、单行的 JSON protocol envelope。 |
+| `--help`、`-h` | 显示帮助（追加 `--json` 返回机读数据）。 |
+| `--version`、`-V` | 显示 CLI 版本、协议版本与 build provenance。 |
 
-相对 Store 路径基于当前工作目录解析。相关命令应使用同一个 root：
+## JSON 响应结构
 
-```sh
-lore --store-root /path/to/store pack list
-lore --store-root /path/to/store query "评审一个局部 UI 修改的需求范围"
-lore --store-root /path/to/store query "评审一个局部 UI 修改的需求范围" --json
-```
+仅在传入 `--json` 时返回（脚本请务必使用 `--json`，不要解析默认文本）：
 
-模型配置和 Backend 运行状态仍属于用户级环境。详细说明见[配置](./configuration)。
+| 字段 | 含义 |
+| --- | --- |
+| `protocolVersion` | CLI JSON envelope 协议版本（当前为 `2`）。 |
+| `toolVersion` | 已安装的 CLI 版本。 |
+| `command` | 命令标识（如 `query`、`pack.list`）。 |
+| `diagnostics.traceId` | 供 `lore logs --trace-id` 排查用的本机关联 ID（非鉴权凭据）。 |
+| `ok` | 命令是否产生有效结果（`preparing`/`indexing` 也为 `true`），失败时为 `false`。 |
+| `data` | `ok: true` 时的返回数据。 |
+| `error.code` | 稳定错误码（程序应按 `error.code` 分支，不解析 `error.message`）。 |
+| `error.message` | 面向人的原因与下一步提示（与默认文本 stderr 相同）。 |
+| `error.resource` | 资源校验失败时的可选文件/检查项信息。 |
 
-若要让发行版或自动 Hook 持续记录详细信息，可在 `~/.lorelum/config.yaml` 设置 `logging.level: debug`。`lore --debug` 还会把这一次调用的 detail 只传给关联的 authenticated Backend request 和 lifecycle；它不会改写 daemon 全局等级，也不会影响并发调用。它和仅控制 stderr 的 `--log-level` 是两件事。
+## 退出码
+
+| 退出码 | 含义 |
+| --- | --- |
+| `0` | 成功（或已受理后台 `index` 任务——需跟踪返回的 `operationId`）。 |
+| `1` | 未就绪或诊断状态（如 `query` 返回 `preparing`/`indexing`，或 `validate` 发现问题）。 |
+| `2` | 调用失败，查看 `error.code` 与 `error.message`。 |
 
 ## 本机日志
-
-普通 text failure 会显示 `diagnostics.traceId`，`--json` 响应也会在 envelope 中携带同一字段。复制该 ID 后即可查看原始调用，不必直接读取 Backend 私有文件：
 
 ```sh
 lore logs --trace-id <traceId> --limit 100
@@ -68,70 +89,14 @@ lore logs --source hook.codex --level debug
 lore logs prune
 ```
 
-日志保存在 `~/.lorelum/logs/`。`lore logs` 不会启动 Backend/model；缺失、轮转或损坏文件会作为证据限制返回，不会用其他调用内容填充。完整的 trace、debug 重现和 feedback 路径见[故障排查](./troubleshooting)。
-
-## JSON 响应结构
-
-下面字段只在选择 `--json` 时存在。不要解析默认 text。JSON 与 text 使用同一次 handler result 和同一个退出码；text 只不重复 envelope 外壳。
-
-每个 `--json` CLI envelope 都包含 `protocolVersion`、`toolVersion`、`command`、`diagnostics.traceId` 和 `ok`。Hook 保持宿主自己的 envelope，不会暴露这项 trace metadata。
-
-| 字段 | 含义 |
-| --- | --- |
-| `protocolVersion` | JSON 协议版本。 |
-| `toolVersion` | 已安装 CLI 的版本。 |
-| `command` | 生成结果的命令标识。 |
-| `diagnostics.traceId` | 本次调用的本机关联 ID；它不是鉴权凭证，也不是公开分享 ID。 |
-| `ok` | 本次调用是否产生成功的命令结果。 |
-| `data` | 成功时的命令结果。 |
-| `error.code` | 失败时的稳定错误标识。 |
-| `error.message` | 失败时供人阅读的原因说明。 |
-| `error.recovery` | 可用时提供 Backend 恢复操作。 |
-
-程序应按错误码分支，不解析错误消息。响应成功时，仍需检查命令的具体状态，才能判断异步工作是否完成。
-
-可纠正的失败会直接在 `error.message` 说明已知选项、允许值或范围，以及配置修复目标。例如，非法的 `--mode` 会指出 `semantic` 和 `keyword`，但不回显被拒绝的原始值。默认 text 的 stderr 展示同一消息：
-
-```text
-error:
-  code: usage.invalid
-  message: --min-coverage-percent must be an integer from 0 through 100.
-```
-
-对应的 JSON 失败响应没有第二个 details 字段：
-
-```json
-{
-  "ok": false,
-  "error": {
-    "code": "usage.invalid",
-    "message": "--min-coverage-percent must be an integer from 0 through 100."
-  }
-}
-```
-
-协议仍为 version 2。未知失败使用安全的通用消息；程序应继续按 `error.code` 分支，不解析面向人的 message。
-
-## 退出码
-
-| 退出码 | 含义                                                              |
-| ------ | ----------------------------------------------------------------- |
-| `0`    | 成功结果，也可能只是接受了仍在执行的 operation。                  |
-| `1`    | 命令特定的诊断或尚未完成的结果，例如 query 准备中或验证发现问题。 |
-| `2`    | 调用失败，检查 `error.code`。                                     |
-
-query 返回 `ok: true` 且 `data.state: "preparing"` 时退出码为 `1`，不代表查询结果为空。index 命令接受后台工作后可以退出 `0`；需要根据返回的 operation ID 继续检查是否完成。默认 text 也会完整展示相同状态和 ID；只有程序化 parser 需要使用 `--json`。
-
-各命令参考说明其支持的状态和退出码。
+日志保存在 `~/.lorelum/logs/`。读取日志不会启动 Backend 或模型；缺失或已轮转的记录会在 `missingEvidence` 中标出。排查流程见[故障排查](./troubleshooting)。
 
 ## 本地 feedback 草稿
 
-text 或 `--json` CLI 结果若指出了可复现的问题或有价值的改进，可以使用其 `diagnostics.traceId` 生成本地草稿：
+基于指定 trace 在 `~/.lorelum/feedback/` 生成本地可审阅的问题草稿（不会自动上传或创建 Issue）：
 
 ```sh
 lore feedback draft --trace-id <traceId> --kind bug
 ```
 
-未传 `--output <directory>` 时，命令会在 `~/.lorelum/feedback/` 下创建唯一的 `report.json` 和 `report.md` 目录。默认会保留已留存的同 trace `error`、`warn`、`info` 调用链，以及普通 context、correlation ID 和已记录的 Error stack。它不会启动 Backend 或模型，也不会发网络请求、打开 URL、上传数据或创建 Issue。`--include-logs info` 与默认相同；`--include-logs debug` 只追加已经记录的 debug，若没有则报告 `debug-records-not-found`。
-
-`--input <file|->` 是高级入口，适用于没有 trace 的人工观察或测试 fixture。草稿只是本机证据，不是提交；之后若决定把内容粘贴到公开 Issue，需要单独明确地执行该动作。删除 credential、secret 和其他不希望公开的信息即可，普通 query、结果、路径和 stack 不需要一概脱敏。
+默认包含该 trace 已留存的 `error`、`warn`、`info` 记录；仅当已写入 debug 日志时才加 `--include-logs debug`（否则报告 `debug-records-not-found`）。没有 trace 时可用 `--input <file|->`。外发前请自行审阅并剔除敏感信息。

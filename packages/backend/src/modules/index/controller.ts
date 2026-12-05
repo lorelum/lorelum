@@ -1,5 +1,11 @@
 import { BACKEND_ROUTES } from "../../protocol/constants";
-import { BackendError, backendErrorBody, errorSchema } from "../../protocol/errors";
+import {
+  BackendError,
+  BackendRemoteError,
+  backendErrorBody,
+  errorSchema,
+} from "../../protocol/errors";
+import { resolveRequestedRetrievalMethod } from "../../protocol/retrieval-method";
 import { Elysia, status } from "elysia";
 import { randomUUID } from "node:crypto";
 import {
@@ -41,10 +47,25 @@ export function indexController(
     })
     .get(
       BACKEND_ROUTES.indexStatus,
-      async ({ query }) => {
+      async ({ query, request }) => {
         try {
           return await runtime.indexStatus({ rootPath: query.storageRoot }, targetForStatus(query));
         } catch (error) {
+          const traceId = requestTraceId(request);
+          const failureStatus =
+            error instanceof BackendRemoteError && error.code === "usage.invalid" ? 400 : 503;
+          withDiagnosticLevel(diagnostics, requestDiagnosticLevel(request)).emit({
+            time: new Date().toISOString(),
+            level: "error",
+            component: "backend",
+            event: "backend.request.failed",
+            ...(traceId === undefined ? {} : { traceId }),
+            route: "index",
+            method: "GET",
+            status: failureStatus,
+            code: publicErrorCode(error),
+            error,
+          });
           return indexFailure(error);
         }
       },
@@ -97,7 +118,8 @@ async function handleIndexMutation(
   request: Request,
 ) {
   const traceId = requestTraceId(request);
-  const requestDiagnostics = withDiagnosticLevel(diagnostics, requestDiagnosticLevel(request));
+  const diagnosticLevel = requestDiagnosticLevel(request);
+  const requestDiagnostics = withDiagnosticLevel(diagnostics, diagnosticLevel);
   const requestId = randomUUID();
   const startedAt = Date.now();
   if (traceId !== undefined) {
@@ -124,27 +146,29 @@ async function handleIndexMutation(
     const operation = await runtime[mutation](
       { rootPath: body.storageRoot },
       targetForMutation(body),
+      { traceId, requestId, diagnosticLevel },
     );
     if (traceId !== undefined) {
       recordIndexMutationAccepted(requestDiagnostics, traceId, requestId, operation, startedAt);
     }
     return status(202, operation);
   } catch (error) {
-    if (traceId !== undefined) {
-      requestDiagnostics.emit({
-        time: new Date().toISOString(),
-        level: "error",
-        component: "backend",
-        event: "backend.request.failed",
-        traceId,
-        requestId,
-        route: "index",
-        method: "POST",
-        status: 503,
-        durationMs: Date.now() - startedAt,
-        code: publicErrorCode(error),
-      });
-    }
+    const failureStatus =
+      error instanceof BackendRemoteError && error.code === "usage.invalid" ? 400 : 503;
+    requestDiagnostics.emit({
+      time: new Date().toISOString(),
+      level: "error",
+      component: "backend",
+      event: "backend.request.failed",
+      ...(traceId === undefined ? {} : { traceId }),
+      requestId,
+      route: "index",
+      method: "POST",
+      status: failureStatus,
+      durationMs: Date.now() - startedAt,
+      code: publicErrorCode(error),
+      error,
+    });
     return indexFailure(error);
   }
 }
@@ -168,17 +192,6 @@ function recordIndexMutationAccepted(
     operationId: operation.operationId,
     ...preparation,
   });
-  if (operation.state === "preparing") {
-    diagnostics.emit({
-      time: new Date().toISOString(),
-      level: "info",
-      component: "backend",
-      event: "trace.preparation.accepted",
-      traceId,
-      requestId,
-      preparationId: operation.preparationId,
-    });
-  }
   diagnostics.emit({
     time: new Date().toISOString(),
     level: "info",
@@ -196,6 +209,7 @@ function recordIndexMutationAccepted(
 }
 
 function publicErrorCode(error: unknown): string {
+  if (error instanceof BackendRemoteError) return error.code;
   if (error instanceof EmbeddingError) return error.code;
   if (error instanceof BackendError) return error.code;
   if (error instanceof StoreBusyError) return "store.busy";
@@ -204,14 +218,17 @@ function publicErrorCode(error: unknown): string {
 }
 
 function targetForStatus(input: {
+  readonly retrievalMethod?: unknown;
   readonly cacheRoot?: string | undefined;
   readonly projectRoot?: string | undefined;
   readonly projectStartDirectory?: string | undefined;
 }): ContentAddressedTargetRequest {
+  const retrievalMethod = resolveRequestedRetrievalMethod(input.retrievalMethod);
   const cacheRoot = input.cacheRoot ?? defaultQueryArtifactCacheRoot();
   if (input.projectRoot !== undefined || input.projectStartDirectory !== undefined) {
     return Object.freeze({
       kind: "project",
+      retrievalMethod,
       cacheRoot,
       ...(input.projectRoot === undefined ? {} : { projectRoot: input.projectRoot }),
       ...(input.projectStartDirectory === undefined
@@ -219,10 +236,11 @@ function targetForStatus(input: {
         : { startDirectory: input.projectStartDirectory }),
     });
   }
-  return Object.freeze({ kind: "store", cacheRoot });
+  return Object.freeze({ kind: "store", cacheRoot, retrievalMethod });
 }
 
 function targetForMutation(input: {
+  readonly retrievalMethod?: unknown;
   readonly projectContext?:
     | {
         readonly cacheRoot: string;
@@ -232,9 +250,11 @@ function targetForMutation(input: {
     | undefined;
   readonly cacheRoot?: string | undefined;
 }): ContentAddressedTargetRequest {
+  const retrievalMethod = resolveRequestedRetrievalMethod(input.retrievalMethod);
   if (input.projectContext !== undefined) {
     return Object.freeze({
       kind: "project",
+      retrievalMethod,
       cacheRoot: input.projectContext.cacheRoot,
       ...(input.projectContext.projectRoot === undefined
         ? {}
@@ -246,13 +266,22 @@ function targetForMutation(input: {
   }
   return Object.freeze({
     kind: "store",
+    retrievalMethod,
     cacheRoot: input.cacheRoot ?? defaultQueryArtifactCacheRoot(),
   });
 }
 
 function indexFailure(error: unknown) {
+  if (error instanceof BackendRemoteError && error.code === "usage.invalid")
+    return status(400, domainError(error.code, "The command invocation is invalid."));
   if (error instanceof EmbeddingError) {
-    return status(503, { error: { code: error.code, message: error.message } });
+    return status(503, {
+      error: {
+        code: error.code,
+        message: error.message,
+        ...(error.resource === undefined ? {} : { resource: error.resource }),
+      },
+    });
   }
   if (error instanceof StoreBusyError)
     return status(503, domainError("store.busy", "The local Pack store is busy."));

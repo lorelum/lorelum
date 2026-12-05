@@ -1,17 +1,16 @@
-/* eslint-disable no-await-in-loop -- Native single-slot encoding is intentionally sequential. */
 import { DEFAULT_EMBEDDING_SETTINGS } from "../../config/embedding";
 import { createTimeoutSignal } from "../../lifecycle/timeout";
 import { randomUUID } from "node:crypto";
 import { waitForSettlement } from "../../lifecycle/deadline";
-import { noopEmitter, type LogEmitter } from "@lorelum/log";
+import { noopEmitter, withDiagnosticLevel, type LogEmitter, type TraceId } from "@lorelum/log";
 import type { BackendSettings } from "../../config/model";
+import type { ModelPreparation, ModelProgress, ModelStatus } from "./dto";
 import {
-  embeddingRequestSchema,
-  type ModelPreparation,
-  type ModelProgress,
-  type ModelStatus,
-} from "./dto";
-import { EmbeddingError, embeddingFailure, type EmbeddingErrorCode } from "./errors";
+  EmbeddingError,
+  embeddingFailure,
+  type EmbeddingErrorCode,
+  type ResourceFailure,
+} from "./errors";
 import {
   ENCODING_ID,
   EMBEDDING_MODEL,
@@ -19,18 +18,29 @@ import {
   type EmbeddingResult,
   type ModelDevice,
   type ModelState,
+  type PreparedEmbeddingResources,
 } from "./model";
 
 const SHUTDOWN_DRAIN_RESERVE_MS = 200;
 const MAX_BATCH_TIMEOUT_MS = 120_000;
 const PER_DOCUMENT_TIMEOUT_MS = 1_500;
 
+export interface PreparationDiagnosticContext {
+  readonly traceId?: TraceId | undefined;
+  readonly requestId?: string | undefined;
+  readonly diagnosticLevel?: "debug" | undefined;
+}
+
 export interface EmbeddingServiceOptions {
-  readonly createRuntime: (modelPath?: string, preparationId?: string) => EmbeddingRuntime;
+  readonly createRuntime: (
+    prepared?: PreparedEmbeddingResources,
+    preparationId?: string,
+  ) => EmbeddingRuntime;
   readonly prepareModel?: (
     signal: AbortSignal,
     progress: (value: ModelProgress) => void,
-  ) => Promise<string>;
+    diagnostics: LogEmitter,
+  ) => Promise<PreparedEmbeddingResources>;
   readonly threads?: number;
   readonly settings: BackendSettings;
   /** Publishes durable Backend activity before a preparation can begin. */
@@ -46,6 +56,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
   let state: ModelState = "unloaded";
   let device: ModelDevice = "cpu";
   let failure: EmbeddingErrorCode | undefined;
+  let resourceFailure: ResourceFailure | undefined;
   let runtime: EmbeddingRuntime | undefined;
   let loading: Promise<ModelStatus> | undefined;
   let preparationId: string | undefined;
@@ -61,6 +72,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     device: state === "ready" ? device : "cpu",
     dimensions: EMBEDDING_MODEL.dimensions,
     ...(failure ? { error: failure } : {}),
+    ...(resourceFailure === undefined ? {} : { resource: resourceFailure }),
   });
   async function recycle(handle: EmbeddingRuntime, deadline: number) {
     await handle.stop(deadline);
@@ -71,13 +83,18 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     if (state !== "unloading") {
       state = "failed";
       failure = error.code;
+      resourceFailure = error.resource;
     }
     if (handle) {
       try {
         await recycle(handle, unloadDeadline ?? Date.now() + options.settings.shutdownTimeoutMs);
       } catch (cleanupError) {
         // Keep the public operation error stable and retain ownership for a later cleanup retry.
-        throw new EmbeddingError(error.code, { cause: new AggregateError([error, cleanupError]) });
+        throw new EmbeddingError(
+          error.code,
+          { cause: new AggregateError([error, cleanupError]) },
+          error.resource,
+        );
       }
     }
     throw error;
@@ -93,6 +110,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     state = "loading";
     progress = { phase: "resolving" };
     failure = undefined;
+    resourceFailure = undefined;
     startup = new AbortController();
     const signal = startup.signal;
     diagnostics.emit({
@@ -106,17 +124,32 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
       let handle: EmbeddingRuntime | undefined;
       let activityPublished = false;
       try {
+        diagnostics.emit({
+          level: "debug",
+          component: "backend",
+          event: "backend.preparation.resolving",
+          preparationId: activePreparationId,
+          encodingId,
+          threads,
+        });
         if (options.onPreparationActivityChange !== undefined) {
           await options.onPreparationActivityChange(true);
           activityPublished = true;
         }
         signal.throwIfAborted();
-        const modelPath = await options.prepareModel?.(signal, (value) => {
-          if (state === "loading" && !signal.aborted) progress = value;
-        });
+        const preparationDiagnostics: LogEmitter = {
+          emit: (input) => diagnostics.emit({ ...input, preparationId: activePreparationId }),
+        };
+        const prepared = await options.prepareModel?.(
+          signal,
+          (value) => {
+            if (state === "loading" && !signal.aborted) progress = value;
+          },
+          preparationDiagnostics,
+        );
         signal.throwIfAborted();
         progress = { phase: "starting" };
-        handle = options.createRuntime(modelPath, activePreparationId);
+        handle = options.createRuntime(prepared, activePreparationId);
         runtime = handle;
         const activeDevice = await handle.start(
           signal,
@@ -141,6 +174,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
             state = "failed";
             device = "cpu";
             failure = "embedding.failed";
+            resourceFailure = undefined;
             runtime = undefined;
           }
         });
@@ -158,6 +192,8 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
           preparationId: activePreparationId,
           durationMs: Date.now() - preparationStartedAt,
           code: visible.code,
+          ...(visible.resource === undefined ? {} : { resource: visible.resource }),
+          error,
         });
         return await recover(visible, handle);
       } finally {
@@ -197,6 +233,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
         state = "unloaded";
         device = "cpu";
         failure = undefined;
+        resourceFailure = undefined;
         diagnostics.emit({
           time: new Date().toISOString(),
           level: "info",
@@ -207,8 +244,19 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
         return status();
       } catch (error) {
         state = "failed";
-        failure = embeddingFailure(error).code;
-        throw embeddingFailure(error);
+        const visible = embeddingFailure(error);
+        failure = visible.code;
+        resourceFailure = visible.resource;
+        diagnostics.emit({
+          time: new Date().toISOString(),
+          level: "error",
+          component: "backend",
+          event: "backend.preparation.unload-failed",
+          ...(activePreparationId === undefined ? {} : { preparationId: activePreparationId }),
+          code: visible.code,
+          error,
+        });
+        throw visible;
       } finally {
         unloading = undefined;
         unloadDeadline = undefined;
@@ -217,8 +265,6 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     return unloading;
   }
   async function embed(kind: "query" | "document", inputs: readonly string[]) {
-    if (!embeddingRequestSchema.safeParse({ kind, inputs }).success)
-      throw new EmbeddingError("embedding.input-invalid");
     if (state === "loading" || state === "unloading" || inflight)
       throw new EmbeddingError("embedding.busy");
     if (state !== "ready" || !runtime) throw new EmbeddingError("embedding.not-loaded");
@@ -234,13 +280,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     const signal = timeout.signal;
     const work = async () => {
       try {
-        let vectors: number[][];
-        if (handle.encodeBatch !== undefined) {
-          vectors = await handle.encodeBatch(kind, inputs, signal);
-        } else {
-          vectors = [];
-          for (const text of inputs) vectors.push(await handle.encode(text, signal));
-        }
+        const vectors = await handle.encodeBatch(inputs, signal, kind);
         signal.throwIfAborted();
         if (runtime !== handle) throw new EmbeddingError("embedding.not-loaded");
         return { encodingId, vectors };
@@ -253,8 +293,18 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
           throw error;
         }
         const visible = signal.aborted
-          ? new EmbeddingError("embedding.deadline-exceeded")
+          ? new EmbeddingError("embedding.deadline-exceeded", { cause: error })
           : embeddingFailure(error);
+        diagnostics.emit({
+          time: new Date().toISOString(),
+          level: "error",
+          component: "backend",
+          event: "backend.embedding.failed",
+          kind,
+          batchSize: inputs.length,
+          code: visible.code,
+          error,
+        });
         return recover(visible, handle);
       }
     };
@@ -266,30 +316,45 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
       timeout.dispose();
     }
   }
-  function beginLoad(): ModelStatus {
+  function recordPreparationAcceptance(context?: PreparationDiagnosticContext) {
+    if (context?.traceId === undefined) return;
+    withDiagnosticLevel(diagnostics, context.diagnosticLevel).emit({
+      level: "info",
+      component: "backend",
+      event: "trace.preparation.accepted",
+      traceId: context.traceId,
+      requestId: context.requestId ?? randomUUID(),
+      preparationId,
+    });
+  }
+  function beginLoad(context?: PreparationDiagnosticContext): ModelStatus {
     if (state === "unloading" || (!loading && state !== "ready" && (runtime || inflight)))
       throw new EmbeddingError("embedding.busy");
     // HTTP accepts immediately; the shared task owns its error/status until completion.
     void load().catch(() => {});
+    recordPreparationAcceptance(context);
     return status();
   }
   function modelPreparation(id: string) {
     if (id !== preparationId) throw new EmbeddingError("embedding.preparation-expired");
     return { preparationId: id, status: status() };
   }
-  function beginModelPreparation(): ModelPreparation {
-    if (state === "failed") throw new EmbeddingError(failure ?? "embedding.failed");
+  function beginModelPreparation(context?: PreparationDiagnosticContext): ModelPreparation {
+    if (state === "failed")
+      throw new EmbeddingError(failure ?? "embedding.failed", undefined, resourceFailure);
     if (state === "unloading" || (!loading && state !== "ready" && (runtime || inflight)))
       throw new EmbeddingError("embedding.busy");
     void load().catch(() => {});
     preparationId ??= randomUUID();
+    recordPreparationAcceptance(context);
     return { preparationId, status: status() };
   }
   async function waitModelPreparation(id: string): Promise<ModelStatus> {
     modelPreparation(id);
     if (loading) await loading;
     const current = modelPreparation(id).status;
-    if (current.state === "failed") throw new EmbeddingError(current.error ?? "embedding.failed");
+    if (current.state === "failed")
+      throw new EmbeddingError(current.error ?? "embedding.failed", undefined, current.resource);
     if (current.state !== "ready") throw new EmbeddingError("embedding.not-loaded");
     return current;
   }

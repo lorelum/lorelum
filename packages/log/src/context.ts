@@ -14,10 +14,21 @@ export interface LogCorrelation {
 
 export type LogContext = Readonly<Record<string, unknown>>;
 
+export interface SerializedError {
+  readonly name: string;
+  readonly message: string;
+  readonly code?: string | number;
+  readonly stack?: string;
+  readonly cause?: SerializedError;
+  readonly errors?: readonly SerializedError[];
+}
+
 const traceIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const credentialKeyPattern =
   /^(?:authorization|cookie|set-cookie|bearer-token|bearertoken|token|access-token|accesstoken|refresh-token|refreshtoken|api-key|apikey|secret|password|private-key|privatekey|probe-credential|probecredential)$/i;
-const bearerValuePattern = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/i;
+const bearerValuePattern = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
+const MAX_ERROR_DEPTH = 5;
+const MAX_AGGREGATE_ERRORS = 8;
 
 const priorities: Readonly<Record<LogLevel, number>> = Object.freeze({
   error: 0,
@@ -25,6 +36,53 @@ const priorities: Readonly<Record<LogLevel, number>> = Object.freeze({
   info: 2,
   debug: 3,
 });
+
+export function redactBearerText(value: string): string {
+  return value.replace(bearerValuePattern, "Bearer [redacted]");
+}
+
+function serializeErrorInternal(
+  error: unknown,
+  depth: number,
+  seen: WeakSet<object>,
+): SerializedError | undefined {
+  if (error instanceof Error) {
+    if (seen.has(error)) return { name: error.name, message: "[circular]" };
+    seen.add(error);
+    try {
+      const rawCode = "code" in error ? (error as { code?: unknown }).code : undefined;
+      const code = typeof rawCode === "string" || typeof rawCode === "number" ? rawCode : undefined;
+      const cause =
+        depth < MAX_ERROR_DEPTH && "cause" in error && error.cause !== undefined
+          ? serializeErrorInternal(error.cause, depth + 1, seen)
+          : undefined;
+      const errors =
+        depth < MAX_ERROR_DEPTH && error instanceof AggregateError && error.errors.length > 0
+          ? error.errors
+              .slice(0, MAX_AGGREGATE_ERRORS)
+              .map((entry) => serializeErrorInternal(entry, depth + 1, seen))
+              .filter((entry): entry is SerializedError => entry !== undefined)
+          : undefined;
+      return {
+        name: error.name,
+        message: redactBearerText(error.message),
+        ...(code === undefined ? {} : { code }),
+        ...(error.stack === undefined ? {} : { stack: redactBearerText(error.stack) }),
+        ...(cause === undefined ? {} : { cause }),
+        ...(errors === undefined || errors.length === 0 ? {} : { errors }),
+      };
+    } finally {
+      seen.delete(error);
+    }
+  }
+  if (typeof error === "string") return { name: "Error", message: redactBearerText(error) };
+  if (error === undefined || error === null) return undefined;
+  return { name: "Error", message: redactBearerText(String(error)) };
+}
+
+export function serializeError(error: unknown): SerializedError | undefined {
+  return serializeErrorInternal(error, 0, new WeakSet<object>());
+}
 
 export function createTraceId(): TraceId {
   return crypto.randomUUID() as TraceId;
@@ -56,7 +114,10 @@ export function isCredentialKey(key: string): boolean {
 }
 
 function sanitize(value: unknown, seen: WeakSet<object>): unknown {
-  if (typeof value === "string") return bearerValuePattern.test(value) ? "[redacted]" : value;
+  if (typeof value === "string") {
+    bearerValuePattern.lastIndex = 0;
+    return bearerValuePattern.test(value) ? "[redacted]" : value;
+  }
   if (
     value === null ||
     typeof value === "boolean" ||
@@ -69,13 +130,7 @@ function sanitize(value: unknown, seen: WeakSet<object>): unknown {
     return undefined;
   }
   if (value instanceof Date) return value.toISOString();
-  if (value instanceof Error) {
-    return {
-      name: value.name,
-      message: value.message,
-      ...(value.stack === undefined ? {} : { stack: value.stack }),
-    };
-  }
+  if (value instanceof Error) return serializeErrorInternal(value, 0, seen);
   if (Array.isArray(value)) return value.map((item) => sanitize(item, seen));
   if (typeof value === "object") {
     if (seen.has(value)) return "[circular]";

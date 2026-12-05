@@ -2,15 +2,24 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { compileCli } from "../../../scripts/release/compile-cli";
 
 import { createInstalledPacksFixture } from "./fixtures/installed-packs.js";
 import { verifyGetAndQueryScenario } from "./scenarios/get-query.js";
+import { verifyConfigDiagnosticsScenario } from "./scenarios/config-diagnostics.js";
+import { verifyAgyHookScenario } from "./scenarios/hook-agy.js";
+import { verifyClaudeHookScenario } from "./scenarios/hook-claude.js";
 import { verifyCodexHookScenario } from "./scenarios/hook-codex.js";
+import { verifyOmpHookScenario } from "./scenarios/hook-omp.js";
 import { verifyWorkbuddyHookScenario } from "./scenarios/hook-workbuddy.js";
 import { verifyZcodeHookScenario } from "./scenarios/hook-zcode.js";
 import { verifyListPacksScenario } from "./scenarios/list-packs.js";
 import { runProcess } from "./support/process.js";
-import { selectProtocolFields } from "./support/protocol.js";
+import {
+  parseSingleResponse,
+  requireSuccessData,
+  selectProtocolFields,
+} from "./support/protocol.js";
 
 const entrypoint = join(import.meta.dir, "../src/main.ts");
 
@@ -22,15 +31,20 @@ async function main(): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), "lorelum-cli-"));
   try {
     await verifySourceEntrypoint(bunExecutable, directory);
+    await verifyConfigDiagnosticsScenario([bunExecutable, entrypoint], directory);
     const executable = join(directory, process.platform === "win32" ? "lore.exe" : "lore");
-    await compileCli(bunExecutable, executable);
+    await compileCli({ outfile: executable });
     await verifyCompiledEntrypoint(executable, directory);
+    await verifyConfigDiagnosticsScenario([executable], directory);
 
     const fixture = await createInstalledPacksFixture(directory);
     await verifyListPacksScenario(executable, fixture, directory);
+    await verifyAgyHookScenario(executable, fixture, directory);
+    await verifyClaudeHookScenario(executable, fixture, directory);
     await verifyCodexHookScenario(executable, fixture, directory);
     await verifyWorkbuddyHookScenario(executable, fixture, directory);
     await verifyZcodeHookScenario(executable, fixture, directory);
+    await verifyOmpHookScenario(executable, fixture, directory);
     await verifyGetAndQueryScenario(executable, fixture, directory);
   } finally {
     await rm(directory, { force: true, recursive: true });
@@ -38,15 +52,20 @@ async function main(): Promise<void> {
 }
 
 async function verifySourceEntrypoint(bunExecutable: string, directory: string): Promise<void> {
-  const defaultVersion = await runProcess([bunExecutable, entrypoint, "--version"]);
-  assert.equal(defaultVersion.exitCode, 0);
-  assert.match(defaultVersion.stdout, /^Lorelum .+ \(protocol 1\)\n$/u);
-  assert.equal(defaultVersion.stderr, "");
-
   const source = await runProcess([bunExecutable, entrypoint, "--version", "--json"]);
   assert.equal(source.exitCode, 0);
   assert.deepEqual(selectProtocolFields(source.stdout), { command: "version", ok: true });
   assert.equal(source.stderr, "");
+
+  const versionData = requireSuccessData(parseSingleResponse(source.stdout), "version");
+  assert.equal(typeof versionData.toolVersion, "string");
+  assert.equal(typeof versionData.protocolVersion, "number");
+  const defaultVersion = await runProcess([bunExecutable, entrypoint, "--version"]);
+  assert.equal(defaultVersion.exitCode, 0);
+  assert.match(defaultVersion.stdout, /^Lorelum /u);
+  assert(defaultVersion.stdout.includes(String(versionData.toolVersion)));
+  assert(defaultVersion.stdout.includes(`protocol ${versionData.protocolVersion}`));
+  assert.equal(defaultVersion.stderr, "");
 
   const hook = await runProcess(
     [
@@ -80,20 +99,6 @@ async function verifySourceEntrypoint(bunExecutable: string, directory: string):
     ok: false,
   });
   assert.equal(hiddenWithoutGrant.stderr, "");
-}
-
-async function compileCli(bunExecutable: string, executable: string): Promise<void> {
-  const build = await runProcess([
-    bunExecutable,
-    "build",
-    "--compile",
-    "--asset",
-    "packages/engine/src/persistence/migrations",
-    entrypoint,
-    "--outfile",
-    executable,
-  ]);
-  assert.equal(build.exitCode, 0, build.stderr || build.stdout);
 }
 
 async function verifyCompiledEntrypoint(executable: string, directory: string): Promise<void> {

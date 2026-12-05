@@ -123,6 +123,7 @@ export function createProjectContextCommands(
       resultSchema: statusResultSchema,
       errorCodes: frameworkErrorCodes,
       exitCodes: [0, 2],
+      usesStoreRoot: true,
       async handler(invocation: CommandInvocation) {
         try {
           const root = resolveInvocationStorageRoot(

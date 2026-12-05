@@ -12,6 +12,7 @@ const empty: BackendQueryResult = {
   mode: "semantic",
   profileId: "a".repeat(64),
   coverage: "complete",
+  ranking: "rrf60",
   results: [],
 };
 const root = { rootPath: "/isolated-test-store" };
@@ -20,7 +21,6 @@ function client(overrides: Partial<BackendClient> = {}): BackendClient {
     ...createBackendClient({
       identity: { instanceId: "test", buildIdentity: "test", protocolVersion: PROTOCOL_VERSION },
       secret: "test",
-      buildIdentity: "test",
     }),
     identity: async () => ({
       instanceId: "test",

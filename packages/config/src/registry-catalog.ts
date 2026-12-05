@@ -13,6 +13,7 @@ const ALIAS_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 const SCP_LOCATOR_PATTERN = /^(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+:.+$/u;
 const LOCK_WAIT_MS = 500;
 const LOCK_RETRY_MS = 25;
+const catalogMutationTails = new Map<string, Promise<void>>();
 
 export interface RegistryCatalogOptions {
   readonly homeDirectory?: string;
@@ -66,22 +67,19 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
+/** Registry maps and their source nodes are frozen at their construction boundaries. */
 function freezeCatalog(
   defaultAlias: string | undefined,
   registries: Readonly<Record<string, RegistryCatalogSource>>,
 ): RegistryCatalog {
   return Object.freeze({
     ...(defaultAlias === undefined ? {} : { defaultAlias }),
-    registries: Object.freeze(
-      Object.fromEntries(
-        Object.entries(registries).map(([alias, source]) => [alias, Object.freeze({ ...source })]),
-      ),
-    ),
+    registries,
   });
 }
 
 function emptyCatalog(): RegistryCatalog {
-  return freezeCatalog(undefined, {});
+  return freezeCatalog(undefined, Object.freeze({}));
 }
 
 function isMissing(error: unknown): boolean {
@@ -89,7 +87,10 @@ function isMissing(error: unknown): boolean {
 }
 
 function errorCode(error: unknown): string | undefined {
-  return typeof error === "object" && error !== null && "code" in error && typeof error.code === "string"
+  return typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string"
     ? error.code
     : undefined;
 }
@@ -98,7 +99,7 @@ function catalogFile(options: RegistryCatalogOptions): string {
   return resolve(resolveLorelumPaths(options.homeDirectory).registryCatalogFile);
 }
 
-function validateAlias(alias: string): void {
+export function validateAlias(alias: string): void {
   if (!ALIAS_PATTERN.test(alias) || alias === "official") throw new RegistryCatalogError();
 }
 
@@ -137,8 +138,10 @@ function validateRemoteRepositoryPath(pathname: string): void {
  * hand-edited values before `registry list` can ever echo them. The CLI still
  * owns full remote normalization and the final transport validation.
  */
-function validateRemoteLocator(locator: string): void {
-  if (locator === "" || hasForbiddenLocatorCharacters(locator)) throw new RegistryCatalogError();
+export function validateRemoteLocator(locator: string): void {
+  if (!locator || hasForbiddenLocatorCharacters(locator) || /[?#]/u.test(locator)) {
+    throw new RegistryCatalogError();
+  }
 
   if (locator.startsWith("https://") || locator.startsWith("ssh://")) {
     const rawPathStart = locator.indexOf("/", locator.indexOf("://") + 3);
@@ -158,7 +161,8 @@ function validateRemoteLocator(locator: string): void {
       url.search !== "" ||
       url.hash !== "" ||
       (isHttps && (url.username !== "" || url.password !== "")) ||
-      (isSsh && (url.password !== "" || (url.username !== "" && !/^[A-Za-z0-9._-]+$/u.test(url.username))))
+      (isSsh &&
+        (url.password !== "" || (url.username !== "" && !/^[A-Za-z0-9._-]+$/u.test(url.username))))
     ) {
       throw new RegistryCatalogError();
     }
@@ -166,7 +170,14 @@ function validateRemoteLocator(locator: string): void {
   }
 
   const separator = locator.indexOf(":");
-  if (!SCP_LOCATOR_PATTERN.test(locator) || separator === -1) throw new RegistryCatalogError();
+  if (
+    !SCP_LOCATOR_PATTERN.test(locator) ||
+    /^(?:file|[a-z]):/iu.test(locator) ||
+    locator.startsWith("-") ||
+    locator.includes("::")
+  ) {
+    throw new RegistryCatalogError();
+  }
   const pathname = locator.slice(separator + 1);
   if (pathname.startsWith("/")) throw new RegistryCatalogError();
   validateRemoteRepositoryPath(`/${pathname}`);
@@ -192,10 +203,12 @@ function validateSource(source: RegistryCatalogSource): void {
 }
 
 function sourcesEqual(left: RegistryCatalogSource, right: RegistryCatalogSource): boolean {
-  return left.kind === right.kind &&
+  return (
+    left.kind === right.kind &&
     (left.kind === "remote-git"
       ? left.locator === (right as Extract<RegistryCatalogSource, { kind: "remote-git" }>).locator
-      : left.worktree === (right as Extract<RegistryCatalogSource, { kind: "local-git" }>).worktree);
+      : left.worktree === (right as Extract<RegistryCatalogSource, { kind: "local-git" }>).worktree)
+  );
 }
 
 function parseCatalog(value: unknown): RegistryCatalog {
@@ -208,7 +221,12 @@ function parseCatalog(value: unknown): RegistryCatalog {
     throw new RegistryCatalogError();
   }
   const defaultAlias = value.default;
-  if (defaultAlias !== undefined && (typeof defaultAlias !== "string" || defaultAlias === "official" || !ALIAS_PATTERN.test(defaultAlias))) {
+  if (
+    defaultAlias !== undefined &&
+    (typeof defaultAlias !== "string" ||
+      defaultAlias === "official" ||
+      !ALIAS_PATTERN.test(defaultAlias))
+  ) {
     throw new RegistryCatalogError();
   }
 
@@ -222,7 +240,10 @@ function parseCatalog(value: unknown): RegistryCatalog {
       throw new RegistryCatalogError();
     }
     if (rawSource.kind === "remote-git") {
-      if (Object.keys(rawSource).some((key) => key !== "kind" && key !== "locator") || typeof rawSource.locator !== "string") {
+      if (
+        Object.keys(rawSource).some((key) => key !== "kind" && key !== "locator") ||
+        typeof rawSource.locator !== "string"
+      ) {
         throw new RegistryCatalogError();
       }
       const source = Object.freeze({ kind: "remote-git" as const, locator: rawSource.locator });
@@ -231,7 +252,10 @@ function parseCatalog(value: unknown): RegistryCatalog {
       continue;
     }
     if (rawSource.kind === "local-git") {
-      if (Object.keys(rawSource).some((key) => key !== "kind" && key !== "worktree") || typeof rawSource.worktree !== "string") {
+      if (
+        Object.keys(rawSource).some((key) => key !== "kind" && key !== "worktree") ||
+        typeof rawSource.worktree !== "string"
+      ) {
         throw new RegistryCatalogError();
       }
       const source = Object.freeze({ kind: "local-git" as const, worktree: rawSource.worktree });
@@ -241,8 +265,9 @@ function parseCatalog(value: unknown): RegistryCatalog {
     }
     throw new RegistryCatalogError();
   }
-  if (defaultAlias !== undefined && registries[defaultAlias] === undefined) throw new RegistryCatalogError();
-  return freezeCatalog(defaultAlias, registries);
+  if (defaultAlias !== undefined && registries[defaultAlias] === undefined)
+    throw new RegistryCatalogError();
+  return freezeCatalog(defaultAlias, Object.freeze(registries));
 }
 
 async function inspectParent(directory: string, create: boolean): Promise<void> {
@@ -250,7 +275,10 @@ async function inspectParent(directory: string, create: boolean): Promise<void> 
   const root = parse(absolute).root;
   let current = root;
   /* eslint-disable no-await-in-loop -- each parent must be checked before its child. */
-  for (const part of absolute.slice(root.length).split(/[\\/]+/u).filter(Boolean)) {
+  for (const part of absolute
+    .slice(root.length)
+    .split(/[\\/]+/u)
+    .filter(Boolean)) {
     current = join(current, part);
     const info = await lstat(current).catch((error: unknown) => {
       if (isMissing(error)) return undefined;
@@ -259,26 +287,25 @@ async function inspectParent(directory: string, create: boolean): Promise<void> 
     if (info === undefined) {
       if (!create) return;
       await mkdir(current, { mode: 0o700 }).catch((error: unknown) => {
-        if (!isMissing(error) && !(typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST")) {
+        if (
+          !isMissing(error) &&
+          !(
+            typeof error === "object" &&
+            error !== null &&
+            "code" in error &&
+            error.code === "EEXIST"
+          )
+        ) {
           throw new RegistryCatalogError();
         }
       });
       const created = await lstat(current).catch(() => undefined);
-      if (
-        created === undefined ||
-        !created.isDirectory() ||
-        created.isSymbolicLink() ||
-        (current === absolute && process.platform !== "win32" && (created.mode & 0o077) !== 0)
-      ) {
+      if (created === undefined || !created.isDirectory() || created.isSymbolicLink()) {
         throw new RegistryCatalogError();
       }
       continue;
     }
-    if (
-      !info.isDirectory() ||
-      info.isSymbolicLink() ||
-      (current === absolute && process.platform !== "win32" && (info.mode & 0o077) !== 0)
-    ) {
+    if (!info.isDirectory() || info.isSymbolicLink()) {
       throw new RegistryCatalogError();
     }
   }
@@ -294,7 +321,6 @@ async function openExistingCatalog(path: string): Promise<FileHandle | undefined
   if (!info.isFile() || info.isSymbolicLink() || info.size > MAX_CONFIG_BYTES) {
     throw new RegistryCatalogError();
   }
-  if (process.platform !== "win32" && (info.mode & 0o077) !== 0) throw new RegistryCatalogError();
   try {
     return await open(path, "r");
   } catch {
@@ -345,7 +371,10 @@ async function acquireLock(path: string): Promise<() => Promise<void>> {
       await lock.close();
       return async () => unlink(lockPath).catch(() => undefined);
     } catch (error) {
-      if (!isMissing(error) && !(typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST")) {
+      if (
+        !isMissing(error) &&
+        !(typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST")
+      ) {
         throw new RegistryCatalogError();
       }
       if (Date.now() >= deadline) throw new RegistryCatalogBusyError();
@@ -407,15 +436,29 @@ async function mutateCatalog<T>(
   mutate: (catalog: RegistryCatalog) => Readonly<{ catalog: RegistryCatalog; result: T }>,
 ): Promise<T> {
   const path = catalogFile(options);
-  await inspectParent(dirname(path), true);
-  const release = await acquireLock(path);
+  // Local writers queue instead of polling each other's lock and consuming the
+  // external-writer deadline before their turn. Keep the file lock for other processes.
+  const previous = catalogMutationTails.get(path);
+  let finish!: () => void;
+  const pending = new Promise<void>((done) => {
+    finish = done;
+  });
+  catalogMutationTails.set(path, pending);
+  await previous;
   try {
-    const current = await readCatalogFile(path);
-    const next = mutate(current);
-    if (next.catalog !== current) await writeCatalogFile(path, next.catalog);
-    return next.result;
+    await inspectParent(dirname(path), true);
+    const release = await acquireLock(path);
+    try {
+      const current = await readCatalogFile(path);
+      const next = mutate(current);
+      if (next.catalog !== current) await writeCatalogFile(path, next.catalog);
+      return next.result;
+    } finally {
+      await release();
+    }
   } finally {
-    await release();
+    finish();
+    if (catalogMutationTails.get(path) === pending) catalogMutationTails.delete(path);
   }
 }
 
@@ -431,15 +474,22 @@ export async function addRegistryCatalogSource(
   options: RegistryCatalogOptions = {},
 ): Promise<AddRegistryCatalogSourceResult> {
   validateAlias(alias);
-  validateSource(source);
+  const snapshot = Object.freeze({ ...source });
+  validateSource(snapshot);
   return mutateCatalog<AddRegistryCatalogSourceResult>(options, (catalog) => {
     const current = catalog.registries[alias];
     if (current !== undefined) {
-      if (!sourcesEqual(current, source)) throw new RegistryCatalogConflictError();
+      if (!sourcesEqual(current, snapshot)) throw new RegistryCatalogConflictError();
       return Object.freeze({ catalog, result: Object.freeze({ catalog, idempotent: true }) });
     }
-    const next = freezeCatalog(catalog.defaultAlias, { ...catalog.registries, [alias]: source });
-    return Object.freeze({ catalog: next, result: Object.freeze({ catalog: next, idempotent: false }) });
+    const next = freezeCatalog(
+      catalog.defaultAlias,
+      Object.freeze({ ...catalog.registries, [alias]: snapshot }),
+    );
+    return Object.freeze({
+      catalog: next,
+      result: Object.freeze({ catalog: next, idempotent: false }),
+    });
   });
 }
 
@@ -452,7 +502,10 @@ export async function removeRegistryCatalogSource(
     if (catalog.registries[alias] === undefined) throw new RegistryCatalogNotFoundError();
     const registries = { ...catalog.registries };
     delete registries[alias];
-    const next = freezeCatalog(catalog.defaultAlias === alias ? undefined : catalog.defaultAlias, registries);
+    const next = freezeCatalog(
+      catalog.defaultAlias === alias ? undefined : catalog.defaultAlias,
+      Object.freeze(registries),
+    );
     return Object.freeze({ catalog: next, result: next });
   });
 }

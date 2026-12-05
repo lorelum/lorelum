@@ -14,11 +14,15 @@ import type { QueryRequest, QueryService, StorageRoot } from "@lorelum/engine";
 import { createBackendApp } from "../app";
 import { createEmbeddingService, type EmbeddingService } from "../modules/embedding/service";
 import { createBackendService } from "../modules/backend/service";
-import type { InstanceIdentity } from "../protocol/identity";
-import { BackendRemoteError } from "../protocol/errors";
+import { identityProof, type InstanceIdentity } from "../protocol/identity";
+import { backendErrorBody, BackendRemoteError } from "../protocol/errors";
 import { EmbeddingError } from "../modules/embedding/errors";
-import { EMBEDDING_MODEL, ENCODING_ID } from "../modules/embedding/model";
-import { PROTOCOL_VERSION } from "../protocol/constants";
+import {
+  EMBEDDING_MODEL,
+  ENCODING_ID,
+  type PreparedEmbeddingResources,
+} from "../modules/embedding/model";
+import { BACKEND_ROUTES, PROTOCOL_VERSION } from "../protocol/constants";
 import { DEFAULT_BACKEND_SETTINGS } from "../config/model";
 import { createBackendClient } from "./client";
 import { createContentAddressedSemanticRuntimeStub } from "../modules/query/content-addressed-semantic-runtime.test-helper";
@@ -31,6 +35,12 @@ const identity = Object.freeze({
   buildIdentity: "test-build",
   protocolVersion: PROTOCOL_VERSION,
 });
+const buildProvenance = {
+  toolVersion: "test-version",
+  revision: null,
+  dirty: null,
+  buildKind: "source" as const,
+};
 const secret = "a secret used only by tests";
 const apps: Array<ReturnType<typeof createBackendApp>> = [];
 
@@ -55,7 +65,12 @@ function runningApp(
     },
   };
   const app = createBackendApp({
-    backend: createBackendService({ identity: backendIdentity, secret, onStop: () => undefined }),
+    backend: createBackendService({
+      identity: backendIdentity,
+      build: { ...buildProvenance, buildIdentity: backendIdentity.buildIdentity },
+      secret,
+      onStop: () => undefined,
+    }),
     ...(embedding === undefined ? {} : { embedding }),
     keywordQueryService: keywordService,
     semanticRuntime,
@@ -68,10 +83,269 @@ function runningApp(
   return { app, url: `http://127.0.0.1:${app.server.port}` };
 }
 
+async function withLoopbackServer(
+  fetch: (request: Request) => Response | Promise<Response>,
+  run: (url: string) => Promise<void>,
+) {
+  const server = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch });
+  try {
+    await run(`http://127.0.0.1:${server.port}`);
+  } finally {
+    await server.stop(true);
+  }
+}
+
+function identityResponse(request: Request, presented: InstanceIdentity = identity) {
+  const nonce = new URL(request.url).searchParams.get("nonce")!;
+  return Response.json({ ...presented, proof: identityProof(secret, nonce, presented) });
+}
+
+describe("verified backend client sessions", () => {
+  test("continues authenticated business requests without a working identity endpoint", async () => {
+    let identifyAvailable = true;
+    const requests: Request[] = [];
+    await withLoopbackServer(
+      (request) => {
+        requests.push(request);
+        if (new URL(request.url).pathname === BACKEND_ROUTES.identity)
+          return identifyAvailable
+            ? identityResponse(request)
+            : Response.json(backendErrorBody("backend.unavailable"), { status: 503 });
+        if (request.headers.get("authorization") !== `Bearer ${secret}`)
+          return Response.json(backendErrorBody("backend.unauthorized"), { status: 401 });
+        return Response.json({ mode: "keyword", results: [] });
+      },
+      async (url) => {
+        const client = createBackendClient({
+          identity,
+          secret,
+          baseUrl: url,
+        });
+        const root = { rootPath: "/tmp/client-session" };
+        const query = { text: "search", mode: "keyword" } as const;
+        await expect(client.query(root, query)).resolves.toEqual({ mode: "keyword", results: [] });
+        identifyAvailable = false;
+        await expect(client.query(root, query)).resolves.toEqual({ mode: "keyword", results: [] });
+        const businessRequests = requests.filter(
+          (request) => new URL(request.url).pathname === BACKEND_ROUTES.query,
+        );
+        for (const request of businessRequests) {
+          expect(request.headers.get("authorization")).toBe(`Bearer ${secret}`);
+          expect(request.headers.get("host")).toBe(new URL(url).host);
+          expect(request.headers.get("origin")).toBeNull();
+        }
+        await expect(client.identity()).rejects.toMatchObject({ code: "backend.unavailable" });
+        const freshClient = createBackendClient({
+          identity,
+          secret,
+          baseUrl: url,
+        });
+        await expect(freshClient.query(root, query)).rejects.toMatchObject({
+          code: "backend.unavailable",
+        });
+        identifyAvailable = true;
+        await expect(client.identity()).resolves.toMatchObject(identity);
+      },
+    );
+  });
+
+  test("explicit identify challenges again and a failed check preserves the verified identity", async () => {
+    let presented: InstanceIdentity = identity;
+    const nonces: string[] = [];
+    await withLoopbackServer(
+      (request) => {
+        const url = new URL(request.url);
+        if (url.pathname === BACKEND_ROUTES.identity) {
+          nonces.push(url.searchParams.get("nonce")!);
+          return identityResponse(request, presented);
+        }
+        return Response.json({
+          state: "ready",
+          model: "unloaded",
+          instanceId: identity.instanceId,
+          buildIdentity: identity.buildIdentity,
+          backendProtocolVersion: identity.protocolVersion,
+          build: buildProvenance,
+        });
+      },
+      async (url) => {
+        const client = createBackendClient({
+          identity,
+          secret,
+          baseUrl: url,
+        });
+        const verified = await client.identity();
+        // A public response is not the client's private verified identity.
+        verified.buildIdentity = "caller-edited";
+        await expect(client.status()).resolves.toMatchObject({ state: "ready" });
+        await expect(client.identity()).resolves.toMatchObject(identity);
+        expect(nonces[0]).toMatch(/^[a-f0-9]{64}$/);
+        expect(nonces[1]).not.toBe(nonces[0]);
+        presented = { ...identity, buildIdentity: "replacement-build" };
+        await expect(client.identity()).rejects.toMatchObject({ code: "backend.state-invalid" });
+        await expect(client.status()).resolves.toMatchObject({ state: "ready" });
+      },
+    );
+  });
+
+  test.each([
+    [{ ...identity, instanceId: "replacement-instance" }, "backend.state-invalid"],
+    [{ ...identity, buildIdentity: "replacement-build" }, "backend.state-invalid"],
+    [{ ...identity, protocolVersion: PROTOCOL_VERSION + 1 }, "backend.state-invalid"],
+  ] as const)(
+    "rejects identity data that differs from the owned runtime record %j",
+    async (presented, code) => {
+      await withLoopbackServer(
+        (request) => identityResponse(request, presented),
+        async (url) => {
+          const client = createBackendClient({
+            identity,
+            secret,
+            baseUrl: url,
+          });
+          await expect(client.status()).rejects.toMatchObject({ code });
+        },
+      );
+    },
+  );
+
+  test("rejects a valid-shaped identity with an invalid nonce proof", async () => {
+    await withLoopbackServer(
+      () => Response.json({ ...identity, proof: "0".repeat(64) }),
+      async (url) => {
+        const client = createBackendClient({
+          identity,
+          secret,
+          baseUrl: url,
+        });
+        await expect(client.stop()).rejects.toMatchObject({ code: "backend.port-conflict" });
+      },
+    );
+  });
+
+  test.each(["cancellation", "deadline"] as const)(
+    "keeps concurrent first-request %s scoped to its own caller",
+    async (failure) => {
+      let firstArrived!: () => void;
+      const arrived = new Promise<void>((resolve) => {
+        firstArrived = resolve;
+      });
+      let releaseFirst!: () => void;
+      const held = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let secondArrived!: () => void;
+      const secondIdentifying = new Promise<void>((resolve) => {
+        secondArrived = resolve;
+      });
+      let releaseSecond!: () => void;
+      const secondHeld = new Promise<void>((resolve) => {
+        releaseSecond = resolve;
+      });
+      const identityNonces: string[] = [];
+      let businessRequests = 0;
+      await withLoopbackServer(
+        async (request) => {
+          if (new URL(request.url).pathname === BACKEND_ROUTES.identity) {
+            identityNonces.push(new URL(request.url).searchParams.get("nonce")!);
+            if (identityNonces.length === 1) {
+              firstArrived();
+              await held;
+            } else {
+              secondArrived();
+              await secondHeld;
+            }
+            return identityResponse(request);
+          }
+          businessRequests++;
+          return Response.json({ mode: "keyword", results: [] });
+        },
+        async (url) => {
+          try {
+            const client = createBackendClient({
+              identity,
+              secret,
+              baseUrl: url,
+              timeoutMs: 1_000,
+            });
+            const controller = new AbortController();
+            const cancelled = new Error("cancel first caller only");
+            // Capture the outcome without a Bun promise matcher, which may wait synchronously
+            // before the test reaches its barriers or abort.
+            const first = client
+              .query(
+                { rootPath: "/tmp/client-concurrent-session" },
+                { text: "first", mode: "keyword" },
+                failure === "cancellation"
+                  ? { signal: controller.signal }
+                  : { deadline: Date.now() + 100 },
+              )
+              .catch((error: unknown) => error);
+            await arrived;
+            const second = client
+              .query(
+                { rootPath: "/tmp/client-concurrent-session" },
+                { text: "second", mode: "keyword" },
+              )
+              .catch((error: unknown) => error);
+            // Keep the other caller pending on its own challenge while the first caller fails.
+            await secondIdentifying;
+            if (failure === "cancellation") controller.abort(cancelled);
+            const firstOutcome = await first;
+            if (failure === "cancellation") expect(firstOutcome).toBe(cancelled);
+            else expect(firstOutcome).toMatchObject({ code: "backend.deadline-exceeded" });
+            expect(identityNonces).toHaveLength(2);
+            expect(identityNonces[1]).not.toBe(identityNonces[0]);
+            releaseSecond();
+            expect(await second).toEqual({ mode: "keyword", results: [] });
+            expect(businessRequests).toBe(1);
+          } finally {
+            releaseFirst();
+            releaseSecond();
+          }
+        },
+      );
+    },
+  );
+
+  test("rejects a replacement instance credential without re-admitting or replaying business", async () => {
+    let replaced = false;
+    await withLoopbackServer(
+      (request) => {
+        if (new URL(request.url).pathname === BACKEND_ROUTES.identity) {
+          if (replaced)
+            return identityResponse(request, { ...identity, instanceId: "replacement" });
+          return identityResponse(request);
+        }
+        if (replaced)
+          return Response.json(backendErrorBody("backend.unauthorized"), { status: 401 });
+        return Response.json({
+          state: "ready",
+          model: "unloaded",
+          instanceId: identity.instanceId,
+          buildIdentity: identity.buildIdentity,
+          backendProtocolVersion: identity.protocolVersion,
+          build: buildProvenance,
+        });
+      },
+      async (url) => {
+        const client = createBackendClient({
+          identity,
+          secret,
+          baseUrl: url,
+        });
+        await expect(client.status()).resolves.toMatchObject({ state: "ready" });
+        replaced = true;
+        await expect(client.status()).rejects.toMatchObject({ code: "backend.unauthorized" });
+      },
+    );
+  });
+});
+
 describe("createBackendClient", () => {
   test("configured preparation returns before transfer completion and explicit load joins it", async () => {
-    let finish!: (value: string) => void;
-    const transfer = new Promise<string>((resolve) => {
+    let finish!: (value: PreparedEmbeddingResources) => void;
+    const transfer = new Promise<PreparedEmbeddingResources>((resolve) => {
       finish = resolve;
     });
     let prepares = 0;
@@ -85,7 +359,7 @@ describe("createBackendClient", () => {
       createRuntime: () => ({
         start: async () => {},
         stop: async () => {},
-        encode: async () => [],
+        encodeBatch: async () => [],
         exited: new Promise<void>(() => {}),
       }),
     });
@@ -93,7 +367,6 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: identity.buildIdentity,
       baseUrl: url,
     });
     const accepted = await client.beginModelPreparation();
@@ -101,7 +374,7 @@ describe("createBackendClient", () => {
     expect((await client.beginModelPreparation()).preparationId).toBe(accepted.preparationId);
     const explicit = client.loadModel();
     expect((await client.modelPreparation(accepted.preparationId)).status.state).toBe("loading");
-    finish("fixture");
+    finish({ modelPath: "fixture", executable: "fixture-native", buildIdentity: "fixture-build" });
     expect((await explicit).state).toBe("ready");
     expect((await client.modelPreparation(accepted.preparationId)).status.state).toBe("ready");
     expect(prepares).toBe(1);
@@ -142,14 +415,13 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: identity.buildIdentity,
       baseUrl: url,
     });
     await expect(client.modelPreparation(expectedId)).rejects.toMatchObject({
       code: "embedding.preparation-expired",
     });
   });
-  test("authenticates the service before making a strict-build query", async () => {
+  test("authenticates the service before making an ordinary query", async () => {
     const calls: unknown[] = [];
     const { url } = runningApp({
       async query(root, request) {
@@ -160,7 +432,6 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: "test-build",
       baseUrl: url,
     });
 
@@ -173,6 +444,57 @@ describe("createBackendClient", () => {
     expect(calls).toEqual([
       { root: { rootPath: "/tmp/lorelum-client-test" }, request: { text: "search" } },
     ]);
+  });
+
+  test("preserves corpus-empty reasons received for keyword and semantic queries", async () => {
+    const semanticRuntime = createContentAddressedSemanticRuntimeStub({
+      async query() {
+        return {
+          mode: "semantic",
+          profileId: "a".repeat(64),
+          coverage: "complete",
+          ranking: "rrf60",
+          results: [],
+          emptyReason: "corpus-empty",
+        };
+      },
+    });
+    const { url } = runningApp(
+      {
+        async query() {
+          return { mode: "keyword", results: [], emptyReason: "corpus-empty" };
+        },
+      },
+      identity,
+      undefined,
+      semanticRuntime,
+    );
+    const client = createBackendClient({
+      identity,
+      secret,
+      baseUrl: url,
+    });
+
+    await expect(
+      client.query(
+        { rootPath: "/tmp/lorelum-client-empty" },
+        { text: "anything", mode: "keyword" },
+      ),
+    ).resolves.toEqual({
+      mode: "keyword",
+      results: [],
+      emptyReason: "corpus-empty",
+    });
+    await expect(
+      client.query({ rootPath: "/tmp/lorelum-client-empty" }, { text: "anything" }),
+    ).resolves.toEqual({
+      mode: "semantic",
+      profileId: "a".repeat(64),
+      coverage: "complete",
+      ranking: "rrf60",
+      results: [],
+      emptyReason: "corpus-empty",
+    });
   });
 
   test("propagates the caller trace without treating it as an authentication credential", async () => {
@@ -192,7 +514,6 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: identity.buildIdentity,
       baseUrl: url,
       traceId,
     });
@@ -238,7 +559,6 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: identity.buildIdentity,
       baseUrl: url,
       traceId,
       diagnosticLevel: "debug",
@@ -259,37 +579,39 @@ describe("createBackendClient", () => {
     );
   });
 
-  test("does not send ordinary requests to a service with a different build", async () => {
-    const { url } = runningApp();
-    const client = createBackendClient({
-      identity,
-      secret,
-      buildIdentity: "different-build",
-      baseUrl: url,
-    });
-
-    await expect(
-      client.query({ rootPath: "/tmp/lorelum-client-test" }, { text: "search", mode: "keyword" }),
-    ).rejects.toEqual(expect.objectContaining({ code: "backend.build-mismatch" }));
-    await expect(client.statusModel()).rejects.toEqual(
-      expect.objectContaining({ code: "backend.build-mismatch" }),
-    );
-  });
-
-  test("stops an authenticated service with a different build", async () => {
-    const { url } = runningApp();
-    const client = createBackendClient({
-      identity,
-      secret,
-      buildIdentity: "different-build",
-      baseUrl: url,
-    });
-
-    await expect(client.stop()).resolves.toMatchObject({
-      state: "stopping",
+  test("regular stop stays unconditional and stopIfIdle sends the guarded request", async () => {
+    const stopBodies: string[] = [];
+    const status = {
+      state: "stopping" as const,
+      model: "unloaded" as const,
       instanceId: identity.instanceId,
       buildIdentity: identity.buildIdentity,
-    });
+      backendProtocolVersion: PROTOCOL_VERSION,
+      build: buildProvenance,
+    };
+    await withLoopbackServer(
+      async (request) => {
+        if (new URL(request.url).pathname === BACKEND_ROUTES.identity)
+          return identityResponse(request);
+        if (new URL(request.url).pathname === BACKEND_ROUTES.stop) {
+          const body = await request.text();
+          stopBodies.push(body);
+          return body === ""
+            ? Response.json(status)
+            : Response.json({ state: "deferred", reason: "active-long-task" });
+        }
+        return Response.json(backendErrorBody("backend.unavailable"), { status: 503 });
+      },
+      async (url) => {
+        const client = createBackendClient({ identity, secret, baseUrl: url });
+        await expect(client.stop()).resolves.toMatchObject({ state: "stopping" });
+        await expect(client.stopIfIdle()).resolves.toEqual({
+          state: "deferred",
+          reason: "active-long-task",
+        });
+        expect(stopBodies).toEqual(["", JSON.stringify({ ifIdle: true })]);
+      },
+    );
   });
 
   test("preserves the established domain error code from a query response", async () => {
@@ -301,7 +623,6 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: "test-build",
       baseUrl: url,
     });
 
@@ -315,7 +636,6 @@ describe("createBackendClient", () => {
       createBackendClient({
         identity,
         secret,
-        buildIdentity: "test-build",
         baseUrl: "http://example.test",
       }),
     ).toThrow(TypeError);
@@ -323,7 +643,6 @@ describe("createBackendClient", () => {
       createBackendClient({
         identity,
         secret,
-        buildIdentity: "test-build",
         baseUrl: "http://localhost:26186/query",
       }),
     ).toThrow(TypeError);
@@ -370,7 +689,6 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: identity.buildIdentity,
       baseUrl: url,
     });
 
@@ -385,12 +703,17 @@ describe("createBackendClient", () => {
 
   test("load polls asynchronous preparation beyond the native startup budget and maps failure", async () => {
     const phases: string[] = [];
+    const resource = {
+      kind: "native",
+      file: "native/darwin-arm64/llama-server",
+      check: "missing",
+    } as const;
     const embedding = createEmbeddingService({
       settings: { ...DEFAULT_BACKEND_SETTINGS, startupTimeoutMs: 10 },
       prepareModel: async (_, progress) => {
         progress({ phase: "downloading", downloadedBytes: 10, totalBytes: 100 });
         await Bun.sleep(300);
-        throw new EmbeddingError("embedding.download-failed");
+        throw new EmbeddingError("embedding.native-resource-invalid", undefined, resource);
       },
       createRuntime: () => {
         throw new Error("download must finish first");
@@ -400,13 +723,16 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: identity.buildIdentity,
       baseUrl: url,
       timeoutMs: 1000,
     });
     await expect(
       client.loadModel({ onProgress: (value) => phases.push(value.progress!.phase) }),
-    ).rejects.toMatchObject({ code: "embedding.download-failed" });
+    ).rejects.toMatchObject({ code: "embedding.native-resource-invalid", resource });
+    await expect(client.beginModelPreparation()).rejects.toMatchObject({
+      code: "embedding.native-resource-invalid",
+      resource,
+    });
     expect(phases).toContain("downloading");
     await expect(
       client.embed("query", Array(EMBEDDING_MODEL.maxInputs + 1).fill("x")),
@@ -453,7 +779,6 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: identity.buildIdentity,
       baseUrl: url,
       timeoutMs: 1_000,
       shutdownTimeoutMs: 10,
@@ -504,7 +829,6 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: identity.buildIdentity,
       baseUrl: url,
     });
     await expect(client.embed("query", ["hello", "world"])).rejects.toMatchObject({
@@ -543,7 +867,6 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: identity.buildIdentity,
       baseUrl: url,
       traceId,
     });
@@ -586,7 +909,6 @@ describe("createBackendClient", () => {
     const client = createBackendClient({
       identity,
       secret,
-      buildIdentity: identity.buildIdentity,
       baseUrl: url,
     });
 
@@ -612,7 +934,6 @@ describe("createBackendClient", () => {
       const client = createBackendClient({
         identity,
         secret,
-        buildIdentity: identity.buildIdentity,
         baseUrl: url,
       });
       const cwd = join(root, "workspace");
@@ -663,6 +984,15 @@ describe("createBackendClient", () => {
       expect(await client.readRecentHints("codex", explicitSession.sessionId)).toEqual([hint]);
       expect(await client.readRecentHints("codex", event.sessionId)).toEqual([]);
 
+      // Explicit session reporting and authenticated hint reads accept omp without shell windows.
+      await Promise.all(
+        (["agy", "omp", "claude", "cursor", "workbuddy", "zcode"] as const).map(async (hostKey) => {
+          const session = { hostKey, sessionId: "explicit-host-session" };
+          await client.recordSuccessfulGet(cwd, hint, session);
+          expect(await client.readRecentHints(hostKey, session.sessionId)).toEqual([hint]);
+        }),
+      );
+
       await client.routeToolEvent(event);
       await client.recordSuccessfulGet(cwd, hint);
       expect(await client.readRecentHints("codex", event.sessionId)).toEqual([hint]);
@@ -695,15 +1025,54 @@ test("rejects a mismatched protocol before sending control or model requests", a
   const client = createBackendClient({
     identity: mismatchedIdentity,
     secret,
-    buildIdentity: "test-build",
     baseUrl: url,
   });
-  await expect(client.status()).rejects.toMatchObject({ code: "backend.protocol-mismatch" });
+  await expect(client.status()).rejects.toMatchObject({
+    code: "backend.protocol-mismatch",
+    message: expect.stringContaining(
+      `Backend: version unknown, build ${mismatchedIdentity.buildIdentity}, Backend protocol ${mismatchedIdentity.protocolVersion}.`,
+    ),
+  });
+  await expect(client.status()).rejects.toMatchObject({
+    message: expect.stringContaining(`CLI Backend protocol: ${PROTOCOL_VERSION}.`),
+  });
+  await expect(client.status()).rejects.toMatchObject({
+    message: expect.stringContaining("Run `lore backend stop --if-idle`; only if stopped"),
+  });
   await expect(client.stop()).rejects.toMatchObject({ code: "backend.protocol-mismatch" });
   await expect(client.loadModel()).rejects.toMatchObject({ code: "backend.protocol-mismatch" });
   await expect(client.beginModelPreparation()).rejects.toMatchObject({
     code: "backend.protocol-mismatch",
   });
+});
+
+test("refuses v4 status and query requests until the guarded protocol handoff", async () => {
+  const legacyIdentity = { ...identity, protocolVersion: 4 };
+  let businessRequests = 0;
+  await withLoopbackServer(
+    (request) => {
+      if (new URL(request.url).pathname === BACKEND_ROUTES.identity)
+        return identityResponse(request, legacyIdentity);
+      businessRequests++;
+      return Response.json({ state: "ready", model: "unloaded" });
+    },
+    async (url) => {
+      const client = createBackendClient({ identity: legacyIdentity, secret, baseUrl: url });
+      await expect(client.status()).rejects.toMatchObject({
+        code: "backend.protocol-mismatch",
+        message: expect.stringContaining(
+          `Backend: version unknown, build ${legacyIdentity.buildIdentity}, Backend protocol ${legacyIdentity.protocolVersion}.`,
+        ),
+      });
+      await expect(
+        client.query({ rootPath: "/tmp/lorelum-client-test" }, { text: "meaning" }),
+      ).rejects.toMatchObject({
+        code: "backend.protocol-mismatch",
+        message: expect.stringContaining("lore backend stop --if-idle"),
+      });
+      expect(businessRequests).toBe(0);
+    },
+  );
 });
 
 test("round-trips semantic query metadata", async () => {
@@ -713,12 +1082,13 @@ test("round-trips semantic query metadata", async () => {
     identity,
     undefined,
     createContentAddressedSemanticRuntimeStub({
-      async query(_root: StorageRoot, _target, request: QueryRequest) {
+      async query(_root: StorageRoot, _target, request: QueryRequest, policy) {
         calls.push(request);
         return {
           mode: "semantic",
           profileId: "b".repeat(64),
           coverage: "complete" as const,
+          ranking: policy.ranking,
           results: [],
         };
       },
@@ -727,7 +1097,6 @@ test("round-trips semantic query metadata", async () => {
   const client = createBackendClient({
     identity,
     secret,
-    buildIdentity: identity.buildIdentity,
     baseUrl: url,
   });
 
@@ -737,6 +1106,7 @@ test("round-trips semantic query metadata", async () => {
     mode: "semantic",
     profileId: "b".repeat(64),
     coverage: "complete",
+    ranking: "rrf60",
     results: [],
   });
   expect(calls).toEqual([{ text: "meaning" }]);
@@ -756,11 +1126,82 @@ test("preserves semantic index errors through the client boundary", async () => 
   const client = createBackendClient({
     identity,
     secret,
-    buildIdentity: identity.buildIdentity,
     baseUrl: url,
   });
 
   await expect(
     client.query({ rootPath: "/tmp/lorelum-client-test" }, { text: "meaning" }),
   ).rejects.toMatchObject({ code: "semantic.index-not-ready" });
+});
+
+test("round-trips per-request retrieval methods for queries and every index target route", async () => {
+  const calls: unknown[] = [];
+  const { url } = runningApp(
+    undefined,
+    identity,
+    undefined,
+    createContentAddressedSemanticRuntimeStub({
+      async query(_root, target, _query, policy) {
+        calls.push(["query", target.retrievalMethod]);
+        return {
+          mode: "semantic",
+          coverage: "complete",
+          ranking: policy.ranking,
+          profileId: "b".repeat(64),
+          results: [],
+        };
+      },
+      async indexStatus(_root, target) {
+        calls.push(["status", target.retrievalMethod]);
+        return { state: "missing", profileId: "b".repeat(64) };
+      },
+      async build(_root, target) {
+        calls.push(["build", target.retrievalMethod]);
+        return { state: "queued", operationId: crypto.randomUUID() };
+      },
+      async rebuild(_root, target) {
+        calls.push(["rebuild", target.retrievalMethod]);
+        return { state: "queued", operationId: crypto.randomUUID() };
+      },
+    }),
+  );
+  const client = createBackendClient({
+    identity,
+    secret,
+    baseUrl: url,
+  });
+  const root = { rootPath: "/tmp/lorelum-client-methods" };
+  for (const retrievalMethod of ["single-vector", "multi-view-vector"] as const) {
+    await expect(
+      client.query(root, { text: "Method selection", retrievalMethod }),
+    ).resolves.toMatchObject({ ranking: "vector" });
+    await client.indexStatus(root, { retrievalMethod });
+    await client.buildIndex(root, { retrievalMethod });
+    await client.rebuildIndex(root, {
+      retrievalMethod,
+      projectContext: {
+        projectRoot: "/tmp/lorelum-client-project",
+        cacheRoot: "/tmp/lorelum-client-cache",
+      },
+    });
+  }
+  expect(calls).toEqual(
+    ["single-vector", "multi-view-vector"].flatMap((method) =>
+      ["query", "status", "build", "rebuild"].map((route) => [route, method]),
+    ),
+  );
+  await expect(
+    client.query(root, {
+      text: "Method selection",
+      retrievalMethod: "multi-view-vector",
+      ranking: "rrf60",
+    }),
+  ).resolves.toMatchObject({ ranking: "rrf60" });
+  await expect(
+    client.query(root, {
+      text: "Method selection",
+      retrievalMethod: "single-vector",
+      ranking: "rrf60",
+    }),
+  ).rejects.toMatchObject({ code: "usage.invalid" });
 });

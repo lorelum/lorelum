@@ -26,7 +26,7 @@ description: Engineering guidance for delivering complete user-visible changes.
 license: CC-BY-4.0
 ```
 
-The Pack name is a stable kebab-case identifier. Its version uses semantic versioning. Choose a license appropriate to the content you are distributing.
+Choose a stable, lowercase kebab-case Pack name. Exact device names such as `con` or `com1` are invalid on every platform; `con-tools` and `p-tools` are valid. Use semantic versioning and choose a license appropriate to the content you distribute.
 
 This is the smallest useful directory. When the Pack also needs detailed references, reusable templates, or explicit helper scripts, follow the complete [Pack format reference](./reference/pack-format) instead of inventing another attachment manifest.
 
@@ -72,7 +72,7 @@ Inspect `data.pack.valid` and `data.pack.diagnostics`. Fix errors before release
 
 Validation checks the format. To assess the guidance itself, ask whether an agent can recognize the trigger, take the specified actions, and understand where the advice stops applying.
 
-For a Pack that uses `references/`, `assets/`, or `scripts/`, validation also checks the resource tree and `resource:` links without running scripts or installing dependencies. See [Pack format](./reference/pack-format#Validate-before-release).
+For a Pack that uses `references/`, `assets/`, or `scripts/`, validation also checks the resource tree and `resource:` links without running scripts or installing dependencies. See [Pack format](./reference/pack-format#validate-before-release).
 
 ## 4. Test the released artifact
 
@@ -93,7 +93,7 @@ Check installation's index state and finish any pending work before judging retr
 The official `pack-creator` Pack provides more detailed guidance:
 
 ```sh
-lore pack install pack-creator@0.2.0
+lore pack install pack-creator
 lore query "I am writing a Knowledge Pack and reviewing whether each Practice is standalone and has a clear applicability boundary."
 ```
 

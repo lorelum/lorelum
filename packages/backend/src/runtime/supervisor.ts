@@ -13,7 +13,7 @@ import {
 } from "../config";
 import { createBackendClient, type BackendClient } from "../client";
 import { BACKEND_URL, PROTOCOL_VERSION } from "../protocol/constants";
-import { BackendError, type BackendCompatibilityRecovery } from "../protocol/errors";
+import { BackendError } from "../protocol/errors";
 import type { BackendStatus } from "../modules/backend/model";
 import {
   assessRuntimeActivity,
@@ -56,19 +56,24 @@ export interface BackendSupervisorOptions {
   readonly protocolVersion?: number;
 }
 
-export interface BackendHandoffResult {
-  readonly state: "stopped" | "deferred";
-  readonly reason?: Exclude<RuntimeActivityReason, "idle">;
-}
+export type BackendHandoffResult =
+  | { readonly state: "stopped" }
+  | {
+      readonly state: "deferred";
+      readonly reason: Exclude<RuntimeActivityReason, "idle">;
+    };
+export type BackendStartResult =
+  | BackendStatus
+  | Extract<BackendHandoffResult, { state: "deferred" }>;
 
 export interface BackendSupervisor {
   start(): Promise<BackendStatus>;
+  start(options: { readonly requireCurrentBuild: true }): Promise<BackendStartResult>;
   status(): Promise<BackendStatus>;
   /** Explicit operator action. It may stop a verified protocol-mismatched lifecycle. */
   stop(): Promise<BackendStatus>;
   /** Safe automatic handoff. It never signals an active or unverifiable lifecycle. */
   stopIfIdle(): Promise<BackendHandoffResult>;
-  inspectCompatibilityRecovery(): Promise<BackendCompatibilityRecovery>;
   acquireTaskLease(ttlMs: number): Promise<LeaseGrant>;
   renewTaskLease(leaseId: string, ttlMs: number): Promise<LeaseGrant>;
   releaseTaskLease(leaseId: string): Promise<void>;
@@ -98,12 +103,15 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
   const settings = resolveBackendSettings(options.config?.settings);
   const embedding = resolveEmbeddingConfig(options.config?.embedding);
   const timeoutMs = options.timeoutMs ?? settings.startupTimeoutMs;
-  const client = (record: RuntimeRecord, deadline?: number) =>
+  const client = (
+    record: RuntimeRecord,
+    deadline?: number,
+    protocolVersion = options.protocolVersion ?? PROTOCOL_VERSION,
+  ) =>
     options.createClient?.(record, deadline) ??
     createBackendClient({
       identity: record,
       secret: record.secret,
-      buildIdentity: options.buildIdentity,
       baseUrl,
       timeoutMs: Math.max(
         1,
@@ -112,9 +120,7 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
           deadline === undefined ? settings.requestTimeoutMs : deadline - Date.now(),
         ),
       ),
-      ...(options.protocolVersion === undefined
-        ? {}
-        : { protocolVersion: options.protocolVersion }),
+      protocolVersion,
     });
 
   async function status(): Promise<BackendStatus> {
@@ -124,27 +130,6 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
       return stopped;
     }
     return client(record).status();
-  }
-
-  async function inspectCompatibilityRecovery(): Promise<BackendCompatibilityRecovery> {
-    try {
-      const record = await readRecord(directory);
-      if (record === undefined || !(await isSameProcess(record)))
-        return deferred("unknown-activity");
-      const assessment = await withActivityLock(directory, timeoutMs, () =>
-        inspectActivity(record),
-      );
-      return assessment.state === "idle"
-        ? {
-            action: "backend.stop-if-idle",
-            automation: "auto",
-            reason: "idle",
-            retry: "original-command",
-          }
-        : deferred(assessment.reason);
-    } catch {
-      return deferred("unknown-activity");
-    }
   }
 
   async function inspectActivity(record: RuntimeRecord): Promise<RuntimeActivityAssessment> {
@@ -174,25 +159,7 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
 
   return {
     status,
-    async start() {
-      const deadline = Date.now() + timeoutMs;
-      return withStartupLock(directory, timeoutMs, async () => {
-        const previous = await readRecord(directory);
-        if (previous !== undefined && (await isSameProcess(previous))) {
-          if (Date.now() >= deadline) throw new BackendError("backend.deadline-exceeded");
-          const current = await client(previous, deadline).status();
-          if (current.state !== "ready") throw new BackendError("backend.busy");
-          return current;
-        }
-        if (await isListening(address)) throw new BackendError("backend.port-conflict");
-        if (previous !== undefined) {
-          await removeRecord(directory, previous.instanceId);
-          await removeActivityRecord(directory, previous.instanceId);
-        }
-        if (Date.now() >= deadline) throw new BackendError("backend.deadline-exceeded");
-        return launch(deadline);
-      });
-    },
+    start,
     async stop() {
       // Read-only stopped fast path: status/stop never create a runtime directory.
       if ((await readRecord(directory)) === undefined) return status();
@@ -200,47 +167,35 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
     },
     async stopIfIdle() {
       if ((await readRecord(directory)) === undefined) return { state: "stopped" };
-      return withStartupLock(directory, timeoutMs, async () => {
-        const record = await readRecord(directory);
-        if (record === undefined) return { state: "stopped" };
-        if (!(await isSameProcess(record))) {
-          if (await isListening(address)) return { state: "deferred", reason: "unknown-activity" };
-          await removeRecord(directory, record.instanceId);
-          await removeActivityRecord(directory, record.instanceId);
-          return { state: "stopped" };
-        }
-        const assessment = await withActivityLock(directory, timeoutMs, async () => {
-          const current = await inspectActivity(record);
-          if (current.state !== "idle") return current;
-          await setRuntimeActivity(directory, record.instanceId, "handoff-stop", true);
-          return current;
-        });
-        if (assessment.state !== "idle") return { state: "deferred", reason: assessment.reason };
-        try {
-          await stopVerified(record);
-          return { state: "stopped" };
-        } catch (error) {
-          await withActivityLock(directory, timeoutMs, async () => {
-            await setRuntimeActivity(directory, record.instanceId, "handoff-stop", false).catch(
-              () => undefined,
-            );
-          });
-          throw error;
-        }
-      });
+      return withStartupLock(directory, timeoutMs, () => stopIfIdleLocked());
     },
     acquireTaskLease: (ttlMs) =>
       withVerifiedRecord(async (record) => {
         const owner = await currentProcessIdentity();
         return withActivityLock(directory, timeoutMs, () =>
-          grantTaskLease(directory, record.instanceId, owner, ttlMs),
+          grantTaskLease(
+            directory,
+            record.instanceId,
+            owner,
+            ttlMs,
+            Date.now(),
+            record.protocolVersion,
+          ),
         );
       }),
     renewTaskLease: (leaseId, ttlMs) =>
       withVerifiedRecord(async (record) => {
         const owner = await currentProcessIdentity();
         return withActivityLock(directory, timeoutMs, () =>
-          renewTaskLease(directory, record.instanceId, leaseId, owner, ttlMs),
+          renewTaskLease(
+            directory,
+            record.instanceId,
+            leaseId,
+            owner,
+            ttlMs,
+            Date.now(),
+            record.protocolVersion,
+          ),
         );
       }),
     releaseTaskLease: (leaseId) =>
@@ -249,8 +204,83 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
           releaseTaskLease(directory, record.instanceId, leaseId),
         ),
       ),
-    inspectCompatibilityRecovery,
   };
+
+  function start(): Promise<BackendStatus>;
+  function start(startOptions: { readonly requireCurrentBuild: true }): Promise<BackendStartResult>;
+  async function start(startOptions?: {
+    readonly requireCurrentBuild: true;
+  }): Promise<BackendStartResult> {
+    const deadline = Date.now() + timeoutMs;
+    return withStartupLock(directory, timeoutMs, async () => {
+      const previous = await readRecord(directory);
+      if (previous !== undefined && (await isSameProcess(previous))) {
+        if (
+          startOptions?.requireCurrentBuild &&
+          (previous.buildIdentity !== options.buildIdentity ||
+            previous.protocolVersion !== (options.protocolVersion ?? PROTOCOL_VERSION))
+        ) {
+          const handoff = await stopIfIdleLocked(previous);
+          if (handoff.state === "deferred") return handoff;
+          return launch(Date.now() + timeoutMs);
+        }
+        if (Date.now() >= deadline) throw new BackendError("backend.deadline-exceeded");
+        const current = await client(previous, deadline).status();
+        if (current.state !== "ready") throw new BackendError("backend.busy");
+        return current;
+      }
+      if (await isListening(address)) throw new BackendError("backend.port-conflict");
+      if (previous !== undefined) {
+        await removeRecord(directory, previous.instanceId);
+        await removeActivityRecord(directory, previous.instanceId);
+      }
+      if (Date.now() >= deadline) throw new BackendError("backend.deadline-exceeded");
+      return launch(deadline);
+    });
+  }
+
+  async function stopIfIdleLocked(knownRecord?: RuntimeRecord): Promise<BackendHandoffResult> {
+    const record = knownRecord ?? (await readRecord(directory));
+    if (record === undefined) return { state: "stopped" };
+    if (!(await isSameProcess(record))) {
+      if (await isListening(address)) return { state: "deferred", reason: "unknown-activity" };
+      await removeRecord(directory, record.instanceId);
+      await removeActivityRecord(directory, record.instanceId);
+      return { state: "stopped" };
+    }
+    // Protocol 4 introduced guarded stop. Its authenticated control contract still applies
+    // during a v4→v5 handoff, including protection for in-flight requests.
+    if (record.protocolVersion === 4 || record.protocolVersion === PROTOCOL_VERSION) {
+      const lifecycle = await verifiedLifecycle(record);
+      const deadline = shutdownDeadline(record);
+      const result = await client(record, undefined, record.protocolVersion).stopIfIdle();
+      if (result.state === "deferred") return result;
+      if (!(await waitForExit(lifecycle.targets, deadline)))
+        throw new BackendError("backend.deadline-exceeded");
+      await removeRecord(directory, record.instanceId);
+      await removeActivityRecord(directory, record.instanceId);
+      return { state: "stopped" };
+    }
+    // Older protocols only expose their existing durable long-task/lease guard.
+    const assessment = await withActivityLock(directory, timeoutMs, async () => {
+      const current = await inspectActivity(record);
+      if (current.state !== "idle") return current;
+      await setRuntimeActivity(directory, record.instanceId, "handoff-stop", true);
+      return current;
+    });
+    if (assessment.state !== "idle") return { state: "deferred", reason: assessment.reason };
+    try {
+      await stopVerified(record);
+      return { state: "stopped" };
+    } catch (error) {
+      await withActivityLock(directory, timeoutMs, async () => {
+        await setRuntimeActivity(directory, record.instanceId, "handoff-stop", false).catch(
+          () => undefined,
+        );
+      });
+      throw error;
+    }
+  }
 
   async function stopLocked(): Promise<BackendStatus> {
     const record = await readRecord(directory);
@@ -306,11 +336,23 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
       current.instanceId !== record.instanceId ||
       !(await isSameProcess(current))
     )
-      throw new BackendError("backend.state-invalid");
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(
+          current === undefined
+            ? "Runtime record disappeared during lifecycle verification"
+            : current.instanceId !== record.instanceId
+              ? `Runtime record instanceId changed (${record.instanceId} -> ${current.instanceId})`
+              : `Recorded daemon PID ${current.pid} does not match running process identity`,
+        ),
+      });
     const targets: ProcessIdentity[] = [current];
     if (current.modelProcess !== undefined) {
       if (!(await isDirectChildProcess(current.modelProcess, current)))
-        throw new BackendError("backend.state-invalid");
+        throw new BackendError("backend.state-invalid", {
+          cause: new Error(
+            `Recorded model PID ${current.modelProcess.pid} is not a verified direct child of daemon PID ${current.pid}`,
+          ),
+        });
       targets.push(current.modelProcess);
     }
     return { daemon: current, targets };
@@ -349,9 +391,19 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
         child.once("spawn", resolve);
         child.once("error", reject);
       });
-      if (child.pid === undefined) throw new BackendError("backend.failed");
+      if (child.pid === undefined) {
+        throw new BackendError("backend.failed", {
+          cause: new Error("Spawned backend daemon has no PID"),
+        });
+      }
       const process = await processIdentity(child.pid);
-      if (process === undefined) throw new BackendError("backend.failed");
+      if (process === undefined) {
+        throw new BackendError("backend.failed", {
+          cause: new Error(
+            `Could not observe process identity for spawned daemon PID ${child.pid}`,
+          ),
+        });
+      }
       const record: RuntimeRecord = {
         ...process,
         settings,
@@ -370,7 +422,11 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
       while (Date.now() < deadline) {
         if (child.exitCode !== null || child.signalCode !== null) {
           if (await isListening(address)) throw new BackendError("backend.port-conflict");
-          throw new BackendError("backend.failed");
+          throw new BackendError("backend.failed", {
+            cause: new Error(
+              `Backend daemon exited before ready (code=${child.exitCode ?? "null"}, signal=${child.signalCode ?? "null"})`,
+            ),
+          });
         }
         try {
           const result = await client(record, deadline).status();
@@ -400,18 +456,13 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
   }
 }
 
-function deferred(reason: Exclude<RuntimeActivityReason, "idle">): BackendCompatibilityRecovery {
-  return {
-    action: "backend.stop-if-idle",
-    automation: "defer",
-    reason,
-    retry: "original-command",
-  };
-}
-
 async function currentProcessIdentity(): Promise<ProcessIdentity> {
   const owner = await processIdentity(process.pid);
-  if (owner === undefined) throw new BackendError("backend.state-invalid");
+  if (owner === undefined) {
+    throw new BackendError("backend.state-invalid", {
+      cause: new Error(`Could not inspect current process identity for PID ${process.pid}`),
+    });
+  }
   return owner;
 }
 
@@ -419,7 +470,11 @@ async function signalProcess(
   target: ProcessIdentity,
   signal: "SIGTERM" | "SIGKILL",
 ): Promise<void> {
-  if (!(await isSameProcess(target))) throw new BackendError("backend.state-invalid");
+  if (!(await isSameProcess(target))) {
+    throw new BackendError("backend.state-invalid", {
+      cause: new Error(`Refused to send ${signal} to PID ${target.pid}: process identity changed`),
+    });
+  }
   try {
     process.kill(target.pid, signal);
   } catch (error) {

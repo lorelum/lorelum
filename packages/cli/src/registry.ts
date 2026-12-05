@@ -1,10 +1,13 @@
+import type { ConfigReader } from "@lorelum/config";
+import { PROTOCOL_VERSION } from "@lorelum/backend/protocol";
 import {
   protocolVersion,
   toolVersion,
   type JsonSchema,
   type JsonValue,
 } from "./output/protocol.js";
-import { renderHelpText, renderVersionText } from "./output/presentation.js";
+import { commandUsageLine, positionalSyntax } from "./command-path.js";
+import { renderVersionText } from "./output/presentation.js";
 import type { TextRenderer } from "./output/render.js";
 import type { LogEmitter, TraceId } from "@lorelum/log";
 import {
@@ -15,7 +18,10 @@ import {
 } from "@lorelum/engine";
 import { frameworkErrorCodes, invalidInvocationError } from "./runtime/errors.js";
 import { logLevels } from "./runtime/logger.js";
-import { createInstallCommand, createUpdateCommand } from "./install/install-command.js";
+import { createInstallCommand } from "./install/install-command.js";
+import { createOutdatedCommand } from "./install/outdated-command.js";
+import { createUpdateCommand } from "./install/update-command.js";
+import { createPackMigrateCommand } from "./install/migrate-command.js";
 import { createGetCommand } from "./get/get-command.js";
 import { defaultPracticeHints } from "./practice-hints/backend.js";
 import { createQueryCommand } from "./query/query-command.js";
@@ -26,7 +32,8 @@ import {
   createBackendCommands,
   createProcessBackendSupervisor,
 } from "./backend/control-commands.js";
-import { createModelCommands, createProcessBackendClient } from "./model/commands";
+import { createModelCommands } from "./model/commands";
+import { createProcessBackendClient } from "./backend/process-client.js";
 import { createIndexCommands } from "./index/index-commands";
 import { createProcessIndexRuntimeClient } from "./index/runtime-client";
 import { createLocalizationCommands } from "./localization/index.js";
@@ -38,6 +45,7 @@ import { createFeedbackCommand } from "./feedback/index.js";
 import { createLogCommands } from "./log/command.js";
 import { createCliUpdateCommand } from "./update/update-command.js";
 import { createRegistryCommands } from "./registry-sources/commands.js";
+import { createDismissReminderCommand } from "./reminder/command.js";
 
 export interface CommandOption {
   readonly longFlag: string;
@@ -62,20 +70,38 @@ export interface CommandOption {
   readonly scope?: "global" | "root";
   /** Optional command allowlist for a framework global option. */
   readonly appliesTo?: readonly string[];
-  /** Static framework response metadata, including its discoverable data contract. */
+  /** Framework response metadata with a discoverable data contract. */
   readonly response?: Readonly<{
     command: string;
-    data: JsonValue;
     resultSchema: JsonSchema;
     textRenderer?: TextRenderer;
   }>;
   readonly defaultValue?: string;
   readonly values?: readonly string[];
+  /** Compact invocation hint shown only in Help and generated docs, never in `describe --json`. */
+  readonly helpHint?: string;
+}
+
+export interface CommandExample {
+  /** Optional stable ID referenced by root Help navigation so examples are declared once. */
+  readonly id?: string;
+  /** Arguments after the command path, shell-escaped when rendered. */
+  readonly args: readonly string[];
+}
+
+export interface CommandHelp {
+  /** Short invocation notes keyed by positional argument name. */
+  readonly argumentNotes?: Readonly<Record<string, string>>;
+  /** Concise constraints or prerequisites shown in leaf Help and generated docs. */
+  readonly notes?: readonly string[];
+  /** Minimal copy-pasteable invocation examples for this command. */
+  readonly examples?: readonly CommandExample[];
 }
 
 export interface PositionalArgument {
   readonly name: string;
   readonly required: boolean;
+  readonly variadic?: true;
   readonly values?: readonly string[];
 }
 
@@ -93,6 +119,10 @@ export interface CommandDefinition {
   readonly errorCodes: readonly string[];
   /** Must contain framework exits 0 and 2; domain commands may additionally declare 1. */
   readonly exitCodes: readonly number[];
+  /** Set `true` on commands that consume `--store-root` so Help and generated docs advertise it. */
+  readonly usesStoreRoot?: true;
+  /** Static presentation metadata for Help and docs; excluded from `describe --json`. */
+  readonly help?: CommandHelp;
   readonly handler: CommandHandler;
 }
 
@@ -107,6 +137,8 @@ export interface CommandInvocation {
   readonly log?: import("@lorelum/log").Logger;
   /** Managed local log root; production defaults to the user-level Lorelum root. */
   readonly logDirectory?: string;
+  /** Optional invocation-owned document reader; consumers validate their own sections. */
+  readonly readConfig?: ConfigReader;
 }
 
 export type DescribeCommand = (command?: string) => JsonValue | undefined;
@@ -116,6 +148,8 @@ export interface CommandResult<T extends JsonValue = JsonValue> {
   readonly data: T;
   /** Defaults to 0. Exit 1 is valid only when declared by the command. */
   readonly exitCode?: 0 | 1;
+  /** Optional per-invocation text view; JSON always receives the complete data. */
+  readonly textRenderer?: TextRenderer;
 }
 
 export type CommandHandler = (
@@ -125,13 +159,30 @@ export type CommandHandler = (
 const frameworkExitCodes = [0, 2] as const;
 export const discoveryCommandName = "describe";
 const stringSchema: JsonSchema = { type: "string" };
+const nullableStringSchema: JsonSchema = { oneOf: [stringSchema, { const: null }] };
+const nullableBooleanSchema: JsonSchema = {
+  oneOf: [{ type: "boolean" }, { const: null }],
+};
 const versionResultSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["protocolVersion", "toolVersion"],
+  required: [
+    "protocolVersion",
+    "backendProtocolVersion",
+    "toolVersion",
+    "buildIdentity",
+    "revision",
+    "dirty",
+    "buildKind",
+  ],
   properties: {
     protocolVersion: { const: protocolVersion },
+    backendProtocolVersion: { const: PROTOCOL_VERSION },
     toolVersion: stringSchema,
+    buildIdentity: stringSchema,
+    revision: nullableStringSchema,
+    dirty: nullableBooleanSchema,
+    buildKind: { enum: ["compiled", "source"] },
   },
 };
 
@@ -139,7 +190,7 @@ const globalOptions: readonly CommandOption[] = [
   {
     longFlag: "--help",
     shortFlag: "-h",
-    description: "Return machine-readable command capabilities.",
+    description: "Show command help (add --json for machine metadata).",
     optionRequired: false,
     behavior: "help",
     scope: "global",
@@ -154,13 +205,12 @@ const globalOptions: readonly CommandOption[] = [
   {
     longFlag: "--version",
     shortFlag: "-V",
-    description: "Return protocol and tool versions.",
+    description: "Return build info and CLI/Backend protocol versions.",
     optionRequired: false,
     behavior: "version",
     scope: "root",
     response: {
       command: "version",
-      data: { protocolVersion, toolVersion },
       resultSchema: versionResultSchema,
       textRenderer: renderVersionText,
     },
@@ -233,6 +283,7 @@ const positionalDescriptionSchema: JsonSchema = {
   properties: {
     name: stringSchema,
     required: { type: "boolean" },
+    variadic: { const: true },
     values: { type: "array", items: stringSchema },
   },
 };
@@ -319,6 +370,14 @@ const discoveryCommandDefinition = {
   resultSchema: discoveryResultSchema,
   errorCodes: frameworkErrorCodes,
   exitCodes: [0, 2],
+  help: {
+    argumentNotes: {
+      command:
+        "Dotted capability ID such as pack.list; omit to inspect every public command contract.",
+    },
+    notes: ["Pass --json for machine discovery; run lore describe --json to list all command IDs."],
+    examples: [{ args: ["pack.list", "--json"] }, { args: ["--json"] }],
+  },
   handler: (invocation) => ({
     data: requireCommandDescription(invocation.describeCommand, invocation.positionals[0]),
   }),
@@ -330,12 +389,14 @@ export const rootCommand = snapshotCommandDefinition({
   summary: "Engineering knowledge tooling for AI coding agents.",
   positionals: [],
   options: globalOptions,
-  textRenderer: renderHelpText,
   resultSchema: rootCapabilitySchema,
   errorCodes: frameworkErrorCodes,
   exitCodes: [0, 2],
   handler: (invocation) => ({ data: requireCommandDescription(invocation.describeCommand) }),
 });
+
+/** Tracks arrays already validated and deeply frozen by `snapshotCommandDefinitions`. */
+const validatedRegistrySnapshots = new WeakSet<readonly CommandDefinition[]>();
 
 // Commands in one CLI invocation share the same cheap LocalStore facade and
 // default root. Individual operations still open their selected root per call.
@@ -358,8 +419,11 @@ export const commandRegistry = snapshotCommandDefinitions([
   discoveryCommandDefinition,
   createInstallCommand(sharedInstallServices),
   createUpdateCommand(sharedInstallServices),
+  createOutdatedCommand(sharedInstallServices),
+  createPackMigrateCommand(sharedInstallServices),
   createCliUpdateCommand(),
   ...createRegistryCommands(),
+  createDismissReminderCommand(),
   createRemoveCommand({ store: sharedStore, storageRoot: sharedStorageRoot }),
   createGetCommand({
     store: sharedStore,
@@ -379,10 +443,16 @@ export const commandRegistry = snapshotCommandDefinitions([
     createClient: createProcessSemanticRuntimeClient,
     storageRoot: sharedStorageRoot,
     resolveProjectContext: sharedProjectContextResolver,
-    loadSettings: loadQuerySettings,
+    loadSettings: (readConfig) => loadQuerySettings({}, readConfig),
   }),
   createListCommand({ list: sharedListService, storageRoot: sharedStorageRoot }),
-  ...createBackendCommands({ createSupervisor: createProcessBackendSupervisor }),
+  ...createBackendCommands({
+    createSupervisor: createProcessBackendSupervisor,
+    currentBuildInfo: async () => {
+      const { currentBuildInfo } = await import("@lorelum/backend/control");
+      return currentBuildInfo(Bun.main, toolVersion);
+    },
+  }),
   ...createModelCommands({ createClient: createProcessBackendClient }),
   ...createIndexCommands({
     createClient: createProcessBackendClient,
@@ -426,7 +496,7 @@ export function positionalValues(
 export function requireCommandDescription(describe: DescribeCommand, command?: string): JsonValue {
   const description = describe(command);
   if (description === undefined)
-    throw invalidInvocationError("Unknown command. Run lore describe --help to list commands.");
+    throw invalidInvocationError("Unknown command. Run lore describe --json to list commands.");
   return description;
 }
 
@@ -439,6 +509,24 @@ interface CommandOptionDescription {
   readonly response?: Readonly<{ command: string; resultSchema: JsonSchema }>;
   readonly defaultValue?: string;
   readonly values?: readonly string[];
+  /** Compact invocation hint shown only in Help and generated docs, never in `describe --json`. */
+  readonly helpHint?: string;
+}
+
+export interface CommandExample {
+  /** Optional stable ID referenced by root Help navigation so examples are declared once. */
+  readonly id?: string;
+  /** Arguments after the command path, shell-escaped when rendered. */
+  readonly args: readonly string[];
+}
+
+export interface CommandHelp {
+  /** Short invocation notes keyed by positional argument name. */
+  readonly argumentNotes?: Readonly<Record<string, string>>;
+  /** Concise constraints or prerequisites shown in leaf Help and generated docs. */
+  readonly notes?: readonly string[];
+  /** Minimal copy-pasteable invocation examples for this command. */
+  readonly examples?: readonly CommandExample[];
 }
 
 type CommandDescription = Omit<CommandDefinition, "handler" | "options"> & {
@@ -491,8 +579,11 @@ function materializeCommandDefinition(
 export function snapshotCommandDefinitions(
   definitions: readonly CommandDefinition[],
 ): readonly CommandDefinition[] {
+  if (validatedRegistrySnapshots.has(definitions)) return definitions;
   assertRegistryMetadata(definitions);
-  return Object.freeze(definitions.map(snapshotCommandDefinition));
+  const frozen = Object.freeze(definitions.map(snapshotCommandDefinition));
+  validatedRegistrySnapshots.add(frozen);
+  return frozen;
 }
 
 export function commandOptionKey(option: CommandOption): string {
@@ -540,7 +631,6 @@ function snapshotCommandDefinition(definition: CommandDefinition): CommandDefini
             : {
                 response: deepFreeze({
                   command: option.response.command,
-                  data: structuredClone(option.response.data),
                   resultSchema: structuredClone(option.response.resultSchema),
                   ...(option.response.textRenderer === undefined
                     ? {}
@@ -555,9 +645,31 @@ function snapshotCommandDefinition(definition: CommandDefinition): CommandDefini
       ),
     ),
     ...(definition.textRenderer === undefined ? {} : { textRenderer: definition.textRenderer }),
+    ...(definition.help === undefined ? {} : { help: freezeCommandHelp(definition.help) }),
     resultSchema: deepFreeze(structuredClone(definition.resultSchema)),
     errorCodes: Object.freeze([...definition.errorCodes]),
     exitCodes: Object.freeze([...definition.exitCodes]),
+  });
+}
+
+function freezeCommandHelp(help: CommandHelp): CommandHelp {
+  return Object.freeze({
+    ...(help.argumentNotes === undefined
+      ? {}
+      : { argumentNotes: Object.freeze({ ...help.argumentNotes }) }),
+    ...(help.notes === undefined ? {} : { notes: Object.freeze([...help.notes]) }),
+    ...(help.examples === undefined
+      ? {}
+      : {
+          examples: Object.freeze(
+            help.examples.map((example) =>
+              Object.freeze({
+                ...(example.id === undefined ? {} : { id: example.id }),
+                args: Object.freeze([...example.args]),
+              }),
+            ),
+          ),
+        }),
   });
 }
 
@@ -582,6 +694,13 @@ function assertFrameworkMetadata(definition: CommandDefinition): void {
     definition.positionals.length
   ) {
     throw new Error(`Command "${definition.name}" declares duplicate positional names.`);
+  }
+  if (
+    definition.positionals.some(
+      (arg, index) => arg.variadic && index !== definition.positionals.length - 1,
+    )
+  ) {
+    throw new Error(`Command "${definition.name}" may only repeat its final positional.`);
   }
   for (const option of definition.options) {
     if (!/^--[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(option.longFlag)) {
@@ -696,7 +815,7 @@ function assertRegistryMetadata(definitions: readonly CommandDefinition[]): void
   }
 }
 
-function commandOptionFlags(option: CommandOption): string[] {
+export function commandOptionFlags(option: CommandOption): readonly string[] {
   return option.shortFlag === undefined ? [option.longFlag] : [option.shortFlag, option.longFlag];
 }
 
@@ -709,10 +828,10 @@ function deepFreeze<T>(value: T): T {
   return Object.freeze(value);
 }
 
+export function positionalDeclaration(positional: PositionalArgument): string {
+  return positionalSyntax(positional);
+}
+
 function commandUsage(definition: CommandDefinition): string {
-  const command = definition.name.replaceAll(".", " ");
-  const positionals = definition.positionals.map((positional) =>
-    positional.required ? `<${positional.name}>` : `[${positional.name}]`,
-  );
-  return [command, ...positionals].join(" ");
+  return commandUsageLine(definition.name, definition.positionals);
 }

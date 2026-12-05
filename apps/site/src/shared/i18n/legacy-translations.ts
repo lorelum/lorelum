@@ -15,6 +15,46 @@ export interface LandingStrings {
   readDocs: string;
   navHome: string;
   navDocs: string;
+  navBlog: string;
+  // Blog
+  blogIndexDescription: string;
+  /** The index masthead's title and the one small line under it. */
+  blogIndexTitle: string;
+  blogIndexTagline: string;
+  blogPagination: string;
+  blogPreviousPage: string;
+  blogNextPage: string;
+  blogPageLabel: string;
+  blogEmpty: string;
+  blogOnThisPage: string;
+  /** Prefix rendered before the active category's label in the filter row. */
+  blogFilteredByPrefix: string;
+  blogShowAll: string;
+  blogNoPostsInCategory: string;
+  /** Sidebar section headings. */
+  blogAllPosts: string;
+  /** Index discovery toolbar: category navigation, search and reset. */
+  blogFilterCategory: string;
+  blogCategoryAll: string;
+  blogReset: string;
+  blogSearch: string;
+  blogSearchPlaceholder: string;
+  blogSearchApply: string;
+  blogSearchStart: string;
+  blogSearchResults: string;
+  blogNoSearchResults: string;
+  blogCategories: string;
+  blogUpdatedOn: string;
+  blogEarlierPost: string;
+  blogNewerPost: string;
+  blogNotFoundTitle: string;
+  blogNotFoundBody: string;
+  blogCategoryBenchmark: string;
+  blogCategoryPacks: string;
+  blogCategoryLorelum: string;
+  /** Reader-facing hint: this entry exists only in English / only in Chinese. */
+  blogOnlyInEnglish: string;
+  blogOnlyInChinese: string;
   toggleTheme: string;
   // Hero
   heroBadge: string;
@@ -67,7 +107,6 @@ export interface LandingStrings {
   statsEyebrow: string;
   statsHeading: string;
   stats1Label: string;
-  stats2Label: string;
   stats3Label: string;
   // Ecosystem
   ecosystemEyebrow: string;
@@ -82,6 +121,7 @@ export interface LandingStrings {
   faq2a: string;
   faq3q: string;
   faq3a: string;
+  faq3Link: string;
   faq4q: string;
   faq4a: string;
   // CTA + footer
@@ -102,6 +142,41 @@ const en: LandingStrings = {
   readDocs: "Read the docs",
   navHome: "Home",
   navDocs: "Docs",
+  navBlog: "Blog",
+  blogIndexDescription:
+    "Benchmarks, evaluation methods, and Pack engineering. Each post states what was measured, the size of the sample, and where the evidence comes from.",
+  blogIndexTitle: "Lorelum Developer Blog",
+  blogIndexTagline: "Benchmarks, evaluation methods, and Pack engineering.",
+  blogPagination: "Blog pages",
+  blogPreviousPage: "Previous",
+  blogNextPage: "Next",
+  blogPageLabel: "Page {page}",
+  blogEmpty: "No posts yet.",
+  blogOnThisPage: "On this page",
+  blogFilteredByPrefix: "Filtered by: ",
+  blogShowAll: "Show all",
+  blogNoPostsInCategory: "No posts in this category yet.",
+  blogAllPosts: "All posts",
+  blogCategories: "Categories",
+  blogFilterCategory: "Category",
+  blogCategoryAll: "ALL",
+  blogReset: "Reset",
+  blogSearch: "Search",
+  blogSearchPlaceholder: "Search titles or summaries",
+  blogSearchApply: "View matching posts",
+  blogSearchStart: "Enter keywords to start searching.",
+  blogSearchResults: "Results: {count}",
+  blogNoSearchResults: "No posts match. Try another search or reset the filters.",
+  blogUpdatedOn: "Updated",
+  blogEarlierPost: "Earlier post",
+  blogNewerPost: "Newer post",
+  blogNotFoundTitle: "That post does not exist",
+  blogNotFoundBody: "It may have been renamed, or published in the other language only.",
+  blogCategoryBenchmark: "Benchmark",
+  blogCategoryPacks: "Packs",
+  blogCategoryLorelum: "Lorelum",
+  blogOnlyInEnglish: "English version only",
+  blogOnlyInChinese: "Chinese version only",
   toggleTheme: "Toggle theme",
   heroBadge: "Engineering knowledge for Agent decisions",
   heroTitleBefore: "The right ",
@@ -165,7 +240,6 @@ const en: LandingStrings = {
   statsEyebrow: "Public alpha",
   statsHeading: "A local foundation for shared knowledge",
   stats1Label: "local retrieval engine",
-  stats2Label: "official Knowledge Packs",
   stats3Label: "open-source Core · Apache-2.0",
   ecosystemEyebrow: "Agent integrations",
   ecosystemHeading: "Bring the knowledge to your workflow.",
@@ -180,8 +254,8 @@ const en: LandingStrings = {
   faq2a:
     "Keep project instructions for repository rules and use Skills to guide agent behavior. Lorelum supplies versioned engineering knowledge they can retrieve for the current decision. Reinjection makes instructions available; it does not guarantee that a growing context receives equal attention.",
   faq3q: "Do I need to write my own Practices first?",
-  faq3a:
-    "Start with agentic-coding for planning, implementation, verification, recovery, and delivery guidance. Use pack-creator when you want to write and review your own Packs.",
+  faq3a: "No. You can install a Pack that fits your work.",
+  faq3Link: "Browse official Packs and versions on GitHub.",
   faq4q: "Where does retrieval run?",
   faq4a:
     "Packs and indexes live in your local Store, and semantic retrieval uses a local model. Initial setup downloads Pack and model files. Practices read by an agent enter that agent's context, subject to the host's own data handling.",
@@ -203,6 +277,40 @@ const zh: LandingStrings = {
   readDocs: "阅读文档",
   navHome: "首页",
   navDocs: "文档",
+  navBlog: "博客",
+  blogIndexDescription: "benchmark、评测方法与 Pack 工程。每篇说明测量口径、样本规模与证据来源。",
+  blogIndexTitle: "Lorelum 开发者博客",
+  blogIndexTagline: "benchmark、评测方法与 Pack 工程。",
+  blogPagination: "博客分页",
+  blogPreviousPage: "上一页",
+  blogNextPage: "下一页",
+  blogPageLabel: "第 {page} 页",
+  blogEmpty: "暂无文章。",
+  blogOnThisPage: "本页目录",
+  blogFilteredByPrefix: "分类：",
+  blogShowAll: "显示全部",
+  blogNoPostsInCategory: "该分类下暂无文章。",
+  blogAllPosts: "全部文章",
+  blogCategories: "分类",
+  blogFilterCategory: "分类",
+  blogCategoryAll: "ALL",
+  blogReset: "重置",
+  blogSearch: "搜索",
+  blogSearchPlaceholder: "搜索标题或摘要",
+  blogSearchApply: "在列表中查看结果",
+  blogSearchStart: "输入关键词开始搜索。",
+  blogSearchResults: "匹配文章：{count}",
+  blogNoSearchResults: "未找到匹配文章。试试其他关键词，或重置筛选。",
+  blogUpdatedOn: "更新于",
+  blogEarlierPost: "更早的一篇",
+  blogNewerPost: "更新的一篇",
+  blogNotFoundTitle: "文章不存在",
+  blogNotFoundBody: "它可能已被重命名，或仅以另一种语言发布。",
+  blogCategoryBenchmark: "Benchmark",
+  blogCategoryPacks: "Pack",
+  blogCategoryLorelum: "Lorelum",
+  blogOnlyInEnglish: "仅有英文版本",
+  blogOnlyInChinese: "仅有中文版本",
   toggleTheme: "切换主题",
   heroBadge: "为 Agent 提供工程判断依据",
   heroTitleBefore: "正确的 ",
@@ -260,7 +368,6 @@ const zh: LandingStrings = {
   statsEyebrow: "Public alpha",
   statsHeading: "在本地使用可共享的工程知识",
   stats1Label: "个本地检索引擎",
-  stats2Label: "个官方 Knowledge Pack",
   stats3Label: "Core 开源 · Apache-2.0",
   ecosystemEyebrow: "Agent 集成",
   ecosystemHeading: "让知识参与现有工作流。",
@@ -275,8 +382,8 @@ const zh: LandingStrings = {
   faq2a:
     "项目指令继续承载仓库规则，Skill 指导 Agent 行为。Lorelum 提供可版本化的工程知识，供它们围绕当前判断检索。重新注入让指令可用，但不保证变长的上下文中每条指令都获得同样的关注。",
   faq3q: "需要先编写自己的 Practice 吗？",
-  faq3a:
-    "可以从 agentic-coding 开始，获取规划、实现、验证、恢复和交付中的指导。需要编写和评审自己的 Pack 时，再使用 pack-creator。",
+  faq3a: "不需要。可以直接安装适合你工作的 Pack。",
+  faq3Link: "在 GitHub 查看官方 Pack 和版本。",
   faq4q: "检索在哪里运行？",
   faq4a:
     "Pack 和索引保存在本地 Store，semantic retrieval 使用本地模型。首次配置需要下载 Pack 和模型文件。Agent 读取的 Practice 会进入它的上下文，后续数据处理遵循对应宿主的规则。",

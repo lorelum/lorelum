@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { PROTOCOL_VERSION } from "../../packages/backend/src/protocol/constants";
+import { protocolVersion, toolVersion } from "../../packages/cli/src/output/protocol";
+import { readBuildProvenance } from "../../packages/backend/src/runtime/build-info";
 import { resolveEmbeddingNativeArtifact } from "../../packages/backend/src/runtime/native/embedding/catalog";
 import type { NativeArtifactManifest } from "../../packages/backend/src/runtime/native/embedding/manifest";
-import { compileReleaseCli, windowsCompileMetadataArguments } from "./compile-cli";
+import { compileCli, compileReleaseCli, windowsCompileMetadataArguments } from "./compile-cli";
 
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const repositoryRoot = resolve(import.meta.dir, "../..");
@@ -38,6 +41,64 @@ const compileTimeoutMs = 30_000;
 function compileTest(name: string, fn: () => Promise<void>): void {
   test(name, fn, compileTimeoutMs);
 }
+
+compileTest(
+  "compiled build info survives copies and separates rebuilds without Git at runtime",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "lore-build-identity-"));
+    try {
+      const emptyPath = join(directory, "empty-path");
+      await mkdir(emptyPath);
+      const entrypoint = join(directory, "entry.ts");
+      await writeFile(
+        entrypoint,
+        [
+          `import { createVersionData } from ${JSON.stringify(
+            join(repositoryRoot, "packages/cli/src/version.ts"),
+          )};`,
+          "console.log(JSON.stringify(await createVersionData(import.meta.path)));",
+        ].join("\n"),
+      );
+      const expectedProvenance = await readBuildProvenance(repositoryRoot, toolVersion, "compiled");
+      const first = await compileCli({ entrypoint, outfile: join(directory, "first") });
+      const copied = join(directory, process.platform === "win32" ? "copied.exe" : "copied");
+      await copyFile(first.output, copied);
+      const second = await compileReleaseCli({
+        entrypoint,
+        outfile: join(directory, "second"),
+        artifact,
+        nativeManifest: manifest,
+        useBunCommand: true,
+      });
+      const buildInfos = [first.output, first.output, copied, second.output].map((executable) => {
+        const child = Bun.spawnSync([executable], {
+          cwd: directory,
+          env: { ...process.env, PATH: emptyPath },
+          stdout: "pipe",
+          stderr: "pipe",
+        });
+        expect(child.exitCode).toBe(0);
+        expect(child.stderr.toString()).toBe("");
+        return JSON.parse(child.stdout.toString()) as Record<string, unknown>;
+      });
+      expect(buildInfos[0]).toMatchObject({
+        ...expectedProvenance,
+        protocolVersion,
+        backendProtocolVersion: PROTOCOL_VERSION,
+        toolVersion,
+        buildKind: "compiled",
+      });
+      expect(buildInfos[0]?.buildIdentity).toMatch(/^[a-f0-9]{64}$/);
+      expect(buildInfos[1]).toEqual(buildInfos[0]);
+      expect(buildInfos[2]).toEqual(buildInfos[0]);
+      expect(buildInfos[3]).toMatchObject(expectedProvenance);
+      expect(buildInfos[3]?.buildIdentity).toMatch(/^[a-f0-9]{64}$/);
+      expect(buildInfos[3]?.buildIdentity).not.toBe(buildInfos[0]?.buildIdentity);
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 test("Windows release compiler uses the checked-in Lorelum icon and product metadata", () => {
   const compileArguments = windowsCompileMetadataArguments();

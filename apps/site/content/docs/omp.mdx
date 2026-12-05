@@ -1,0 +1,64 @@
+---
+title: Oh-My-Pi
+description: Install and use the official Lorelum Plugin in Oh-My-Pi.
+icon: Plug
+---
+
+Oh-My-Pi (hereafter `omp`, matching its CLI command) connects to Lorelum via a native extension and Skill.
+
+## Before you start
+
+Complete [Quickstart](./quickstart) so `lore` (supporting `lore hook omp`) is on Oh-My-Pi's `PATH` and at least one Pack is installed. Oh-My-Pi integration is verified on macOS Apple Silicon.
+
+## Install
+
+```sh
+omp plugin marketplace add https://github.com/lorelum/lorelum.git
+omp plugin install lorelum@lorelum-plugins
+```
+
+Add `--scope project` to install for a single project only. Start a new session after installing.
+
+## Use Lorelum
+
+Start a new session and work normally—Main receives the Pack Catalog automatically via the Oh-My-Pi extension. You can also ask explicitly:
+
+```text
+Use Lorelum to check relevant Practices before we design or review this change.
+```
+
+- **Todo lookup reminders:** On a todo step, record deferred lookups as `[query: specific question]` or `[get: exact.practice.id]`, run them as a standalone Bash call (`lore query "..." --todo P1` / `lore get <id> --todo P2`), or cancel with `lore reminder dismiss P2`. Requires a CLI build newer than `0.1.0-alpha.7` ([details](./agent-setup#cli-for-oh-my-pi-todo-reminders)).
+- **Subagent Pack Catalog (opt-in):** Task/eval subagents receive originating-Main read hints by default and no Pack Catalog. Set `agent.subagentPackCatalog: true` in [Configuration](./configuration#subagent-pack-catalog) to also inject Pack routing metadata.
+- **External shell override:** Ordinary Bash uses POSIX automatically; override external shell syntax with `agent.omp.shell` in [Configuration](./configuration#agent-shell-session-identity) if needed.
+
+## Supported features
+
+- **Included:** Lorelum Skill, CLI `get`/`query`, Main Pack Catalog, session read recording, originating-Main read hints for nested task/eval subagents, opt-in subagent Pack Catalog, post-compact Main candidate refresh, and Oh-My-Pi todo lookup reminders.
+- Shared session-hint behavior is documented in [Agent integration](./agent-setup#session-read-hints). Compare all hosts in the [capability matrix](./agent-setup#host-capabilities).
+
+## Update
+
+```sh
+omp plugin marketplace update lorelum-plugins
+omp plugin upgrade lorelum@lorelum-plugins
+```
+
+Start a new session afterward. Updating the Plugin does not update the `lore` CLI.
+
+## Remove
+
+```sh
+omp plugin uninstall lorelum@lorelum-plugins
+# Optional: also remove the marketplace entry
+omp plugin marketplace remove lorelum-plugins
+```
+
+Your CLI, installed Packs, and Backend data remain intact.
+
+## Troubleshoot
+
+1. Run `omp plugin list` to confirm `lorelum` is installed and enabled.
+2. Verify `lore --version` in Oh-My-Pi's environment and make sure the CLI supports `lore hook omp`.
+3. Restart the session after updating CLI or Plugin. Remember subagents omit the Pack Catalog by default unless `agent.subagentPackCatalog: true` is set.
+
+For query or model issues, see [Troubleshooting](./troubleshooting).

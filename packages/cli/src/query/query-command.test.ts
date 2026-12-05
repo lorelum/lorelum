@@ -10,7 +10,7 @@ import {
   type QueryResult,
 } from "@lorelum/engine";
 import type { BackendClient } from "@lorelum/backend/client";
-import { BackendError, EmbeddingError } from "@lorelum/backend/protocol";
+import { BackendRemoteError, EmbeddingError } from "@lorelum/backend/protocol";
 
 import { run as runCli } from "../main.js";
 import {
@@ -21,6 +21,7 @@ import { protocolResponseSchema } from "../output/protocol.js";
 import { describeCommand, snapshotCommandDefinitions } from "../registry.js";
 import { CliError } from "../runtime/errors.js";
 import { createQueryCommand, type QueryCommandServices } from "./query-command.js";
+import { DEFAULT_SEMANTIC_RETRIEVAL_SETTINGS } from "./settings.js";
 
 const run = (arguments_: readonly string[], options?: Parameters<typeof runCli>[1]) =>
   runCli(["--json", ...arguments_], options);
@@ -47,11 +48,14 @@ async function invoke(
     ({
       query: async () => ({
         mode: "semantic",
+        ranking: "rrf60",
         profileId: "p".repeat(64),
         coverage: "complete",
         results: [],
       }),
     }) as Pick<BackendClient, "query">,
+  loadSemanticSettings: QueryCommandServices["loadSemanticSettings"] = async () =>
+    DEFAULT_SEMANTIC_RETRIEVAL_SETTINGS,
 ) {
   const stdout = {
     value: "",
@@ -69,6 +73,7 @@ async function invoke(
     queryService,
     createClient,
     storageRoot: { rootPath: "unused-default" },
+    loadSemanticSettings,
   });
   const exitCode = await run(["--json", ...args], {
     registry: snapshotCommandDefinitions([definition]),
@@ -100,6 +105,43 @@ test("passes the exact text, parsed top-k, and selected Store root to keyword Qu
   expect(result.exitCode).toBe(0);
   expect(result.response.data).toEqual(queryResult);
   expect(validateJsonSchema(result.response.data, result.definition.resultSchema)).toEqual([]);
+  expect(
+    validateJsonSchema({ ...queryResult, ranking: "vector" }, result.definition.resultSchema),
+  ).not.toEqual([]);
+});
+
+test("query verbose restores complete text and JSON ignores the text view", async () => {
+  const stdout = {
+    value: "",
+    write(message: string) {
+      this.value += message;
+    },
+  };
+  const definition = createQueryCommand({
+    queryService: {
+      async query() {
+        return queryResult;
+      },
+    },
+    createClient: async () => {
+      throw new Error("keyword query must stay offline");
+    },
+    storageRoot: { rootPath: "isolated" },
+  });
+  const registry = snapshotCommandDefinitions([definition]);
+  const args = ["query", "React auth", "--mode", "keyword"];
+  expect(await runCli(args, { registry, stdout })).toBe(0);
+  expect(stdout.value).toContain("mode: keyword");
+  expect(stdout.value).not.toContain("contentDigest:");
+
+  stdout.value = "";
+  expect(await runCli([...args, "--verbose"], { registry, stdout })).toBe(0);
+  expect(stdout.value).toContain("contentDigest: " + "a".repeat(64));
+  expect(stdout.value).toContain("severity: warn");
+
+  stdout.value = "";
+  expect(await runCli([...args, "--verbose", "--json"], { registry, stdout })).toBe(0);
+  expect(JSON.parse(stdout.value).data).toEqual(queryResult);
 });
 
 test("resolves an explicit Store root and omits the optional limit by default", async () => {
@@ -120,13 +162,17 @@ test("resolves an explicit Store root and omits the optional limit by default", 
   expect(result.exitCode).toBe(0);
 });
 
-test("uses semantic Backend query by default and preserves semantic metadata", async () => {
+test("a default fused request reports the Backend's actual partial vector ranking", async () => {
   let calls = 0;
   let received: unknown;
   const semantic = {
     mode: "semantic" as const,
     profileId: "p".repeat(64),
     coverage: "partial" as const,
+    ranking: "vector" as const,
+    indexedPracticeCount: 2,
+    totalPracticeCount: 3,
+    operationId: "0f8fad5b-d9cb-469f-a165-70867728950e",
     results: [],
   };
   const result = await invoke(
@@ -152,6 +198,8 @@ test("uses semantic Backend query by default and preserves semantic metadata", a
       text: "How do I verify a release?",
       limit: 7,
       mode: "semantic",
+      retrievalMethod: "multi-view-vector",
+      ranking: "rrf60",
       maxWaitMs: 3_000,
       minCoveragePercent: 0,
       projectContext: {
@@ -160,8 +208,22 @@ test("uses semantic Backend query by default and preserves semantic metadata", a
       },
     },
   });
-  expect(result.response.data).toEqual(semantic);
+  expect(result.response.data).toEqual({
+    ...semantic,
+    retrievalMethod: "multi-view-vector",
+    empty: {
+      reason: "empty",
+      nextAction: "finish-lookup",
+      message: expect.stringContaining("coverage: partial"),
+    },
+  });
   expect(validateJsonSchema(result.response.data, result.definition.resultSchema)).toEqual([]);
+  expect(
+    validateJsonSchema(
+      { ...result.response.data, ranking: "rrf60" },
+      result.definition.resultSchema,
+    ),
+  ).not.toEqual([]);
 });
 
 test("passes a one-invocation debug override with the CLI trace to the semantic client", async () => {
@@ -178,6 +240,7 @@ test("passes a one-invocation debug override with the CLI trace to the semantic 
       return {
         query: async () => ({
           mode: "semantic" as const,
+          ranking: "rrf60" as const,
           profileId: "p".repeat(64),
           coverage: "complete" as const,
           results: [],
@@ -206,10 +269,17 @@ test("returns preparing as a successful exit-1 result", async () => {
   );
   expect(result.exitCode).toBe(1);
   expect(result.response).toMatchObject({ ok: true, data: preparation });
+  expect(result.response.data).not.toHaveProperty("empty");
+  expect(result.response.data).not.toHaveProperty("ranking");
   expect(validateJsonSchema(result.response.data, result.definition.resultSchema)).toEqual([]);
 });
 
 test("surfaces a terminal embedding failure instead of an indexing result", async () => {
+  const resource = {
+    kind: "native",
+    file: "native/darwin-arm64/llama-server",
+    check: "missing",
+  } as const;
   const result = await invoke(
     ["query", "How do I verify a release?"],
     {
@@ -220,7 +290,7 @@ test("surfaces a terminal embedding failure instead of an indexing result", asyn
     async () =>
       ({
         async query() {
-          throw new EmbeddingError("embedding.download-failed");
+          throw new EmbeddingError("embedding.native-resource-invalid", undefined, resource);
         },
       }) as Pick<BackendClient, "query">,
   );
@@ -228,10 +298,11 @@ test("surfaces a terminal embedding failure instead of an indexing result", asyn
   expect(result.response).toMatchObject({
     command: "query",
     ok: false,
-    error: { code: "embedding.download-failed" },
+    error: { code: "embedding.native-resource-invalid", resource },
   });
   expect(JSON.stringify(result.response)).not.toContain("indexing");
   expect(JSON.stringify(result.response)).not.toContain("Retry shortly");
+  expect(result.response).not.toHaveProperty("data");
 });
 
 test("requires complete coverage without cancelling the accepted semantic operation", async () => {
@@ -263,29 +334,35 @@ test("requires complete coverage without cancelling the accepted semantic operat
   expect(result.exitCode).toBe(1);
   expect(result.response.data).toMatchObject({
     state: "indexing",
+    retrievalMethod: "multi-view-vector",
     indexedPracticeCount: 50,
     totalPracticeCount: 100,
   });
+  expect(result.response.data).not.toHaveProperty("ranking");
+  expect(validateJsonSchema(result.response.data, result.definition.resultSchema)).toEqual([]);
 });
 
-test("rejects an invalid mode before creating the Backend client", async () => {
-  let created = false;
-  const result = await invoke(
-    ["query", "text", "--mode", "hybrid"],
-    {
-      async query() {
-        return queryResult;
+test.each(["hybrid", "multi-view", "simple", ""])(
+  "rejects invalid mode %s before creating the Backend client",
+  async (mode) => {
+    let created = false;
+    const result = await invoke(
+      ["query", "text", "--mode", mode],
+      {
+        async query() {
+          return queryResult;
+        },
       },
-    },
-    async () => {
-      created = true;
-      throw new Error("must not connect");
-    },
-  );
-  expect(created).toBe(false);
-  expect(result.exitCode).toBe(2);
-  expect(result.response.error.code).toBe("usage.invalid");
-});
+      async () => {
+        created = true;
+        throw new Error("must not connect");
+      },
+    );
+    expect(created).toBe(false);
+    expect(result.exitCode).toBe(2);
+    expect(result.response.error.code).toBe("usage.invalid");
+  },
+);
 
 test("delegates query-domain validation to Engine before Store I/O", async () => {
   let reads = 0;
@@ -366,6 +443,31 @@ test("maps Engine query validation and retrieval failures to public CLI codes", 
   }
 });
 
+test.each(["query.unavailable", "query.failed"] as const)(
+  "%s offers an explicit vector query when fused keyword retrieval fails",
+  async (code) => {
+    const result = await invoke(
+      ["query", "release process"],
+      {
+        async query() {
+          throw new Error("must not fall back to keyword");
+        },
+      },
+      async () => ({
+        async query() {
+          throw new BackendRemoteError(code);
+        },
+      }),
+    );
+    expect(result.exitCode).toBe(2);
+    expect(result.response.error).toMatchObject({
+      code,
+      message: expect.stringContaining("--mode multi-view-vector"),
+    });
+    expect(result.response).not.toHaveProperty("data");
+  },
+);
+
 test("maps undeclared query failures without exposing details", async () => {
   const result = await invoke(["query", "text", "--mode", "keyword"], {
     async query() {
@@ -375,37 +477,6 @@ test("maps undeclared query failures without exposing details", async () => {
   expect(result.exitCode).toBe(2);
   expect(result.response.error.code).toBe("runtime.unexpected");
   expect(JSON.stringify(result.response)).not.toContain("internal-path");
-});
-
-test("publishes compatibility recovery as an optional query failure field", async () => {
-  const result = await invoke(
-    ["query", "recover this task"],
-    {
-      async query() {
-        return queryResult;
-      },
-    },
-    async () => ({
-      async query() {
-        throw new BackendError("backend.protocol-mismatch", undefined, {
-          action: "backend.stop-if-idle",
-          automation: "defer",
-          reason: "active-long-task",
-          retry: "original-command",
-        });
-      },
-    }),
-  );
-  expect(result.exitCode).toBe(2);
-  expect(result.response.error).toMatchObject({
-    code: "backend.protocol-mismatch",
-    recovery: {
-      action: "backend.stop-if-idle",
-      automation: "defer",
-      reason: "active-long-task",
-      retry: "original-command",
-    },
-  });
 });
 
 test("publishes query arguments, schema, error allowlist, and exit codes through discovery", () => {
@@ -419,6 +490,7 @@ test("publishes query arguments, schema, error allowlist, and exit codes through
       ({
         query: async () => ({
           mode: "semantic",
+          ranking: "rrf60",
           profileId: "p".repeat(64),
           coverage: "complete",
           results: [],
@@ -450,7 +522,276 @@ test("publishes query arguments, schema, error allowlist, and exit codes through
     expect.objectContaining({
       name: "--mode <mode>",
       defaultValue: "semantic",
-      values: ["semantic", "keyword"],
+      values: ["semantic", "keyword", "single-vector", "multi-view-vector"],
     }),
   );
+});
+
+test("ordinary and semantic modes select the ranking for the current configured method", async () => {
+  let retrievalMethod: "single-vector" | "multi-view-vector" = "multi-view-vector";
+  const requests: unknown[] = [];
+  const definition = createQueryCommand({
+    storageRoot: { rootPath: "/isolated" },
+    queryService: {
+      query: async () => {
+        throw new Error("semantic must not use keyword");
+      },
+    },
+    loadSemanticSettings: async () => ({ retrievalMethod }),
+    createClient: async () => ({
+      query: async (_root, request) => {
+        requests.push(request);
+        return {
+          mode: "semantic",
+          profileId: "p".repeat(64),
+          coverage: "complete",
+          ranking: retrievalMethod === "multi-view-vector" ? "rrf60" : "vector",
+          results: [],
+        };
+      },
+    }),
+  });
+  const registry = snapshotCommandDefinitions([definition]);
+  let output = "";
+  const stdout = {
+    write(value: string) {
+      output += value;
+    },
+  };
+  expect(await run(["query", "first"], { registry, stdout })).toBe(0);
+  const fused = JSON.parse(output).data;
+  expect(fused.ranking).toBe("rrf60");
+  expect(validateJsonSchema(fused, definition.resultSchema)).toEqual([]);
+  delete fused.ranking;
+  expect(validateJsonSchema(fused, definition.resultSchema)).not.toEqual([]);
+  output = "";
+  expect(
+    await runCli(["query", "first", "--mode", "semantic", "--verbose"], { registry, stdout }),
+  ).toBe(0);
+  expect(output).toContain("ranking: rrf60");
+  output = "";
+  retrievalMethod = "single-vector";
+  expect(await run(["query", "second"], { registry, stdout })).toBe(0);
+  const single = JSON.parse(output).data;
+  expect(single.ranking).toBe("vector");
+  expect(validateJsonSchema(single, definition.resultSchema)).toEqual([]);
+  expect(requests).toMatchObject([
+    {
+      retrievalMethod: "multi-view-vector",
+      ranking: "rrf60",
+      maxWaitMs: 3000,
+      minCoveragePercent: 0,
+    },
+    { retrievalMethod: "multi-view-vector", ranking: "rrf60" },
+    { retrievalMethod: "single-vector", ranking: "vector", maxWaitMs: 3000, minCoveragePercent: 0 },
+  ]);
+});
+
+test("invalid semantic methods fail before Backend connection but keyword ignores them", async () => {
+  let settingsCalls = 0;
+  const loadSemanticSettings = async (): Promise<never> => {
+    settingsCalls += 1;
+    throw new CliError("query.config-invalid", "Fix query.retrievalMethod.");
+  };
+  const createClient = async (): Promise<never> => {
+    throw new Error("must not connect");
+  };
+  const semantic = await invoke(
+    ["query", "valid text"],
+    { query: async () => queryResult },
+    createClient,
+    loadSemanticSettings,
+  );
+  expect(semantic.response.error.code).toBe("query.config-invalid");
+  expect(settingsCalls).toBe(1);
+  const keyword = await invoke(
+    ["query", "valid text", "--mode", "keyword"],
+    { query: async () => queryResult },
+    createClient,
+    loadSemanticSettings,
+  );
+  expect(keyword.exitCode).toBe(0);
+  expect(settingsCalls).toBe(1);
+});
+
+test("query input validation retains priority over semantic configuration", async () => {
+  const result = await invoke(
+    ["query", "valid text", "--top-k", "invalid"],
+    { query: async () => queryResult },
+    async () => {
+      throw new Error("invalid input must not connect");
+    },
+    async () => {
+      throw new Error("invalid input must not read method settings");
+    },
+  );
+  expect(result.exitCode).toBe(2);
+  expect(result.response.error.code).toBe("usage.invalid");
+});
+
+test.each(["single-vector", "multi-view-vector"] as const)(
+  "--mode %s overrides invalid method settings only for this invocation",
+  async (mode) => {
+    const loadSemanticSettings = async (): Promise<never> => {
+      throw new CliError("query.config-invalid", "Fix query.retrievalMethod.");
+    };
+    const requests: unknown[] = [];
+    const createClient: QueryCommandServices["createClient"] = async () => ({
+      query: async (_root, request) => {
+        requests.push(request);
+        return {
+          mode: "semantic",
+          profileId: "p".repeat(64),
+          coverage: "complete",
+          ranking: "vector",
+          results: [],
+        };
+      },
+    });
+    const temporary = await invoke(
+      ["query", "valid text", "--mode", mode],
+      { query: async () => queryResult },
+      createClient,
+      loadSemanticSettings,
+    );
+    expect(temporary.exitCode).toBe(0);
+    expect(requests).toMatchObject([
+      { mode: "semantic", retrievalMethod: mode, ranking: "vector" },
+    ]);
+    expect(temporary.response.data).toMatchObject({
+      mode: "semantic",
+      retrievalMethod: mode,
+      ranking: "vector",
+    });
+
+    const ordinary = await invoke(
+      ["query", "valid text"],
+      { query: async () => queryResult },
+      createClient,
+      loadSemanticSettings,
+    );
+    expect(ordinary.exitCode).toBe(2);
+    expect(ordinary.response.error.code).toBe("query.config-invalid");
+    expect(requests).toHaveLength(1);
+  },
+);
+
+test("experimental mode retains query input validation before settings and Backend failures", async () => {
+  const result = await invoke(
+    ["query", "valid text", "--mode", "multi-view-vector", "--top-k", "invalid"],
+    { query: async () => queryResult },
+    async () => {
+      throw new Error("invalid input must not connect");
+    },
+    async () => {
+      throw new Error("invalid input must not read method settings");
+    },
+  );
+  expect(result.exitCode).toBe(2);
+  expect(result.response.error.code).toBe("usage.invalid");
+});
+
+test("successful keyword empty output explains the same data in text, verbose and JSON", async () => {
+  let queryCalls = 0;
+  const definition = createQueryCommand({
+    queryService: {
+      async query() {
+        queryCalls += 1;
+        return { mode: "keyword", results: [] };
+      },
+    },
+    createClient: async () => {
+      throw new Error("empty keyword results must not start semantic retrieval");
+    },
+    storageRoot: { rootPath: "isolated" },
+  });
+  const registry = snapshotCommandDefinitions([definition]);
+  let jsonData: unknown;
+  await Promise.all(
+    [[], ["--verbose"], ["--json"], ["--json", "--verbose"]].map(async (flags) => {
+      const stdout = {
+        value: "",
+        write(text: string) {
+          this.value += text;
+        },
+      };
+      const stderr = {
+        value: "",
+        write(text: string) {
+          this.value += text;
+        },
+      };
+      const exit = await runCli(["query", "auth", "--mode", "keyword", ...flags], {
+        registry,
+        stdout,
+        stderr,
+      });
+      expect(exit).toBe(0);
+      expect(stderr.value).toBe("");
+      if (flags.includes("--json")) {
+        const data = JSON.parse(stdout.value).data;
+        expect(data).toEqual({
+          mode: "keyword",
+          results: [],
+          empty: {
+            reason: "empty",
+            nextAction: "finish-lookup",
+            message: expect.stringContaining("decision, constraints, and technology context"),
+          },
+        });
+        expect(validateJsonSchema(data, definition.resultSchema)).toEqual([]);
+        if (jsonData === undefined) jsonData = data;
+        else expect(data).toEqual(jsonData);
+      } else {
+        expect(stdout.value).toStartWith("Query completed successfully but returned no Practices");
+        expect(stdout.value).toContain("mode: keyword");
+        expect(stdout.value).toContain("results: []");
+        expect(stdout.value).toContain("Next: proceed with the current decision");
+      }
+    }),
+  );
+  expect(queryCalls).toBe(4);
+});
+
+test("semantic empty results retain corpus proof and degraded context without leaking internal fields", async () => {
+  let calls = 0;
+  const context = {
+    state: "degraded" as const,
+    warnings: [{ code: "practice.invalid" as const, layerDepth: 1, practiceId: "sample.bad" }],
+  };
+  const result = await invoke(
+    ["query", "deployment decision"],
+    {
+      async query() {
+        throw new Error("semantic result must not fall back to keyword");
+      },
+    },
+    async () => ({
+      async query() {
+        calls += 1;
+        return {
+          mode: "semantic",
+          profileId: "a".repeat(64),
+          coverage: "complete",
+          ranking: "rrf60",
+          results: [],
+          emptyReason: "corpus-empty",
+          context,
+        };
+      },
+    }),
+  );
+  expect(result.response.data).toMatchObject({
+    mode: "semantic",
+    coverage: "complete",
+    ranking: "rrf60",
+    results: [],
+    context,
+    empty: { reason: "corpus-empty", nextAction: "finish-lookup" },
+  });
+  expect(result.response.data.empty.message).toContain("no retrievable Practices");
+  expect(result.response.data.empty.message).toContain("see context warnings");
+  expect(result.response.data).not.toHaveProperty("emptyReason");
+  expect(validateJsonSchema(result.response.data, result.definition.resultSchema)).toEqual([]);
+  expect(calls).toBe(1);
 });

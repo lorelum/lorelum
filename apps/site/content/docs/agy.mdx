@@ -1,0 +1,64 @@
+---
+title: Antigravity
+description: Install and use the official Lorelum Plugin in Antigravity (App, CLI, or IDE).
+icon: Plug
+---
+
+Antigravity (hereafter `agy`, matching its CLI command) shares `~/.gemini/config/plugins/` across Antigravity App, CLI, and IDE, so installing once enables Lorelum across all three.
+
+## Before you start
+
+Complete [Quickstart](./quickstart) with a `lore` CLI release that supports `lore hook agy` (newer than `0.1.0-alpha.7`; older builds fail open without blocking commands) and at least one installed Pack. Shell session recording is supported on macOS/Linux (Windows skips command rewriting while keeping `lore query`/`get` working).
+
+## Install
+
+```sh
+agy plugin install https://github.com/lorelum/lorelum/tree/main/plugins/agy/lorelum
+agy plugin list
+```
+
+Start a new conversation after installing. For workspace-only sharing, declare the plugin path in `.agents/plugins.json` (or place it under `.agents/plugins/lorelum/`).
+
+## Use Lorelum
+
+Start a new conversation and work normally, or invoke `/lorelum` explicitly:
+
+```text
+Use Lorelum to check relevant Practices before we design or review this change.
+```
+
+- Main conversations receive the Pack Catalog on startup. After bare `/compact`, Main refreshes the Pack Catalog and read candidates on the next turn; with `/compact <instruction>`, they refresh on the following step (if the local Backend is stopped, the Pack Catalog still recovers without read candidates).
+- Subagents spawned with `invoke_subagent` receive originating-Main read hints by default; set `agent.subagentPackCatalog: true` in [Configuration](./configuration#subagent-pack-catalog) to also inject Pack routing metadata.
+
+## Supported features
+
+- **Included:** Lorelum Skill (`/lorelum`), CLI `get`/`query`, Main Pack Catalog, `run_command` session recording (macOS/Linux; Antigravity shows a one-line `CommandLine` transparency notice when prepending session env vars, and Windows skips rewriting), originating-Main read hints for `invoke_subagent` subagents, opt-in subagent Pack Catalog, and Main post-compaction refresh (Pack Catalog and read candidates).
+- **Limits:** `/swarm` workers do not run user plugin Hooks/Skills (workers can still call `lore` directly or receive Practice IDs from the coordinator).
+- Shared command env-var prepending behavior is documented in [Agent integration](./agent-setup#why-environment-assignments-appear-before-commands). Compare all hosts in the [capability matrix](./agent-setup#host-capabilities).
+
+## Update
+
+Re-run the install command to replace in place while keeping enable/disable settings:
+
+```sh
+agy plugin install https://github.com/lorelum/lorelum/tree/main/plugins/agy/lorelum
+```
+
+Start a new conversation afterward.
+
+## Uninstall
+
+```sh
+agy plugin uninstall lorelum
+```
+
+Or remove it from **Customizations > Installed** in the Antigravity App. Your `lore` CLI, Packs, and Backend data remain intact.
+
+## Troubleshooting
+
+1. Run `agy plugin list` to confirm `lorelum` is installed and enabled.
+2. Confirm `lore --version` works in Antigravity's environment and supports `lore hook agy`.
+3. Start a new conversation after installing or updating.
+4. If subagents miss read hints, ensure the local Backend was running during Main's `lore get` on macOS/Linux.
+
+For query or model issues, see [Troubleshooting](./troubleshooting).

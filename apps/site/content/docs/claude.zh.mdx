@@ -1,0 +1,48 @@
+---
+title: Claude Code
+description: 在 Claude Code 中安装并使用官方 Lorelum Plugin 与 /lorelum:lorelum 技能。
+icon: Plug
+---
+
+## 开始之前
+
+先完成[快速开始](./quickstart)，确保 Claude Code 继承的 `PATH` 中有 `lore` 命令且至少安装了一个 Pack。插件在本地与 SSH 会话中可用（云端和 WSL 会话不加载插件）。
+
+## 安装
+
+```sh
+claude plugin marketplace add lorelum/lorelum
+claude plugin install lorelum@lorelum-plugins
+```
+
+按需可加 `--scope project`（仓库共享）或 `--scope local`（仅本机）。也可以在会话内运行 `/plugin` 或在桌面端 **+ → Plugins → Add plugin** 安装。安装后开启新会话。
+
+## 使用 Lorelum
+
+输入 `/` 确认 `/lorelum:lorelum` 已出现，直接调用或正常提需求即可：
+
+```text
+/lorelum:lorelum 这个改动应该如何验证？
+```
+
+## 功能支持情况
+
+- **支持**：Lorelum Skill（`/lorelum:lorelum`）、CLI `get`/`query`、主会话 Pack Catalog、Bash（`export`）与 PowerShell（`$env:`）会话已读记录、新子 Agent 已读候选提示，以及 compact 后刷新主会话候选（`SessionStart(source=compact)`）。
+- **不支持**：向子 Agent 单独注入 Pack Catalog。
+- 会话已读候选与命令前环境变量赋值说明见[接入 Agent](./agent-setup#为什么命令前会出现环境变量赋值)；全宿主对比见[宿主功能对比](./agent-setup#宿主功能对比)。
+
+## 更新
+
+运行 `claude plugin update lorelum@lorelum-plugins`，或在 `/plugin` 中点击 **Update now**（第三方市场默认不自动更新）。
+
+## 移除
+
+运行 `claude plugin uninstall lorelum@lorelum-plugins`，或在插件管理器中卸载。移除插件不会影响已安装的 Pack 和 `lore` CLI。
+
+## 排障
+
+1. 在 `/plugin` 中确认 `lorelum` 已安装并启用。
+2. 确认 Claude Code 环境中 `lore --version` 可用。
+3. 安装或更新后开启新的本地会话。
+
+检索或模型报错见[故障排查](./troubleshooting)。

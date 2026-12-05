@@ -1,12 +1,13 @@
-import { open, rename, stat } from "node:fs/promises";
+import { lstat, open, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
+import type { LogEmitter } from "@lorelum/log";
 import type { ResolvedEmbeddingConfig } from "../config/embedding";
 import { downloadFile, DownloadError } from "../download/file";
 import { EmbeddingError } from "../modules/embedding/errors";
 import { EMBEDDING_MODEL } from "../modules/embedding/model";
 import type { ModelProgress } from "../modules/embedding/dto";
-import { verifyResource } from "../runtime/embedding-resources";
-import { assertPrivateFile, checkDirectory } from "../runtime/runtime-state";
+import { verifyResource } from "../runtime/resource-integrity";
+import { assertPrivateFile, hasCode } from "../runtime/runtime-state";
 import { withStartupLock } from "../runtime/startup-lock";
 
 interface ModelArtifact {
@@ -18,16 +19,41 @@ export async function prepareModel(
   config: ResolvedEmbeddingConfig,
   signal: AbortSignal,
   progress: (value: ModelProgress) => void,
-  dependencies: { artifact?: ModelArtifact; download?: typeof downloadFile } = {},
+  dependencies: {
+    artifact?: ModelArtifact;
+    download?: typeof downloadFile;
+    diagnostics?: LogEmitter;
+  } = {},
 ): Promise<string> {
   const artifact = dependencies.artifact ?? EMBEDDING_MODEL;
   const verify = async (path: string) => {
     progress({ phase: "verifying" });
+    const file = config.modelPath
+      ? "embedding.modelPath"
+      : path.endsWith(".part")
+        ? "model.gguf.part"
+        : "model.gguf";
     try {
-      await verifyResource(path, artifact.bytes, artifact.sha256, signal);
+      await verifyResource(
+        path,
+        artifact.bytes,
+        artifact.sha256,
+        signal,
+        { kind: "model", file },
+        dependencies.diagnostics,
+      );
     } catch (error) {
       if (signal.aborted) throw error;
-      throw new EmbeddingError("embedding.resource-invalid");
+      if (error instanceof EmbeddingError) throw error;
+      throw new EmbeddingError(
+        "embedding.resource-invalid",
+        { cause: error },
+        {
+          kind: "model",
+          file,
+          check: "invalid",
+        },
+      );
     }
     signal.throwIfAborted();
     return path;
@@ -36,16 +62,22 @@ export async function prepareModel(
   const directory = join(config.cacheDirectory, artifact.sha256);
   const destination = join(directory, "model.gguf");
   // Do not create a cache just to report a missing source or disabled download.
-  if (await checkDirectory(directory)) {
-    if (await assertPrivateFile(destination)) return verify(destination);
-  }
+  const cached = await lstat(destination).then(
+    () => true,
+    (error: unknown) => !hasCode(error, "ENOENT"),
+  );
+  if (cached) return verify(destination);
   if (!config.download.enabled) throw new EmbeddingError("embedding.not-configured");
   if (!config.download.url) throw new EmbeddingError("embedding.download-unavailable");
   signal.throwIfAborted();
   // Reuse the existing crash-released SQLite writer lock; never create a PID lock protocol.
   return withStartupLock(directory, 0, async () => {
     signal.throwIfAborted();
-    if (await assertPrivateFile(destination)) return verify(destination);
+    const publishedByAnotherWriter = await lstat(destination).then(
+      () => true,
+      (error: unknown) => !hasCode(error, "ENOENT"),
+    );
+    if (publishedByAnotherWriter) return verify(destination);
     const partial = `${destination}.part`;
     signal.throwIfAborted();
     if (!(await assertPrivateFile(partial))) {
@@ -53,7 +85,23 @@ export async function prepareModel(
       await file.close();
     }
     const size = (await stat(partial)).size;
-    if (size > artifact.bytes) throw new EmbeddingError("embedding.resource-invalid");
+    if (size > artifact.bytes) {
+      const resource = {
+        kind: "model",
+        file: "model.gguf.part",
+        check: "size-mismatch",
+        expected: String(artifact.bytes),
+        actual: String(size),
+      } as const;
+      dependencies.diagnostics?.emit({
+        level: "debug",
+        component: "backend",
+        event: "backend.resource.failed",
+        path: partial,
+        resource,
+      });
+      throw new EmbeddingError("embedding.resource-invalid", undefined, resource);
+    }
     if (size < artifact.bytes) {
       try {
         await (dependencies.download ?? downloadFile)({
@@ -73,12 +121,22 @@ export async function prepareModel(
               : error.reason === "range-unsupported"
                 ? "embedding.download-range-unsupported"
                 : "embedding.download-failed";
-          throw new EmbeddingError(code);
+          dependencies.diagnostics?.emit({
+            time: new Date().toISOString(),
+            level: "warn",
+            component: "backend",
+            event: "backend.download.failed",
+            code,
+            reason: error.reason,
+            error,
+          });
+          throw new EmbeddingError(code, { cause: error });
         }
         throw error;
       }
     }
     await verify(partial);
+    signal.throwIfAborted();
     await rename(partial, destination);
     return destination;
   }).catch((error: unknown) => {

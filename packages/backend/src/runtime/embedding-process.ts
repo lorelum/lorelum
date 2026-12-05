@@ -5,15 +5,18 @@ import { llamaArguments } from "./llama-options";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { createServer } from "node:net";
+import { DEFAULT_EMBEDDING_SETTINGS, type EmbeddingConfig } from "../config/embedding";
 import { noopEmitter, type LogEmitter, type LogEventInput } from "@lorelum/log";
 import { platformEnvironment } from "../config/launch";
-import { DEFAULT_EMBEDDING_SETTINGS, type EmbeddingConfig } from "../config/embedding";
 import { EmbeddingError } from "../modules/embedding/errors";
-import type { EmbeddingRuntime, ModelDevice } from "../modules/embedding/model";
+import type {
+  EmbeddingRuntime,
+  ModelDevice,
+  PreparedEmbeddingResources,
+} from "../modules/embedding/model";
 import { processIdentity, type ProcessIdentity } from "./process-identity";
 import { createLlamaClient } from "./llama-client";
 import { createPipeEmbeddingClient, type PipeEmbeddingClient } from "./pipe-embedding-client";
-import { resolveEmbeddingResources, type EmbeddingResources } from "./embedding-resources";
 
 const MAX_BIND_ATTEMPTS = 3;
 const STARTUP_PROBE_TIMEOUT_MS = 500;
@@ -22,7 +25,7 @@ const FORCE_KILL_WAIT_MS = 100;
 
 /** Collaboration seams for tests; production callers use the defaults. */
 export interface EmbeddingProcessDeps {
-  resolveResources?(modelPath: string, signal: AbortSignal): Promise<EmbeddingResources>;
+  createClient?: typeof createLlamaClient;
   spawnProcess?(
     executable: string,
     args: readonly string[],
@@ -72,11 +75,10 @@ export interface EmbeddingProcessOptions
   extends EmbeddingProcessDeps, EmbeddingProcessDiagnosticOptions {}
 
 interface ActiveClient {
-  encode(text: string, signal: AbortSignal): Promise<number[]>;
   encodeBatch(
-    kind: "query" | "document",
     inputs: readonly string[],
     signal: AbortSignal,
+    kind?: "query" | "document",
   ): Promise<number[][]>;
   dispose?: () => void;
 }
@@ -93,13 +95,13 @@ function pipeArguments(
 
 /** This object owns a single lifetime, including failed startup and bounded bind retries. */
 export function createEmbeddingProcess(
-  config: Pick<EmbeddingConfig, "modelPath" | "threads"> | undefined,
+  config: PreparedEmbeddingResources & Pick<EmbeddingConfig, "threads">,
   recordProcess?: (
     identity: (ProcessIdentity & { nativeBuild: string }) | undefined,
   ) => Promise<void>,
   options: EmbeddingProcessOptions = {},
 ): EmbeddingRuntime {
-  const resolveResources = options.resolveResources ?? resolveEmbeddingResources;
+  const createClient = options.createClient ?? createLlamaClient;
   const spawnProcess = options.spawnProcess ?? spawn;
   const diagnostics = options.diagnostics ?? noopEmitter;
   let child: ReturnType<typeof spawn> | undefined;
@@ -107,7 +109,6 @@ export function createEmbeddingProcess(
   let startTask: Promise<ModelDevice> | undefined;
   let stopTask: Promise<void> | undefined;
   let client: ActiveClient | undefined;
-  let resources: EmbeddingResources | undefined;
   const lifetime = new AbortController();
   let resolveExit!: () => void;
   const exited = new Promise<void>((resolve) => {
@@ -132,23 +133,22 @@ export function createEmbeddingProcess(
     return startTask;
   }
 
-  async function launchPipe(
-    signal: AbortSignal,
-    activeResources: EmbeddingResources,
-  ): Promise<ModelDevice> {
-    const modelPath = config!.modelPath!;
-    await activeResources.assertUnchanged();
-    signal.throwIfAborted();
+  async function launchPipe(signal: AbortSignal): Promise<ModelDevice> {
+    const resources = config;
     const nativeRunId = randomUUID();
     let readiness: "pending" | "ready" | "failed" = "pending";
     let stdoutBytes = 0;
     let stderrBytes = 0;
 
-    const owned = spawnProcess(activeResources.executable, pipeArguments(modelPath, config), {
-      stdio: ["pipe", "pipe", "pipe"],
-      env: { ...platformEnvironment() },
-      windowsHide: true,
-    });
+    const owned = spawnProcess(
+      resources.executable,
+      pipeArguments(resources.modelPath, resources),
+      {
+        stdio: ["pipe", "pipe", "pipe"],
+        env: { ...platformEnvironment() },
+        windowsHide: true,
+      },
+    );
     child = owned;
     let pipeClient: PipeEmbeddingClient | undefined;
 
@@ -161,7 +161,7 @@ export function createEmbeddingProcess(
             ...(options.preparationId === undefined
               ? {}
               : { preparationId: options.preparationId }),
-            buildIdentity: activeResources.buildIdentity,
+            buildIdentity: resources.buildIdentity,
             readiness,
             stopped: lifetime.signal.aborted,
             exitCode,
@@ -199,7 +199,7 @@ export function createEmbeddingProcess(
       event: "native.spawned",
       nativeRunId,
       ...(options.preparationId === undefined ? {} : { preparationId: options.preparationId }),
-      buildIdentity: activeResources.buildIdentity,
+      buildIdentity: resources.buildIdentity,
       readiness,
       stdoutBytes,
       stderrBytes,
@@ -210,15 +210,18 @@ export function createEmbeddingProcess(
       throw new EmbeddingError("embedding.failed");
     }
     signal.throwIfAborted();
-    await recordProcess?.({ ...identity, nativeBuild: activeResources.buildIdentity });
+    await recordProcess?.({ ...identity, nativeBuild: resources.buildIdentity });
 
     const ready = await pipeClient.waitReady(signal);
-    await activeResources.assertUnchanged();
     signal.throwIfAborted();
     if (owned.exitCode !== null || owned.signalCode !== null) {
       throw new EmbeddingError("embedding.failed");
     }
-    client = pipeClient;
+    const activePipe = pipeClient;
+    client = {
+      encodeBatch: (inputs, s, kind = "document") => activePipe.encodeBatch(kind, inputs, s),
+      dispose: () => activePipe.dispose(),
+    };
     readiness = "ready";
     diagnostics.emit({
       time: new Date().toISOString(),
@@ -227,7 +230,7 @@ export function createEmbeddingProcess(
       event: "native.readiness-confirmed",
       nativeRunId,
       ...(options.preparationId === undefined ? {} : { preparationId: options.preparationId }),
-      buildIdentity: activeResources.buildIdentity,
+      buildIdentity: resources.buildIdentity,
       readiness,
       stdoutBytes,
       stderrBytes,
@@ -235,27 +238,22 @@ export function createEmbeddingProcess(
     return ready.device;
   }
 
-  async function launchLlamaHttp(
-    signal: AbortSignal,
-    deadline: number,
-    activeResources: EmbeddingResources,
-  ): Promise<ModelDevice> {
-    const modelPath = config!.modelPath!;
+  async function launchLlamaHttp(signal: AbortSignal, deadline: number): Promise<ModelDevice> {
+    const resources = config;
+    let lastFailure: unknown;
     for (let attempt = 0; attempt < MAX_BIND_ATTEMPTS; attempt++) {
       signal.throwIfAborted();
       const port = await reservePort();
       signal.throwIfAborted();
       const secret = randomBytes(32).toString("hex");
       const alias = randomBytes(32).toString("hex");
-      await activeResources.assertUnchanged();
-      signal.throwIfAborted();
       const nativeRunId = randomUUID();
       let readiness: "pending" | "ready" | "failed" = "pending";
       let stdoutBytes = 0;
       let stderrBytes = 0;
       const owned = spawnProcess(
-        activeResources.executable,
-        llamaArguments(modelPath, port, alias, config),
+        resources.executable,
+        llamaArguments(resources.modelPath, port, alias, resources),
         {
           stdio: ["pipe", "pipe", "pipe"],
           env: {
@@ -276,7 +274,7 @@ export function createEmbeddingProcess(
               ...(options.preparationId === undefined
                 ? {}
                 : { preparationId: options.preparationId }),
-              buildIdentity: activeResources.buildIdentity,
+              buildIdentity: resources.buildIdentity,
               readiness,
               stopped,
               exitCode,
@@ -308,7 +306,7 @@ export function createEmbeddingProcess(
         event: "native.spawned",
         nativeRunId,
         ...(options.preparationId === undefined ? {} : { preparationId: options.preparationId }),
-        buildIdentity: activeResources.buildIdentity,
+        buildIdentity: resources.buildIdentity,
         readiness,
         stdoutBytes,
         stderrBytes,
@@ -319,8 +317,8 @@ export function createEmbeddingProcess(
         continue;
       }
       signal.throwIfAborted();
-      await recordProcess?.({ ...identity, nativeBuild: activeResources.buildIdentity });
-      const candidate = createLlamaClient(port, secret, alias);
+      await recordProcess?.({ ...identity, nativeBuild: resources.buildIdentity });
+      const candidate = createClient(port, secret, alias);
       while (Date.now() < deadline && owned.exitCode === null && owned.signalCode === null) {
         signal.throwIfAborted();
         try {
@@ -329,17 +327,11 @@ export function createEmbeddingProcess(
           );
           const probeSignal = AbortSignal.any([signal, probeTimeout.signal]);
           try {
-            await candidate.encode("hello", probeSignal);
-            await activeResources.assertUnchanged();
+            await candidate.encodeBatch(["hello"], probeSignal);
             signal.throwIfAborted();
             if (owned.exitCode !== null || owned.signalCode !== null) break;
             client = {
-              encode: (text, s) => candidate.encode(text, s),
-              async encodeBatch(_kind, inputs, s) {
-                const vectors: number[][] = [];
-                for (const text of inputs) vectors.push(await candidate.encode(text, s));
-                return vectors;
-              },
+              encodeBatch: (inputs, s) => candidate.encodeBatch(inputs, s),
             };
             readiness = "ready";
             diagnostics.emit({
@@ -351,7 +343,7 @@ export function createEmbeddingProcess(
               ...(options.preparationId === undefined
                 ? {}
                 : { preparationId: options.preparationId }),
-              buildIdentity: activeResources.buildIdentity,
+              buildIdentity: resources.buildIdentity,
               readiness,
               stdoutBytes,
               stderrBytes,
@@ -360,27 +352,30 @@ export function createEmbeddingProcess(
           } finally {
             probeTimeout.dispose();
           }
-        } catch (error) {
-          if (error instanceof EmbeddingError && error.code === "embedding.resource-invalid")
-            throw error;
+        } catch (probeError) {
+          lastFailure = probeError;
           signal.throwIfAborted();
           await Bun.sleep(STARTUP_POLL_MS);
         }
       }
-      if (owned.exitCode === null && owned.signalCode === null)
-        throw new EmbeddingError("embedding.deadline-exceeded");
+      if (owned.exitCode === null && owned.signalCode === null) {
+        throw new EmbeddingError("embedding.deadline-exceeded", { cause: lastFailure });
+      }
+      lastFailure = new Error(
+        `native embedding process exited before readiness (attempt ${attempt + 1}/${MAX_BIND_ATTEMPTS}, code=${owned.exitCode ?? "null"}, signal=${owned.signalCode ?? "null"})`,
+        ...(lastFailure === undefined ? [] : [{ cause: lastFailure }]),
+      );
+      // Only a confirmed exited child can be replaced, never an existing listener.
       await completion;
     }
-    throw new EmbeddingError("embedding.failed");
+    throw new EmbeddingError("embedding.failed", { cause: lastFailure });
   }
 
   async function launch(signal: AbortSignal, deadline: number): Promise<ModelDevice> {
-    if (!config?.modelPath) throw new EmbeddingError("embedding.not-configured");
-    resources = await resolveResources(config.modelPath, signal);
-    if (resources.protocol === "stdio-pipe") {
-      return launchPipe(signal, resources);
+    if (config.protocol === "stdio-pipe") {
+      return launchPipe(signal);
     }
-    return launchLlamaHttp(signal, deadline, resources);
+    return launchLlamaHttp(signal, deadline);
   }
 
   function stop(deadline: number): Promise<void> {
@@ -410,27 +405,13 @@ export function createEmbeddingProcess(
     return stopTask;
   }
 
-  async function checkedClient(): Promise<ActiveClient> {
-    if (!client || lifetime.signal.aborted) throw new EmbeddingError("embedding.not-loaded");
-    await resources!.assertUnchanged();
-    return client;
-  }
-
   return {
     start,
     stop,
     exited,
-    encode: async (text, signal) => {
-      const active = await checkedClient();
-      const vector = await active.encode(text, signal);
-      await resources!.assertUnchanged();
-      return vector;
-    },
-    encodeBatch: async (kind, inputs, signal) => {
-      const active = await checkedClient();
-      const vectors = await active.encodeBatch(kind, inputs, signal);
-      await resources!.assertUnchanged();
-      return vectors;
+    encodeBatch: async (inputs, signal, kind) => {
+      if (!client || lifetime.signal.aborted) throw new EmbeddingError("embedding.not-loaded");
+      return client.encodeBatch(inputs, signal, kind);
     },
   };
 }
@@ -442,9 +423,13 @@ async function reservePort(): Promise<number> {
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
       server.close((error) => {
-        if (error || !address || typeof address === "string")
-          reject(new EmbeddingError("embedding.failed"));
-        else resolve(address.port);
+        if (error || !address || typeof address === "string") {
+          reject(
+            new EmbeddingError("embedding.failed", {
+              cause: error ?? new Error("Failed to reserve ephemeral loopback port"),
+            }),
+          );
+        } else resolve(address.port);
       });
     });
   });

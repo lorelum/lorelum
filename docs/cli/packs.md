@@ -13,8 +13,8 @@ selected by this option.
 lore pack install agentic-coding
 
 # Saved alias or one-time remote Git locator.
-lore pack install team-pack@0.1.0 --registry team
-lore pack update team-pack@0.2.0 --registry https://git.example.com/acme/team-packs.git
+lore pack install team-pack --registry team
+lore pack update team-pack --registry https://git.example.com/acme/team-packs.git
 
 # One transient local Pack directory.
 lore pack install --path ./packs/team-pack
@@ -28,22 +28,19 @@ materialization:
 
 - `--registry <alias>` selects a saved remote or local-Git Registry alias.
 - `--registry <locator>` selects one transient remote Git locator; it is never written to the catalog.
-- Without `--registry`, the saved default is used; no saved default means built-in `official`.
-- The selected source is authoritative for that mutation. A missing Pack, missing release, access error,
-  or descriptor failure does not search another source or silently fall back to `official`.
+- For a new install, or an installed Pack with no recorded source, omitting `--registry` selects the current default, then built-in `official` if none is set. For update and `outdated`, an explicit selector on named targets overrides any recorded source. Otherwise a recorded source takes precedence.
+- The selected source is authoritative for that mutation. A missing Pack, missing release, access error, or descriptor failure does not search another source or silently fall back to `official`.
 
-The catalog is owned by `@lorelum/config` at `~/.lorelum/registries.yaml`. It is separate from
-`config.yaml`, project `.lorelum/config.yaml`, and LocalStore state. `lore registry list` only reads
-the catalog; it does not probe remote repositories. The catalog stores canonical remote Git locators
-or canonical local-Git worktree roots, never credentials. Local worktree paths are not returned in
-public mutation results. Atomic replacement, private permissions, lock contention, and strict schema
-validation belong to the config package; CLI maps their typed failures to `registry.catalog-invalid`
-and `registry.catalog-busy`.
+Each installation can remember one **update preference**, not historical release provenance. Content-changing commits record the actual remote Registry locator (preserving HTTPS/SSH transport, or built-in `official`), local-Git alias, or directory-snapshot category atomically with the artifact. Remote aliases need not still exist. A stored local alias must still resolve to local Git: rebinding it locally works, removal or rebinding to remote fails that item. No credentials, local paths, project config, or derived index entries are stored as update preferences. Direct remote locators, built-in `official`, recorded remotes, and `--path` bypass catalog lookup. Catalog-dependent items do not silently recover from a malformed catalog by switching to `official`.
+
+The catalog is owned by `@lorelum/config` at `~/.lorelum/registries.yaml`. It is separate from `config.yaml`, project `.lorelum/config.yaml`, and LocalStore state. `lore registry list` only reads the catalog; it does not probe remote repositories. The catalog stores canonical remote Git locators or canonical local-Git worktree roots, never credentials. Local worktree paths are not returned in public mutation results. Atomic replacement, private permissions, lock contention, and strict schema validation belong to the config package; CLI maps their typed failures to `registry.catalog-invalid` and `registry.catalog-busy`.
 
 `lore registry add` validates the selected remote descriptor or local worktree before persistence.
 `registry remove` and `registry set-default official` are the recovery path for an intentional source
 change. A malformed catalog is not treated as “no catalog” and must not silently switch the supply
 source.
+
+`lore registry packs [source]` reads one validated Registry descriptor. With no selector it uses the configured default, or `official` if no default is configured. Explicit `official`, saved remote/local aliases, and direct supported remote locators use their normal transports. It reports name and highest SemVer per Pack **including prereleases**, not the highest stable release used for unversioned installs and update discovery. A listed prerelease requires `name@version` from that source. The command does not consult installed state, materialize releases, or change the Store, default, or catalog. `registry list` enumerates sources, while [`pack list`](list.md) enumerates installations.
 
 ## Remote Git boundary
 
@@ -90,10 +87,7 @@ manifest. Store install/upgrade and post-commit index behavior remain shared wit
 mutations. The user-facing command forms, recovery guidance, and source lifecycle are documented in
 [Install and manage Packs](https://lorelum.com/en/docs/packs).
 
-Install/update result schemas are source-route unions. Registry branches retain `registry`, Git source
-identity, Pack/Store mutation data, and (for install) `indexSync`. Directory branches contain
-`source: { type: "directory" }`, Pack/Store mutation data, and (for install) `indexSync`, but no
-Registry, Git ref/commit, or source directory path.
+Install and single-Pack update result schemas are source-route unions. Registry branches retain `registry`, Git source identity, Pack/Store mutation data, and (for install) `indexSync`. Directory branches contain `source: { type: "directory" }`, Pack/Store mutation data, and (for install) `indexSync`, but no Registry, Git ref/commit, or source directory path.
 
 ## Store and lifecycle notes
 
@@ -103,7 +97,29 @@ the caller can run the normal index recovery flow. Updating an installed Pack re
 operation: installing a changed artifact returns `pack.update-required` instead of silently replacing
 it. `pack update` and `pack remove` return `pack.not-installed` when the named Pack is not active.
 
-All successful mutations expose the existing `generation`, `effectiveRevision`, Practice `delta`,
-validation `diagnostics`, `cleanupPending`, `artifactDigest`, idempotency, and public `packRoot` data.
-Use `lore describe` as the protocol source for the exact result schema and visible error allowlist;
-do not infer fields from default text formatting.
+Single-Pack install/update results include `generation`, `effectiveRevision`, Practice `delta`, validation `diagnostics`, `cleanupPending`, `artifactDigest`, idempotency, and public `packRoot`. A committed result with cleanup pending remains a success. Only install returns `indexSync`. Use `lore describe` for the exact result schema and visible errors; text formatting is not a protocol.
+
+## Dispatch, reports, and commit boundaries
+
+| Invocation | Result contract |
+| --- | --- |
+| `pack outdated [names...]` | `data.items` for all or named installations; `available/current/manual/failed`. Only the committed installation summary and selected descriptors are needed. No release materialization, source write, layout conversion, or Backend/model start. Empty Store with no named targets needs no Registry. |
+| `pack update <specifier>` or `pack update --path <directory>` | Existing single-Pack shape (`data.pack.version`), success `0`, error `2`. One unversioned target selects the highest stable release, not a higher-only operation. `--path` identifies an installed Pack and excludes positional targets and `--registry`. |
+| `pack update` or `pack update <specifier> <specifier> ...` | `data.items`, with `updated/unchanged/skipped/failed/not-attempted`; dispatch is based on raw argument count before de-duplication. Unversioned targets only upgrade to a higher stable release; a literal `@version` is this invocation's exact target, including older or prerelease versions. Conflicting requests for one name fail before any update. |
+| `pack update -i` | Terminal-only selection of available updates by number, comma-separated numbers, or `all`; empty input cancels without writing. Existing check errors are retained. Mutually exclusive with names, `--registry`, `--path`, and `--json`; normal batches never wait for stdin. |
+
+`--registry` on `outdated` or update requires named targets. A known directory snapshot without an override is `manual` on check, skipped in an unnamed update, and requires `pack update --path <directory>` on named update. Unrecorded v1 installs follow the ordinary current default, without migration, reinstall, or source backfill.
+
+Only an explicit **single** `pack update <specifier> --registry X` or `pack update --path <directory>` that materializes and verifies the same artifact may correct its recorded source without changing content. This advances `generation`, not `effectiveRevision`, and returns the original digest/root, empty delta, and `idempotent: false`; repeating it with the same source is a no-op. An idempotent install, implicit same-content update, check, or version-only batch skip never records a new preference.
+
+Report items follow input order, or installed-name order if unnamed. They include available versions, safe source information, and a public code/message for each failure. `failed` or `not-attempted` yields exit `1` **with the report**, not an invocation error; discovery of updates and normal skips exit `0`. An invalid invocation or an unreadable starting snapshot yields `ok: false`, exit `2`. Independent failures preserve the installed Pack and do not roll back or block other targets; only an unsafe shared Store stops later writes. A concurrent higher version, removal, or source change cannot be overwritten by a stale ordinary batch candidate.
+
+## Layout cutover (transition alpha)
+
+The layout belongs to the selected Store, not the CLI version. New Stores use v2 `packs/<name>/current`; existing v1 Stores continue using `packs/p-<name>/current` for every Pack, including newly installed ones. Name admission excludes the exact Windows device names on all platforms, not literal `p-` names. Legacy v1 reserved-name entries remain readable and removable, and do not invalidate a historical descriptor's other entries.
+
+Only `lore [--store-root <path>] pack migrate --json` converts that Store, offline and in place. Successful `data` is `{ "layoutVersion": 2, "migrated": N }` (active Packs converted, `0` on repeated v2 runs). It neither refreshes Pack contents nor backfills sources, changes `effectiveRevision`, or starts indexing. Reserved names and unmanaged conflicting objects are reported without overwrite. Rerun with the same transition alpha and root after resolving a conflict or interruption.
+
+Migration does not initialize a Store. A missing root or a directory with neither a Store manifest nor a Store database returns `usage.invalid` (exit `2`) without writing to the selected path.
+
+No compatibility alias is published: get/list callers must stop using old roots before migrating and obtain fresh `packRoot` values afterwards. A v1-only CLI cannot operate on v2; on v1 an old writer may discard unrecognized source metadata. See [ADR 0017](../adr/0017-versioned-pack-layout.md) for the storage decision and the [user guide](https://lorelum.com/en/docs/packs) for the cross-version procedure.

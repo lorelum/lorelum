@@ -163,6 +163,13 @@ test.skipIf(process.platform === "win32")(
       expect(await readEntryVersion({ entry, executable: binary, installer })).toBe(
         "0.1.0-alpha.5",
       );
+      await writeFile(
+        binary,
+        "#!/bin/sh\nprintf 'Lorelum 0.1.0-alpha.8\\nCLI envelope protocol 2; Backend internal protocol 5\\nBuild 91219477ec20 (compiled), revision e70de63951e7, clean\\n'\n",
+      );
+      expect(await readEntryVersion({ entry, executable: binary, installer })).toBe(
+        "0.1.0-alpha.8",
+      );
     } finally {
       await rm(home, { recursive: true, force: true });
     }

@@ -1,0 +1,832 @@
+/* ==========================================================================
+   Lorelum Landing — Pack Shelf & Finale (Full Light & Dark Optical System)
+   Pure flat-2.5D Apple/Linear editorial precision + GPU-only light sweeps +
+   viewport-gated animations (paused offscreen via data-active="false").
+   Strictly scoped under `.landing-pf` with paired `.dark` theme tokens.
+   ========================================================================== */
+
+.landing-pf {
+  --lpf-emerald: #168263;
+  --lpf-emerald-mid: #28a67f;
+  --lpf-emerald-bright: #35b88f;
+  --lpf-emerald-mint: #7ae6ba;
+  --lpf-ink: #0f1417;
+  --lpf-ink-muted: #55606b;
+  --lpf-obsidian: #080e0c;
+}
+
+/* Pause GPU animations automatically when a section scrolls offscreen */
+.landing-pf [data-active="false"] * {
+  animation-play-state: paused !important;
+}
+
+/* --------------------------------------------------------------------------
+   PART 1: Curated Pack Shelf Stage + Light/Dark Tactile Cursor Optics
+   -------------------------------------------------------------------------- */
+
+.landing-pf-shelf-stage {
+  position: relative;
+  background:
+    radial-gradient(56% 44% at 12% 10%, rgba(53, 184, 143, 0.075) 0%, transparent 72%),
+    radial-gradient(50% 44% at 88% 88%, rgba(101, 213, 165, 0.095) 0%, transparent 72%), #fafbfb;
+}
+
+.dark .landing-pf-shelf-stage {
+  background:
+    radial-gradient(56% 44% at 12% 10%, rgba(53, 184, 143, 0.1) 0%, transparent 72%),
+    radial-gradient(50% 44% at 88% 88%, rgba(22, 130, 99, 0.12) 0%, transparent 72%), #0a0f0d;
+}
+
+/* Pure Flat-2.5D Artifact Cards (Zero 3D tilt, lush GPU spotlight + Fresnel rim) */
+.landing-pf-card {
+  --mx: 50%;
+  --my: 24%;
+  --glow-o: 0;
+  position: relative;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 280ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 220ms ease;
+}
+
+.landing-pf-card:hover {
+  transform: translateY(-2.5px);
+}
+
+/* Flat Architectural Companion Card (Light + Dark) */
+.landing-pf-card-light {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.035),
+    0 12px 32px -18px rgba(15, 23, 42, 0.09);
+}
+
+.landing-pf-card-light:hover {
+  border-color: rgba(22, 130, 99, 0.28);
+  box-shadow:
+    0 2px 4px rgba(15, 23, 42, 0.045),
+    0 20px 44px -18px rgba(15, 23, 42, 0.13),
+    0 22px 48px -24px rgba(22, 130, 99, 0.18);
+}
+
+.dark .landing-pf-card-light {
+  background: linear-gradient(162deg, #131c19 0%, #101815 58%, #0e1512 100%);
+  border-color: rgba(255, 255, 255, 0.085);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 18px 40px -20px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+.dark .landing-pf-card-light:hover {
+  border-color: rgba(53, 184, 143, 0.34);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.52),
+    0 24px 52px -20px rgba(0, 0, 0, 0.8),
+    0 18px 42px -22px rgba(53, 184, 143, 0.24),
+    inset 0 1px 0 rgba(167, 243, 208, 0.14);
+}
+
+/* Featured Tall Pine-Obsidian Architectural Card */
+.landing-pf-card-obsidian {
+  background:
+    radial-gradient(
+      88% 58% at 82% 14%,
+      rgba(65, 204, 157, 0.32) 0%,
+      rgba(22, 130, 99, 0.1) 44%,
+      transparent 72%
+    ),
+    radial-gradient(66% 52% at 16% 84%, rgba(20, 128, 96, 0.2) 0%, transparent 68%),
+    linear-gradient(158deg, #0d1f19 0%, #08130f 52%, #050a08 100%);
+  border: 1px solid rgba(122, 230, 186, 0.2);
+  box-shadow:
+    0 2px 6px rgba(3, 8, 6, 0.42),
+    0 26px 56px -22px rgba(5, 16, 12, 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+}
+
+.landing-pf-card-obsidian:hover {
+  border-color: rgba(148, 245, 206, 0.4);
+  box-shadow:
+    0 3px 8px rgba(3, 8, 6, 0.48),
+    0 32px 68px -22px rgba(5, 16, 12, 0.84),
+    0 22px 54px -20px rgba(53, 184, 143, 0.34),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+
+.dark .landing-pf-card-obsidian {
+  border-color: rgba(53, 184, 143, 0.35);
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.55),
+    0 28px 64px -22px rgba(0, 0, 0, 0.85),
+    0 18px 46px -22px rgba(53, 184, 143, 0.28),
+    inset 0 1px 0 rgba(167, 243, 208, 0.2);
+}
+
+/* Serene Mint-White / Deep Emerald-Mist Card (Open Pack Marketplace) */
+.landing-pf-card-market {
+  background:
+    radial-gradient(
+      80% 66% at 50% 34%,
+      rgba(122, 230, 186, 0.24) 0%,
+      rgba(236, 251, 245, 0.1) 55%,
+      transparent 82%
+    ),
+    linear-gradient(154deg, #edfbf4 0%, #f8fdfa 52%, #e4f7ee 100%);
+  border: 1px solid rgba(22, 130, 99, 0.22);
+  box-shadow:
+    0 1px 2px rgba(19, 124, 101, 0.05),
+    0 14px 36px -18px rgba(22, 130, 99, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.96);
+}
+
+.landing-pf-card-market:hover {
+  border-color: rgba(22, 130, 99, 0.42);
+  box-shadow:
+    0 2px 5px rgba(19, 124, 101, 0.07),
+    0 22px 46px -18px rgba(22, 130, 99, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.dark .landing-pf-card-market {
+  background:
+    radial-gradient(
+      80% 66% at 50% 30%,
+      rgba(53, 184, 143, 0.18) 0%,
+      rgba(22, 130, 99, 0.06) 56%,
+      transparent 82%
+    ),
+    linear-gradient(154deg, #10201b 0%, #0d1915 54%, #0b1512 100%);
+  border-color: rgba(53, 184, 143, 0.26);
+  box-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.48),
+    0 20px 44px -20px rgba(0, 0, 0, 0.76),
+    inset 0 1px 0 rgba(167, 243, 208, 0.14);
+}
+
+.dark .landing-pf-card-market:hover {
+  border-color: rgba(101, 213, 165, 0.44);
+  box-shadow:
+    0 3px 8px rgba(0, 0, 0, 0.56),
+    0 24px 54px -20px rgba(0, 0, 0, 0.82),
+    0 18px 44px -22px rgba(53, 184, 143, 0.28),
+    inset 0 1px 0 rgba(167, 243, 208, 0.22);
+}
+
+/* Cursor-Tracked GPU Radial Emerald Spotlight Sheen (sits at z-[1] beneath card typography) */
+.landing-pf-card-sheen {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  opacity: var(--glow-o);
+  transition: opacity 240ms ease;
+  background: radial-gradient(
+    420px circle at var(--mx) var(--my),
+    rgba(22, 130, 99, 0.095) 0%,
+    rgba(101, 213, 165, 0.04) 38%,
+    transparent 70%
+  );
+}
+
+.dark .landing-pf-card-light .landing-pf-card-sheen,
+.dark .landing-pf-card-market .landing-pf-card-sheen,
+.landing-pf-card-obsidian .landing-pf-card-sheen {
+  background: radial-gradient(
+    440px circle at var(--mx) var(--my),
+    rgba(76, 224, 179, 0.16) 0%,
+    rgba(34, 160, 122, 0.07) 40%,
+    transparent 72%
+  );
+}
+
+/* Cursor-Tracked 1.5px Masked Optical Fresnel Border Illumination
+   NOTE: Always use longhand mask-image/mask-clip/mask-composite so LightningCSS
+   never reorders `mask:` shorthand and drops `mask-composite: exclude` in production! */
+.landing-pf-card-fresnel {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.5px;
+  opacity: var(--glow-o);
+  transition: opacity 240ms ease;
+  background: radial-gradient(
+    280px circle at var(--mx) var(--my),
+    rgba(22, 163, 122, 0.78) 0%,
+    rgba(101, 213, 165, 0.32) 44%,
+    transparent 74%
+  );
+  -webkit-mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  -webkit-mask-clip: content-box, border-box;
+  -webkit-mask-origin: content-box, border-box;
+  -webkit-mask-composite: xor;
+  mask-image: linear-gradient(#000 0 0), linear-gradient(#000 0 0);
+  mask-clip: content-box, border-box;
+  mask-origin: content-box, border-box;
+  mask-composite: exclude;
+}
+
+.dark .landing-pf-card .landing-pf-card-fresnel,
+.landing-pf-card-obsidian .landing-pf-card-fresnel {
+  background: radial-gradient(
+    300px circle at var(--mx) var(--my),
+    rgba(167, 243, 208, 0.9) 0%,
+    rgba(53, 184, 143, 0.44) 46%,
+    transparent 76%
+  );
+}
+
+/* Crisp Translucent Stage Cards inside Featured Pine-Obsidian Card */
+.landing-pf-stage-tile {
+  background: linear-gradient(
+    162deg,
+    rgba(255, 255, 255, 0.09) 0%,
+    rgba(15, 32, 26, 0.74) 56%,
+    rgba(10, 24, 19, 0.86) 100%
+  );
+  border: 1px solid rgba(215, 252, 236, 0.14);
+  box-shadow:
+    0 10px 24px -14px rgba(0, 0, 0, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16);
+  transition: border-color 240ms ease;
+}
+
+.landing-pf-card-obsidian:hover .landing-pf-stage-tile {
+  border-color: rgba(167, 243, 208, 0.3);
+}
+
+.landing-pf-stage-tile-accent {
+  background: linear-gradient(
+    162deg,
+    rgba(65, 204, 157, 0.2) 0%,
+    rgba(22, 130, 99, 0.25) 60%,
+    rgba(10, 30, 23, 0.82) 100%
+  );
+  border-color: rgba(148, 245, 206, 0.34);
+}
+
+/* Recessed Flat CLI Capsules (Zero Clipping, Light + Dark) */
+.landing-pf-cli-light {
+  background: #f5f7f7;
+  border: 1px solid rgba(15, 23, 42, 0.075);
+  box-shadow: inset 0 1px 1.5px rgba(15, 23, 42, 0.035);
+}
+
+.dark .landing-pf-cli-light {
+  background: #0a100e;
+  border-color: rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45);
+}
+
+.landing-pf-cli-dark {
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow:
+    0 8px 24px -10px rgba(0, 0, 0, 0.42),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.dark .landing-pf-cli-dark {
+  background: rgba(7, 14, 11, 0.88);
+  border-color: rgba(122, 230, 186, 0.26);
+  box-shadow:
+    inset 0 1px 3px rgba(0, 0, 0, 0.55),
+    0 8px 22px -12px rgba(0, 0, 0, 0.65);
+}
+
+/* Living GPU-Composited Micro-Motion Primitives */
+@keyframes landing-pf-pulse-travel {
+  0% {
+    transform: translate3d(-25%, 0, 0);
+    opacity: 0;
+  }
+  20% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(125%, 0, 0);
+    opacity: 0;
+  }
+}
+
+.landing-pf-flow-pulse {
+  animation: landing-pf-pulse-travel 2.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes landing-pf-spine-flow {
+  0% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0;
+  }
+  18% {
+    opacity: 1;
+  }
+  82% {
+    opacity: 0.95;
+  }
+  100% {
+    transform: translate3d(0, 235px, 0);
+    opacity: 0;
+  }
+}
+
+.landing-pf-spine-packet {
+  animation: landing-pf-spine-flow 3.6s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+@keyframes landing-pf-dot-breathe {
+  0%,
+  100% {
+    transform: translateY(-50%) scale(1);
+    opacity: 0.85;
+  }
+  50% {
+    transform: translateY(-50%) scale(1.22);
+    opacity: 1;
+  }
+}
+
+.landing-pf-dot-pulse {
+  animation: landing-pf-dot-breathe 3s ease-in-out infinite;
+}
+
+@keyframes landing-pf-scan-line {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translate3d(0, 68px, 0);
+    opacity: 1;
+  }
+}
+
+.landing-pf-audit-scan {
+  animation: landing-pf-scan-line 4.2s ease-in-out infinite;
+}
+
+@keyframes landing-pf-caret-blink {
+  0%,
+  48% {
+    opacity: 1;
+  }
+  52%,
+  100% {
+    opacity: 0.15;
+  }
+}
+
+.landing-pf-caret {
+  animation: landing-pf-caret-blink 1.2s ease-in-out infinite;
+}
+
+/* --------------------------------------------------------------------------
+   PART 2: Sculptural Optical Closing Chamber (Light + Dark)
+   -------------------------------------------------------------------------- */
+
+.landing-pf-chamber {
+  --cx: 50%;
+  --cy: 30%;
+  --cg: 0;
+  background: linear-gradient(180deg, #ffffff 0%, #f7fcfa 54%, #eff9f5 100%);
+  border: 1px solid rgba(22, 130, 99, 0.12);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.03),
+    0 24px 64px -30px rgba(14, 72, 54, 0.16),
+    0 12px 32px -20px rgba(15, 23, 42, 0.06),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.dark .landing-pf-chamber {
+  background: linear-gradient(180deg, #0f1915 0%, #0a120f 55%, #0c1512 100%);
+  border-color: rgba(53, 184, 143, 0.22);
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.48),
+    0 32px 72px -26px rgba(0, 0, 0, 0.85),
+    0 20px 54px -26px rgba(53, 184, 143, 0.22),
+    inset 0 1px 0 rgba(167, 243, 208, 0.14);
+}
+
+/* Lush Volumetric Emerald Aurora Canopy inside Chamber (Smooth cosine feathering, zero hard lines) */
+@keyframes landing-pf-chamber-ray-a {
+  0%,
+  100% {
+    transform: translate3d(-4%, 2%, 0) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(4%, -2%, 0) scale(1.06);
+    opacity: 1;
+  }
+}
+
+@keyframes landing-pf-chamber-ray-b {
+  0%,
+  100% {
+    transform: translate3d(4%, -2%, 0) scale(1.04);
+    opacity: 0.68;
+  }
+  50% {
+    transform: translate3d(-4%, 3%, 0) scale(0.98);
+    opacity: 0.96;
+  }
+}
+
+.landing-pf-chamber-beam-primary {
+  background:
+    radial-gradient(
+      58% 54% at 50% 8%,
+      rgba(53, 184, 143, 0.22) 0%,
+      rgba(101, 213, 165, 0.1) 38%,
+      rgba(53, 184, 143, 0.03) 64%,
+      transparent 82%
+    ),
+    radial-gradient(
+      46% 62% at 24% 26%,
+      rgba(52, 211, 153, 0.13) 0%,
+      rgba(101, 213, 165, 0.04) 48%,
+      transparent 76%
+    );
+  animation: landing-pf-chamber-ray-a 12s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.dark .landing-pf-chamber-beam-primary {
+  background:
+    radial-gradient(
+      58% 56% at 50% 8%,
+      rgba(53, 184, 143, 0.34) 0%,
+      rgba(22, 130, 99, 0.16) 40%,
+      rgba(16, 130, 99, 0.04) 66%,
+      transparent 84%
+    ),
+    radial-gradient(
+      44% 58% at 22% 24%,
+      rgba(76, 224, 179, 0.18) 0%,
+      rgba(22, 130, 99, 0.06) 50%,
+      transparent 78%
+    );
+}
+
+.landing-pf-chamber-beam-secondary {
+  background:
+    radial-gradient(
+      48% 54% at 78% 28%,
+      rgba(56, 189, 248, 0.08) 0%,
+      rgba(53, 184, 143, 0.09) 36%,
+      transparent 74%
+    ),
+    radial-gradient(
+      62% 40% at 50% 94%,
+      rgba(53, 184, 143, 0.12) 0%,
+      rgba(101, 213, 165, 0.04) 50%,
+      transparent 78%
+    );
+  animation: landing-pf-chamber-ray-b 15s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.dark .landing-pf-chamber-beam-secondary {
+  background:
+    radial-gradient(
+      48% 56% at 78% 26%,
+      rgba(56, 189, 248, 0.12) 0%,
+      rgba(53, 184, 143, 0.16) 38%,
+      transparent 74%
+    ),
+    radial-gradient(
+      64% 44% at 50% 98%,
+      rgba(53, 184, 143, 0.22) 0%,
+      rgba(22, 130, 99, 0.07) 52%,
+      transparent 80%
+    );
+}
+
+.landing-pf-chamber-cursor {
+  opacity: var(--cg);
+  transition: opacity 280ms ease;
+  background: radial-gradient(
+    520px circle at var(--cx) var(--cy),
+    rgba(53, 184, 143, 0.13) 0%,
+    rgba(101, 213, 165, 0.045) 40%,
+    transparent 72%
+  );
+}
+
+.dark .landing-pf-chamber-cursor {
+  background: radial-gradient(
+    560px circle at var(--cx) var(--cy),
+    rgba(76, 224, 179, 0.18) 0%,
+    rgba(22, 130, 99, 0.07) 42%,
+    transparent 74%
+  );
+}
+
+/* Softly feathered orbital hairlines so rings melt into atmospheric light */
+.landing-pf-chamber-rings {
+  -webkit-mask-image: radial-gradient(ellipse 68% 72% at 50% 34%, #000 32%, transparent 88%);
+  mask-image: radial-gradient(ellipse 68% 72% at 50% 34%, #000 32%, transparent 88%);
+}
+
+/* Delicate Floating Luminous Micro-Motes inside Chamber & Colophon */
+@keyframes landing-pf-mote-rise {
+  0% {
+    transform: translate3d(0, 14px, 0) scale(0.75);
+    opacity: 0;
+  }
+  25% {
+    opacity: 0.85;
+  }
+  75% {
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(8px, -42px, 0) scale(1.1);
+    opacity: 0;
+  }
+}
+
+.landing-pf-mote {
+  border-radius: 9999px;
+  background: radial-gradient(circle, #ffffff 0%, #6ee7b7 45%, rgba(53, 184, 143, 0) 100%);
+  animation: landing-pf-mote-rise 7.5s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.dark .landing-pf-mote {
+  background: radial-gradient(circle, #ffffff 0%, #86efac 48%, rgba(53, 184, 143, 0) 100%);
+}
+
+/* Top Brand Crest Radiant Halo + Specular Tile */
+.landing-pf-crest-glow {
+  background: radial-gradient(
+    closest-side,
+    rgba(53, 184, 143, 0.24) 0%,
+    rgba(122, 230, 186, 0.08) 54%,
+    transparent 100%
+  );
+}
+
+.dark .landing-pf-crest-glow {
+  background: radial-gradient(
+    closest-side,
+    rgba(53, 184, 143, 0.36) 0%,
+    rgba(22, 130, 99, 0.12) 56%,
+    transparent 100%
+  );
+}
+
+.landing-pf-crest-badge {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.98) 0%, rgba(244, 252, 248, 0.92) 100%);
+  border: 1px solid rgba(22, 130, 99, 0.18);
+  box-shadow:
+    0 14px 34px -12px rgba(22, 130, 99, 0.34),
+    0 2px 6px rgba(15, 23, 42, 0.04),
+    inset 0 1px 0 rgba(255, 255, 255, 1);
+}
+
+.dark .landing-pf-crest-badge {
+  background: linear-gradient(180deg, rgba(20, 34, 29, 0.94) 0%, rgba(13, 23, 19, 0.96) 100%);
+  border-color: rgba(53, 184, 143, 0.3);
+  box-shadow:
+    0 16px 38px -12px rgba(53, 184, 143, 0.32),
+    0 4px 12px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(167, 243, 208, 0.16);
+}
+
+/* Elevated Dark-Smoked Dual-Mode Quickstart Workbench */
+.landing-pf-workbench {
+  position: relative;
+  background: linear-gradient(180deg, #111b18 0%, #0b1210 56%, #080e0c 100%);
+  border: 1px solid rgba(167, 243, 208, 0.16);
+  box-shadow:
+    0 2px 6px rgba(5, 16, 12, 0.2),
+    0 28px 58px -24px rgba(8, 32, 24, 0.44),
+    0 16px 36px -22px rgba(22, 130, 99, 0.26),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.dark .landing-pf-workbench {
+  background: linear-gradient(180deg, #0d1613 0%, #080e0c 58%, #060b09 100%);
+  border-color: rgba(53, 184, 143, 0.25);
+  box-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.52),
+    0 24px 56px -16px rgba(0, 0, 0, 0.72),
+    inset 0 1px 0 rgba(167, 243, 208, 0.14);
+}
+
+.landing-pf-tab-emerald {
+  background: linear-gradient(180deg, #21ab81 0%, #168263 100%);
+  box-shadow:
+    0 2px 8px -2px rgba(22, 130, 99, 0.5),
+    inset 0 1px 0 rgba(255, 255, 255, 0.28);
+}
+
+.landing-pf-no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.landing-pf-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Luminous Emerald Primary Action Pill */
+.landing-pf-cta-emerald {
+  background: linear-gradient(180deg, #1b9672 0%, #168263 100%);
+  color: #ffffff;
+  border: 1px solid rgba(122, 230, 186, 0.28);
+  box-shadow:
+    0 2px 6px rgba(10, 44, 33, 0.16),
+    0 14px 30px -10px rgba(22, 130, 99, 0.52),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 200ms ease,
+    box-shadow 220ms ease;
+}
+
+.landing-pf-cta-emerald:hover {
+  transform: translateY(-1.5px);
+  background: linear-gradient(180deg, #178967 0%, #127457 100%);
+  box-shadow:
+    0 4px 10px rgba(10, 44, 33, 0.2),
+    0 18px 36px -10px rgba(22, 130, 99, 0.6),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+}
+
+/* Architectural Paper / Smoked Glass Secondary Action Pill */
+.landing-pf-cta-paper {
+  background: #ffffff;
+  color: #11181e;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.04),
+    0 8px 20px -14px rgba(15, 23, 42, 0.14);
+  transition:
+    transform 200ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 200ms ease,
+    border-color 200ms ease;
+}
+
+.landing-pf-cta-paper:hover {
+  transform: translateY(-1.5px);
+  background: #f6faf8;
+  border-color: rgba(22, 130, 99, 0.28);
+}
+
+.dark .landing-pf-cta-paper {
+  background: rgba(255, 255, 255, 0.06);
+  color: #edf4f1;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.32),
+    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.dark .landing-pf-cta-paper:hover {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(101, 213, 165, 0.34);
+}
+
+/* --------------------------------------------------------------------------
+   PART 3: Architectural Studio Footer + Lush Volumetric Aurora Colophon
+   -------------------------------------------------------------------------- */
+
+.landing-pf-studio-footer {
+  background:
+    radial-gradient(52% 40% at 14% 0%, rgba(53, 184, 143, 0.055) 0%, transparent 72%), #f6faf8;
+}
+
+.dark .landing-pf-studio-footer {
+  background:
+    radial-gradient(52% 42% at 14% 0%, rgba(22, 130, 99, 0.11) 0%, transparent 72%), #070b09;
+}
+
+.landing-pf-colophon {
+  --fx: 50%;
+  --fy: 55%;
+  --fg: 0;
+  contain: layout style;
+}
+
+/* Feather top edge smoothly to 0% so volumetric aurora melts seamlessly beneath the utility divider */
+.landing-pf-colophon-backdrop {
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 34%, #000 100%);
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 34%, #000 100%);
+}
+
+@keyframes landing-pf-colophon-drift-a {
+  0%,
+  100% {
+    transform: translate3d(-5%, 2%, 0) scale(1);
+    opacity: 0.78;
+  }
+  50% {
+    transform: translate3d(6%, -3%, 0) scale(1.07);
+    opacity: 1;
+  }
+}
+
+@keyframes landing-pf-colophon-drift-b {
+  0%,
+  100% {
+    transform: translate3d(5%, -2%, 0) scale(1.04);
+    opacity: 0.7;
+  }
+  50% {
+    transform: translate3d(-5%, 3%, 0) scale(0.97);
+    opacity: 0.98;
+  }
+}
+
+/* Smooth volumetric emerald/mint aurora bloom (Light Mode — zero hard stripe edges) */
+.landing-pf-colophon-ray-a {
+  background:
+    radial-gradient(
+      52% 96% at 32% 76%,
+      rgba(53, 184, 143, 0.2) 0%,
+      rgba(101, 213, 165, 0.09) 42%,
+      rgba(53, 184, 143, 0.02) 68%,
+      transparent 86%
+    ),
+    radial-gradient(
+      46% 88% at 68% 42%,
+      rgba(52, 211, 153, 0.15) 0%,
+      rgba(167, 243, 208, 0.06) 46%,
+      transparent 80%
+    );
+  animation: landing-pf-colophon-drift-a 13s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.landing-pf-colophon-ray-b {
+  background: radial-gradient(
+    64% 92% at 52% 114%,
+    rgba(22, 130, 99, 0.22) 0%,
+    rgba(53, 184, 143, 0.1) 44%,
+    rgba(122, 230, 186, 0.03) 70%,
+    transparent 88%
+  );
+  animation: landing-pf-colophon-drift-b 16s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+/* Lush cinematic volumetric emerald-teal aurora in Dark Mode */
+.dark .landing-pf-colophon-ray-a {
+  background:
+    radial-gradient(
+      48% 96% at 30% 72%,
+      rgba(53, 184, 143, 0.34) 0%,
+      rgba(22, 130, 99, 0.16) 42%,
+      rgba(16, 130, 99, 0.04) 68%,
+      transparent 86%
+    ),
+    radial-gradient(
+      44% 88% at 72% 38%,
+      rgba(45, 212, 191, 0.22) 0%,
+      rgba(53, 184, 143, 0.1) 46%,
+      transparent 82%
+    );
+}
+
+.dark .landing-pf-colophon-ray-b {
+  background: radial-gradient(
+    68% 96% at 50% 116%,
+    rgba(76, 224, 179, 0.34) 0%,
+    rgba(22, 130, 99, 0.16) 44%,
+    rgba(16, 130, 99, 0.04) 70%,
+    transparent 88%
+  );
+}
+
+/* Live interactive cursor studio glow following pointer over giant Lorelum wordmark */
+.landing-pf-colophon-cursor {
+  opacity: var(--fg);
+  transition: opacity 280ms ease;
+  background: radial-gradient(
+    520px circle at var(--fx) var(--fy),
+    rgba(53, 184, 143, 0.18) 0%,
+    rgba(101, 213, 165, 0.06) 40%,
+    transparent 72%
+  );
+}
+
+.dark .landing-pf-colophon-cursor {
+  background: radial-gradient(
+    560px circle at var(--fx) var(--fy),
+    rgba(101, 213, 165, 0.26) 0%,
+    rgba(53, 184, 143, 0.1) 42%,
+    transparent 74%
+  );
+}
+
+.dark .landing-pf-colophon-wordmark {
+  filter: drop-shadow(0 0 36px rgba(53, 184, 143, 0.28)) drop-shadow(0 8px 24px rgba(0, 0, 0, 0.45));
+}

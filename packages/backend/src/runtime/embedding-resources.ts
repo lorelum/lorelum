@@ -1,9 +1,10 @@
 import { isCompiledEntrypoint } from "./build-identity";
-/* eslint-disable no-await-in-loop -- Digest reads must be bounded and ordered. */
-import { constants } from "node:fs";
-import { lstat, open, realpath } from "node:fs/promises";
-import { createHash } from "node:crypto";
+import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { noopEmitter, type LogEmitter } from "@lorelum/log";
+import type { ResolvedEmbeddingConfig } from "../config/embedding";
+import { prepareModel } from "../models/prepare";
+import type { ModelProgress } from "../modules/embedding/dto";
 import {
   developmentEmbeddingArtifactDirectory,
   installedEmbeddingArtifactDirectory,
@@ -12,70 +13,139 @@ import {
 import {
   assertNativeArtifactMatch,
   assertSourceNativeArtifactMatch,
-  verifyNativeArtifact,
+  NativeArtifactValidationError,
+  readNativeArtifactManifest,
 } from "./native/embedding/manifest";
 import { EmbeddingError } from "../modules/embedding/errors";
-import { EMBEDDING_MODEL } from "../modules/embedding/model";
+import { EMBEDDING_MODEL, type PreparedEmbeddingResources } from "../modules/embedding/model";
+import { verifyResource } from "./resource-integrity";
 
-const HASH_CHUNK_BYTES = 256 * 1024;
-
-export type EmbeddingRuntimeProtocol = "stdio-pipe" | "llama-http";
-
-export interface EmbeddingResources {
-  readonly executable: string;
-  readonly buildIdentity: string;
-  readonly protocol?: EmbeddingRuntimeProtocol;
-  assertUnchanged(): Promise<void>;
-}
-/** Pinned installation assets only. Config cannot select a native executable or manifest. */
-export async function resolveEmbeddingResources(
-  modelPath: string,
+/** Preparation owns all file validation before handing resources to the process lifetime. */
+export async function prepareEmbeddingResources(
+  config: ResolvedEmbeddingConfig,
   signal: AbortSignal,
-): Promise<EmbeddingResources> {
+  progress: (value: ModelProgress) => void,
+  options: {
+    readonly compiledRoot?: string;
+    /** Source-run fixture seam; production uses the fixed development catalog directory. */
+    readonly developmentDirectory?: string;
+    readonly model?: Parameters<typeof prepareModel>[3];
+    readonly diagnostics?: LogEmitter;
+  } = {},
+): Promise<PreparedEmbeddingResources> {
+  const native = await verifyNativeEmbeddingResources(signal, options);
+  const modelPath = await prepareModel(config, signal, progress, {
+    ...options.model,
+    diagnostics: options.diagnostics ?? options.model?.diagnostics ?? noopEmitter,
+  });
+  return { modelPath, ...native };
+}
+
+/** Check only the matching manifest and executable before starting a model transfer. */
+export async function verifyNativeEmbeddingResources(
+  signal: AbortSignal,
+  options: {
+    readonly compiledRoot?: string;
+    readonly developmentDirectory?: string;
+    readonly diagnostics?: LogEmitter;
+  } = {},
+): Promise<Pick<PreparedEmbeddingResources, "executable" | "buildIdentity" | "protocol">> {
+  const diagnostics = options.diagnostics ?? noopEmitter;
+  const artifact = resolveEmbeddingNativeArtifact(process.platform, process.arch);
+  if (artifact === undefined) throw new EmbeddingError("embedding.native-resource-invalid");
+  const target = artifact.id;
+  let resourcePath: string | undefined;
   try {
-    const artifact = resolveEmbeddingNativeArtifact(process.platform, process.arch);
-    if (artifact === undefined) throw new EmbeddingError("embedding.resource-invalid");
+    signal.throwIfAborted();
     const expected = artifact.manifest;
     if (
       expected.model.sha256 !== EMBEDDING_MODEL.sha256 ||
       expected.model.bytes !== EMBEDDING_MODEL.bytes
     )
-      throw new EmbeddingError("embedding.resource-invalid");
-    const compiledEntrypoint = isCompiledEntrypoint(Bun.main);
-    const root = compiledEntrypoint
-      ? await resolveCompiledEmbeddingResourceRoot(process.execPath)
-      : undefined;
+      throw new NativeArtifactValidationError(
+        "native manifest differs from the fixed model contract",
+        "manifest.json",
+        "manifest-mismatch",
+      );
+    const compiledEntrypoint = options.compiledRoot !== undefined || isCompiledEntrypoint(Bun.main);
+    const root =
+      options.compiledRoot ??
+      (compiledEntrypoint
+        ? await resolveCompiledEmbeddingResourceRoot(process.execPath)
+        : undefined);
     const directory =
       root === undefined
-        ? developmentEmbeddingArtifactDirectory(artifact)
+        ? (options.developmentDirectory ?? developmentEmbeddingArtifactDirectory(artifact))
         : installedEmbeddingArtifactDirectory(root, artifact);
-    const actual = await verifyNativeArtifact(directory);
+    resourcePath = join(directory, "manifest.json");
+    diagnostics.emit({
+      level: "debug",
+      component: "backend",
+      event: "backend.native.manifest.verifying",
+      path: resourcePath,
+      target,
+      compiledEntrypoint,
+    });
+    const actual = await readNativeArtifactManifest(directory);
     if (compiledEntrypoint) assertNativeArtifactMatch(expected, actual);
     else assertSourceNativeArtifactMatch(expected, actual);
-    const checks: (() => Promise<void>)[] = [];
-    for (const file of actual.files) {
-      if (!/^[a-zA-Z0-9_.-]+$/.test(file.path))
-        throw new EmbeddingError("embedding.resource-invalid");
-      checks.push(
-        await verifyResource(join(directory, file.path), file.bytes, file.sha256, signal),
+    diagnostics.emit({
+      level: "debug",
+      component: "backend",
+      event: "backend.native.manifest.verified",
+      path: resourcePath,
+      target,
+      buildIdentity: actual.buildIdentity,
+    });
+    const executable = actual.files.find((file) => file.path === actual.executable);
+    if (!executable)
+      throw new NativeArtifactValidationError(
+        "native executable is missing from the manifest",
+        actual.executable,
+        "invalid",
       );
-    }
-    checks.push(
-      await verifyResource(modelPath, EMBEDDING_MODEL.bytes, EMBEDDING_MODEL.sha256, signal),
+    resourcePath = join(directory, executable.path);
+    await verifyResource(
+      resourcePath,
+      executable.bytes,
+      executable.sha256,
+      signal,
+      { kind: "native", file: `native/${target}/${executable.path}` },
+      diagnostics,
     );
     return {
       executable: join(directory, actual.executable),
       buildIdentity: actual.buildIdentity,
       protocol: actual.source.tag.startsWith("lore-embed") ? "stdio-pipe" : "llama-http",
-      async assertUnchanged() {
-        for (const check of checks) await check();
-      },
     };
   } catch (error) {
     if (signal.aborted) throw new EmbeddingError("embedding.deadline-exceeded");
-    throw error instanceof EmbeddingError
-      ? error
-      : new EmbeddingError("embedding.resource-invalid");
+    const detail = error instanceof NativeArtifactValidationError ? error : undefined;
+    const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
+    const failure =
+      error instanceof EmbeddingError && error.code === "embedding.native-resource-invalid"
+        ? error
+        : new EmbeddingError(
+            "embedding.native-resource-invalid",
+            { cause: error },
+            {
+              kind: "native",
+              file: `native/${target}/${detail?.file ?? "manifest.json"}`,
+              check: detail?.check ?? (missing ? "missing" : "invalid"),
+              ...(detail?.expected === undefined ? {} : { expected: detail.expected }),
+              ...(detail?.actual === undefined ? {} : { actual: detail.actual }),
+            },
+          );
+    diagnostics.emit({
+      level: "debug",
+      component: "backend",
+      event: "backend.native.failed",
+      path: resourcePath,
+      target,
+      resource: failure.resource,
+      error,
+    });
+    throw failure;
   }
 }
 
@@ -84,50 +154,4 @@ export async function resolveCompiledEmbeddingResourceRoot(
   executablePath: string,
 ): Promise<string> {
   return dirname(await realpath(executablePath));
-}
-
-export async function verifyResource(
-  path: string,
-  bytes: number,
-  digest: string,
-  signal: AbortSignal,
-): Promise<() => Promise<void>> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW);
-  try {
-    const before = await file.stat({ bigint: true });
-    if (!before.isFile() || before.size !== BigInt(bytes))
-      throw new EmbeddingError("embedding.resource-invalid");
-    const hash = createHash("sha256");
-    const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
-    let size = 0;
-    while (true) {
-      signal.throwIfAborted();
-      const { bytesRead } = await file.read(chunk);
-      if (!bytesRead) break;
-      size += bytesRead;
-      if (size > bytes) throw new EmbeddingError("embedding.resource-invalid");
-      hash.update(chunk.subarray(0, bytesRead));
-    }
-    if (size !== bytes || hash.digest("hex") !== digest)
-      throw new EmbeddingError("embedding.resource-invalid");
-    const unchanged = async () => {
-      try {
-        const now = await lstat(path, { bigint: true });
-        if (
-          !now.isFile() ||
-          now.isSymbolicLink() ||
-          (["dev", "ino", "size", "mtimeNs", "ctimeNs"] as const).some(
-            (key) => now[key] !== before[key],
-          )
-        )
-          throw new EmbeddingError("embedding.resource-invalid");
-      } catch {
-        throw new EmbeddingError("embedding.resource-invalid");
-      }
-    };
-    await unchanged();
-    return unchanged;
-  } finally {
-    await file.close();
-  }
 }

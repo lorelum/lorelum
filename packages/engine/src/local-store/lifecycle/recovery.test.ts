@@ -16,7 +16,12 @@ import {
   listOperationJournals,
   writeOperationJournal,
 } from "../storage/journal/operation-journal";
-import { readManifest, writeManifest } from "../storage/manifest/manifest-store";
+import {
+  createEmptyManifest,
+  readManifest,
+  writeManifest,
+} from "../storage/manifest/manifest-store";
+import { migratePackLayout } from "./pack-layout-migration";
 import { sqlitePath, openStoreDatabase } from "../storage/sqlite/database";
 import { writeDerivedState } from "../storage/sqlite/state-writer";
 import { testLocalStoreDatabase } from "../storage/sqlite/test-utils";
@@ -173,6 +178,28 @@ test("cold open rejects a tampered artifact digest", async () => {
       "---\nid: platform.api\ntitle: T\nstage: api\ntech_stack: [typescript]\napplies_when: always\n---\nTampered.\n",
     );
     await expect(store.open(root)).rejects.toThrow("digest mismatch");
+  });
+});
+
+test("full audit detects canonical content drift and reindex restores it from sealed data", async () => {
+  await withRoot(async (root) => {
+    const store = createLocalStore();
+    await store.install(root, candidate("platform", platform));
+    const original = (await store.getEffectivePractice(root, "platform.api"))!;
+    const stored = JSON.parse(original.canonicalContent) as Record<string, unknown>;
+    const database = await openStoreDatabase(root.rootPath);
+    try {
+      database
+        .query("UPDATE effective_practices SET canonical_content = ? WHERE practice_id = ?")
+        .run(JSON.stringify({ ...stored, body: "Changed outside LocalStore." }), "platform.api");
+    } finally {
+      database.close(true);
+    }
+    await expect(store.open(root)).rejects.toBeInstanceOf(StoreRecoveryRequiredError);
+    await store.reindex(root);
+    expect((await store.getEffectivePractice(root, "platform.api"))?.practice.body).toBe(
+      original.practice.body,
+    );
   });
 });
 
@@ -578,7 +605,39 @@ test("reindex preserves a SQLite file with unknown Drizzle migration history", a
   });
 });
 
-test("legacy reset rebuilds the SQLite projection from retained Pack artifacts without reading a journal", async () => {
+test("manual baseline reset will not discard a journal owning isolated Pack directories", async () => {
+  await withRoot(async (root) => {
+    await writeManifest(root.rootPath, { ...createEmptyManifest(), schemaVersion: 1 });
+    const store = createLocalStore();
+    await store.install(root, candidate("platform", platform));
+    const before = await readManifest(root.rootPath);
+    await expect(
+      migratePackLayout(root.rootPath, (step) => {
+        if (step === "staged") throw new Error("interrupted");
+      }),
+    ).rejects.toThrow("interrupted");
+    const ids = await listOperationJournals(root.rootPath);
+    expect(ids.length).toBe(1);
+    await replaceWithLegacyStoreDatabase(root.rootPath);
+    const databaseBefore = await readFile(sqlitePath(root.rootPath));
+    await expect(store.open(root)).rejects.toThrow("pending Pack layout migration");
+    await expect(store.reindex(root)).rejects.toThrow("pending Pack layout migration");
+    expect(await readFile(sqlitePath(root.rootPath))).toEqual(databaseBefore);
+    expect(await readManifest(root.rootPath)).toEqual(before);
+    expect(await listOperationJournals(root.rootPath)).toEqual(ids);
+    await access(
+      join(
+        root.rootPath,
+        "packs",
+        `.migrate-${ids[0]}`,
+        "platform",
+        before.packs[0]!.artifactDigest,
+      ),
+    );
+  });
+});
+
+test("legacy reset rebuilds the SQLite projection despite an obsolete unreadable journal", async () => {
   await withRoot(async (root) => {
     const store = createLocalStore();
     await store.install(root, candidate("platform", platform));
@@ -597,7 +656,7 @@ test("legacy reset rebuilds the SQLite projection from retained Pack artifacts w
       {
         name: "platform",
         version: "1.0.0",
-        packRoot: expect.stringContaining(join("packs", "p-platform", "current")),
+        packRoot: expect.stringContaining(join("packs", "platform", "current")),
       },
     ]);
     expect(opened.effectivePractices.map((practice) => practice.practiceId)).toEqual([

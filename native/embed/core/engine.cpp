@@ -69,6 +69,7 @@ lore_embed_status lore_embed_open(
         eng->max_context = model_ctx > 0 ? model_ctx : 32768u;
     }
 
+#if defined(__APPLE__)
     // Always initialize CPU backend (lightweight lazy FP32; gives instant Q4_0 short-query path & fallback!)
     eng->cpu_backend = lore_embed::create_cpu_accelerate_backend(eng->model, options->threads, err);
     if (!eng->cpu_backend) {
@@ -77,7 +78,6 @@ lore_embed_status lore_embed_open(
     }
 
     lore_embed_device req = resolve_requested_device(options->device);
-#if defined(__APPLE__)
     if (req == LORE_EMBED_DEVICE_AUTO || req == LORE_EMBED_DEVICE_METAL) {
         std::string metal_err;
         auto metal = lore_embed::create_metal_backend(eng->model, eng->cpu_backend.get(), metal_err);
@@ -90,10 +90,9 @@ lore_embed_status lore_embed_open(
         // In AUTO mode, silently and gracefully fall back to cpu_backend!
     }
 #else
-    if (req == LORE_EMBED_DEVICE_METAL) {
-        copy_err("Metal backend is unavailable on this platform", err_buf, err_buf_size);
-        return LORE_EMBED_ERR_BACKEND;
-    }
+    (void)resolve_requested_device;
+    copy_err("inference backend for this platform is tracked in Issue #331", err_buf, err_buf_size);
+    return LORE_EMBED_ERR_BACKEND;
 #endif
 
     if (!eng->active_backend) {

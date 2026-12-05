@@ -1,81 +1,33 @@
 ---
 title: Pack commands
-description: Install, browse, update, remove, and validate Packs.
+description: Command reference for installing, listing, updating, removing, migrating, and validating Packs.
 ---
 
-## Install
+All `pack` commands operate on the selected Store (`--store-root <path>` or the default Store). For workflows and Registry configuration, see [Install & manage Packs](../packs).
 
-```sh
-lore pack install agentic-coding
-```
+## Command summary
 
-Global `--store-root <path>` selects the LocalStore and `--log-level <level>` controls stderr logs. `--registry <source>` and `--path <directory>` are specific to install and update; they select mutually exclusive source routes.
+| Command | Behavior |
+| --- | --- |
+| `lore pack install <name>[@version] [--registry <source>]` | Install latest stable (or pinned version/prerelease) from `--registry`, saved default, or `official`, and start index sync (`indexSync`: `ready` \| `pending` \| `failed`). |
+| `lore pack install --path <dir>` | Install a one-time snapshot from a local Pack directory (no Git/Registry required; path is not stored). |
+| `lore pack list` | List installed Pack names and versions in the Store. |
+| `lore pack list --details` | Show Pack descriptions, `appliesTo`, and saved `updateSource` offline. |
+| `lore pack list <name>` | Show the Pack's current `packRoot` and Practice summaries (`id`, `title`, `applies_when`). |
+| `lore pack outdated [names...] [--registry <source>]` | Read-only check of installed versions against Registry descriptors (`available`, `current`, `manual`, `failed`; `--registry` requires at least one Pack name; remote Registries fetch descriptors). |
+| `lore pack update` | Upgrade all installed Registry Packs to latest stable (skips `--path` snapshots). |
+| `lore pack update <specifier>... [--registry <source>]` | Update specific Packs (a single unpinned `<name>` selects the highest stable version from its source and can downgrade; multi-target unpinned batch runs only upgrade; pinned `name@version` installs that exact version). |
+| `lore pack update --path <dir>` | Update the matching installed Pack from a local directory snapshot. |
+| `lore pack update -i` | Interactive terminal picker (`1,3`, `all`, or Enter to cancel; cannot combine with names, `--registry`, `--path`, or `--json`). |
+| `lore pack remove <name>` | Remove an installed Pack from the selected Store. |
+| `lore pack migrate --json` | Offline one-time layout migration from v1 (`packs/p-<name>/current`) to v2 (`packs/<name>/current`). Returns `{ layoutVersion: 2, migrated: N }`. |
+| `lore validate <dir>` | Validate Pack schema, localization, and `resource:` targets without executing scripts. |
 
-A version pins the release. Omitting it selects the selected Registry's latest release. Without `--registry`, Lorelum uses the saved default Registry or the built-in `official` source. Pass a saved alias or a one-time supported Git locator with `--registry`; see [Install and manage Packs](../packs) for catalog commands, accepted transports, and no-fallback behavior.
+## Output & scripting notes
 
-```sh
-lore pack install team-pack --registry team
-lore pack update team-pack@0.2.0 --registry https://gitlab.com/acme/team-packs.git
-```
+- **Source metadata:** Registry installs record `registry` and `source: { type: "git" | "local-git", ref, commit }`; directory installs record `source: { type: "directory" }` without exposing local paths.
+- **Mutable `packRoot`:** `packRoot` points to the Pack's current view and may change or disappear after updates or removals. Refresh via `lore get` or `lore pack list <name>` after mutations instead of deriving Store paths.
+- **Batch results & exit codes:** Single-specifier or `--path` updates return `data.pack.version`. All `outdated` runs return `data.items` with per-item status (`available`, `current`, `manual`, `failed`); zero- or multi-specifier updates return `data.items` with per-item status (`updated`, `unchanged`, `skipped`, `failed`, `not-attempted`). Exit `0` when all items succeed/skip, `1` if any item failed or was not attempted, `2` for invocation or Store-open errors.
+- **Common errors:** `pack.update-required` (same name with different content on `install`—use `pack update`), `source.unavailable` (unreadable directory), `pack.invalid` (validation failed), `registry.unavailable` (selected Registry unreachable; never silently falls back to another source).
 
-For a transient local Pack directory, omit the Pack positional and use `--path`:
-
-```sh
-lore pack install --path ./packs/team-pack
-lore pack update --path ../team-pack
-```
-
-The directory path is resolved relative to the command's current working directory. It must be a
-readable Pack root; it does not need Git or `.lorelum/registry.yaml`, and it is not saved, watched, or
-written into Store provenance. `--path` cannot be combined with a Pack specifier or `--registry`.
-
-Installing the same artifact again is safe. If the installed name has different content, Lorelum returns `pack.update-required`; use `pack update`.
-
-Installation also starts the semantic index work needed for the Pack. The result includes its readable public `packRoot` at `packs/p-<pack-name>/current`; `indexSync` reports `ready`, `pending`, or `failed`, and an index failure leaves the Pack installed. Registry, source, Pack validation, Store, and `pack.update-required` errors exit `2`; see [Troubleshooting](../troubleshooting).
-
-Registry-backed results include `registry` and `source: { type: "git" | "local-git", ref, commit }`.
-Directory-backed results include `source: { type: "directory" }` and omit Registry, Git ref/commit,
-and the input path. `pack install --path` has the same `indexSync` field as other installs;
-`pack update --path` keeps the existing update result and does not start index synchronization.
-
-If a local directory cannot be opened, the command returns `source.unavailable`; if it opens but fails
-Pack decoding or validation, it returns `pack.invalid`. These errors do not expose the source path and
-do not replace an already installed Pack. A selected Registry source that is unavailable also fails
-without trying another saved source or silently switching back to `official`.
-
-## Browse
-
-```sh
-lore pack list
-lore pack list --details
-lore pack list agentic-coding
-```
-
-The first command lists installed Packs and returns each Pack's current local `packRoot`; `--details` adds metadata for discovery and also returns the Pack locator. A Pack name lists that Pack's Practices and returns its `packRoot` on the `pack` object. Use a returned ID with [get](./get). Practice summaries deliberately do not repeat per-Practice paths or resource paths.
-
-`packRoot` is useful when the caller explicitly chose a Pack to browse or maintain. It is not injected into query results, but the Pack Catalog injected by the Codex and ZCode Plugins includes it for every installed Pack. The Catalog still does not load or enumerate Pack resources automatically. It is a mutable `current` view, not an artifact digest path: after a mutation the same path may resolve to newer bytes or disappear after removal. Rerun `pack list` or `get` before treating it as current, rather than deriving a root from a Pack name or Store layout. See [Pack format](./pack-format).
-
-## Update and remove
-
-```sh
-lore pack update <pack-name>@<version>
-lore pack remove <pack-name>
-```
-
-Update one Pack at a time. Both commands return `pack.not-installed` if the Pack is absent.
-
-## Validate a Pack
-
-```sh
-lore validate /path/to/pack
-```
-
-Validation checks the Pack and reports localization state. It also reports invalid resource directories and `resource:` targets, but never executes Pack scripts. Use it while [creating a Pack](../create-pack) and read [Pack format](./pack-format) for the complete resource boundary. Exit codes are `0`, `1`, or `2`; inspect the result and `lore describe validate` for the distinction between diagnostics and command errors.
-
-## Choose the Store
-
-```sh
-lore --store-root /path/to/store pack install agentic-coding
-```
-
-All Pack operations use the selected Store. Command schemas and errors are available through `lore describe`.
+Run `lore pack --help` or `lore pack <subcommand> --help` for flags on your installed CLI, see [All commands & options](./commands) for the full auto-synced flag sheet, or run `lore describe pack.install --json` (or any subcommand) for the exact machine schema.

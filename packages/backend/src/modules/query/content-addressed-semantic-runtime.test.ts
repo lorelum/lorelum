@@ -2,17 +2,156 @@ import { expect, test } from "bun:test";
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createTraceId, MemoryLogSink, SinkLogEmitter, TraceDetailLogEmitter } from "@lorelum/log";
 
-import { createEmbeddingProfile, type EffectivePractice } from "@lorelum/engine";
+import {
+  contentKeywordIndexPaths,
+  indexCorpusDigest,
+  createVectorExecution,
+  resolveVectorRetrievalMethod,
+  type EffectivePractice,
+} from "@lorelum/engine";
 
 import { canonicalizePractice } from "../../../../engine/src/local-store/model/canonical-practice";
 import { createIsolatedProjectSandbox } from "../../../../engine/src/project-context/project-sandbox.test-helper";
 
 import { EmbeddingError } from "../embedding/errors";
+import { createEmbeddingService } from "../embedding/service";
+import type { IndexOperation } from "../index/model";
+import { createBackendApp } from "../../app";
+import { createBackendService } from "../backend/service";
+import { PROTOCOL_VERSION } from "../../protocol/constants";
+import { DEFAULT_BACKEND_SETTINGS } from "../../config/model";
 import { ContentAddressedSemanticRuntime } from "./content-addressed-semantic-runtime";
 import { SemanticOperationJournal } from "./project-operation-journal";
 
 const encodingId = "c".repeat(64);
+
+// Automatic preparation may fail before the controller returns a preparing response.
+// Its debug override must therefore arrive when preparation starts, not after observation.
+test.each(["query", "build", "rebuild", "query-join"] as const)(
+  "%s keeps trace-scoped debug for automatic preparation failure",
+  async (entry) => {
+    const directory = await mkdtemp(join(tmpdir(), "lore-auto-preparation-debug-"));
+    const sink = new MemoryLogSink();
+    const diagnostics = new TraceDetailLogEmitter("info", new SinkLogEmitter(sink));
+    const traceId = createTraceId();
+    let releasePreparation!: () => void;
+    const preparationGate = new Promise<void>((resolve) => {
+      releasePreparation = resolve;
+    });
+    let preparationStarted!: () => void;
+    const preparing = new Promise<void>((resolve) => {
+      preparationStarted = resolve;
+    });
+    const resource = {
+      kind: "model",
+      file: "embedding.modelPath",
+      check: "missing",
+    } as const;
+    const model = createEmbeddingService({
+      settings: DEFAULT_BACKEND_SETTINGS,
+      diagnostics,
+      prepareModel: async (_signal, _progress, preparationDiagnostics) => {
+        preparationStarted();
+        if (entry === "query-join") await preparationGate;
+        preparationDiagnostics.emit({
+          level: "debug",
+          component: "backend",
+          event: "backend.resource.failed",
+          resource,
+        });
+        throw new EmbeddingError("embedding.resource-invalid", undefined, resource);
+      },
+      createRuntime() {
+        throw new Error("Invalid resources must not start a native runtime");
+      },
+    });
+    const identity = {
+      rootBinding: "debug-store",
+      generation: 0,
+      effectiveRevision: 0,
+      manifestDigest: "0".repeat(64),
+    };
+    const runtime = new ContentAddressedSemanticRuntime(
+      {
+        readSnapshotIdentity: async () => identity,
+        readEffectivePracticeSnapshot: async () => ({
+          identity,
+          practices: [storePractice("debug.preparation")],
+        }),
+      },
+      { encodingId, dimensions: 384 },
+      { maxBatchSize: 8, embed: (inputs) => model.embed("document", inputs) },
+      { maxBatchSize: 1, embed: (inputs) => model.embed("query", inputs) },
+      model,
+      new SemanticOperationJournal(join(directory, "journal")),
+      undefined,
+      diagnostics,
+    );
+    try {
+      const root = { rootPath: join(directory, "store") };
+      const target = { kind: "store", cacheRoot: join(directory, "cache") } as const;
+      const context = {
+        traceId,
+        requestId: "request-preparation",
+        diagnosticLevel: "debug",
+      } as const;
+      if (entry === "query-join") {
+        const query = { text: "debug preparation" };
+        const policy = { maxWaitMs: 0, minCoveragePercent: 0, ranking: "rrf60" } as const;
+        await runtime.query(root, target, query, policy);
+        await preparing;
+        await runtime.query(root, target, query, policy, context);
+        releasePreparation();
+      } else if (entry === "query") {
+        await expect(
+          runtime.query(
+            root,
+            target,
+            { text: "debug preparation" },
+            {
+              maxWaitMs: 1_000,
+              minCoveragePercent: 0,
+              ranking: "rrf60",
+            },
+            context,
+          ),
+        ).rejects.toMatchObject({ code: "embedding.resource-invalid" });
+      } else {
+        await runtime[entry](root, target, context);
+      }
+      await runtime.waitForIdle();
+      const accepted = sink.records.find(
+        (record) => record.message === "trace.preparation.accepted" && record.traceId === traceId,
+      );
+      expect(accepted).toMatchObject({
+        preparationId: expect.any(String),
+        requestId: context.requestId,
+      });
+      expect(sink.records).toContainEqual(
+        expect.objectContaining({
+          level: "debug",
+          message: "backend.resource.failed",
+          preparationId: accepted?.preparationId,
+          context: { resource },
+        }),
+      );
+      expect(sink.records).toContainEqual(
+        expect.objectContaining({
+          level: "error",
+          message: "backend.preparation.failed",
+          context: expect.objectContaining({ resource }),
+          error: expect.objectContaining({ name: "EmbeddingError", stack: expect.any(String) }),
+        }),
+      );
+    } finally {
+      releasePreparation();
+      await runtime.waitForIdle();
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);
 
 function storePractice(id: string, body = id): EffectivePractice {
   const canonical = canonicalizePractice({
@@ -26,7 +165,7 @@ function storePractice(id: string, body = id): EffectivePractice {
   return Object.freeze({ practiceId: id, ...canonical, sources: Object.freeze([]) });
 }
 
-test("builds a project semantic artifact during the query wait budget", async () => {
+test("project query starts indexing and reads the completed semantic artifact", async () => {
   const [root, cache] = await Promise.all([
     createIsolatedProjectSandbox("lorelum-backend-project-runtime-"),
     mkdtemp(join(tmpdir(), "lorelum-backend-project-runtime-cache-")),
@@ -40,9 +179,25 @@ test("builds a project semantic artifact during the query wait budget", async ()
       join(pack, "practices", "query.md"),
       "---\nid: platform.query\ntitle: Project query\nstage: implementation\ntech_stack:\n  - typescript\napplies_when: When querying a project-local Pack.\n---\nUse an incrementally published semantic cache.\n",
     );
-    const profile = createEmbeddingProfile({ encodingId, dimensions: 2 });
+    await writeFile(
+      join(pack, "practices", "other.md"),
+      "---\nid: platform.other\ntitle: Other task\nstage: implementation\ntech_stack:\n  - typescript\napplies_when: When shipping releases.\n---\nPublish the release notes.\n",
+    );
+    const encoding = { encodingId, dimensions: 2 };
+    let releaseEmbedding!: () => void;
+    const embeddingGate = new Promise<void>((resolve) => {
+      releaseEmbedding = resolve;
+    });
     const runtime = new ContentAddressedSemanticRuntime(
       {
+        async readSnapshotIdentity() {
+          return {
+            rootBinding: "test-store",
+            generation: 0,
+            effectiveRevision: 0,
+            manifestDigest: "0".repeat(64),
+          };
+        },
         async readEffectivePracticeSnapshot() {
           return {
             identity: {
@@ -55,10 +210,11 @@ test("builds a project semantic artifact during the query wait budget", async ()
           };
         },
       },
-      profile,
+      encoding,
       {
         maxBatchSize: 8,
         async embed(inputs) {
+          await embeddingGate;
           return { encodingId, vectors: inputs.map(() => [1, 0]) };
         },
       },
@@ -78,22 +234,151 @@ test("builds a project semantic artifact during the query wait budget", async ()
       },
     );
 
-    await expect(
-      runtime.query(
-        { rootPath: join(root, "store") },
-        { kind: "project", projectRoot: root, cacheRoot: cache },
-        { text: "incrementally published cache" },
-        { maxWaitMs: 1_000, minCoveragePercent: 0 },
-      ),
-    ).resolves.toMatchObject({
-      mode: "semantic",
-      coverage: "complete",
-      results: [{ practiceId: "platform.query" }],
-    });
+    const storageRoot = { rootPath: join(root, "store") };
+    const target = { kind: "project" as const, projectRoot: root, cacheRoot: cache };
+    const query = { text: "incrementally published cache", limit: 1 };
+    const policy = { maxWaitMs: 0, minCoveragePercent: 0, ranking: "rrf60" } as const;
+    try {
+      // Hold publication explicitly; runner speed must not decide the query state.
+      const pending = await runtime.query(storageRoot, target, query, policy);
+      expect(pending).toMatchObject({
+        state: "indexing",
+        indexedPracticeCount: 0,
+        totalPracticeCount: 2,
+      });
+      expect(pending).not.toHaveProperty("emptyReason");
+      expect(pending).not.toHaveProperty("ranking");
+      releaseEmbedding();
+      await runtime.waitForIdle();
+      const ready = await runtime.query(storageRoot, target, query, policy);
+      expect(ready).toMatchObject({
+        mode: "semantic",
+        coverage: "complete",
+        ranking: "rrf60",
+        results: [{ practiceId: "platform.query" }],
+      });
+      expect(ready).not.toHaveProperty("emptyReason");
+      await expect(
+        runtime.query(storageRoot, target, query, { ...policy, ranking: "vector" }),
+      ).resolves.toMatchObject({
+        coverage: "complete",
+        ranking: "vector",
+        results: [{ practiceId: "platform.other" }],
+      });
+    } finally {
+      releaseEmbedding();
+      await runtime.waitForIdle();
+    }
   } finally {
     await Promise.all([
       rm(root, { recursive: true, force: true }),
       rm(cache, { recursive: true, force: true }),
+    ]);
+  }
+});
+
+test("ready semantic Store and Project queries report only proven empty corpora", async () => {
+  const [storeRoot, storeCache, projectRoot, projectCache] = await Promise.all([
+    mkdtemp(join(tmpdir(), "lorelum-backend-empty-store-")),
+    mkdtemp(join(tmpdir(), "lorelum-backend-empty-store-cache-")),
+    createIsolatedProjectSandbox("lorelum-backend-empty-project-"),
+    mkdtemp(join(tmpdir(), "lorelum-backend-empty-project-cache-")),
+  ]);
+  const identity = {
+    rootBinding: "empty-runtime-store",
+    generation: 0,
+    effectiveRevision: 0,
+    manifestDigest: "0".repeat(64),
+  } as const;
+  let storeSnapshots = 0;
+  const store = {
+    async readSnapshotIdentity() {
+      return identity;
+    },
+    async readEffectivePracticeSnapshot() {
+      storeSnapshots += 1;
+      return { identity, practices: [] };
+    },
+  };
+  const embeddingCalls: string[][] = [];
+  const embedding = {
+    maxBatchSize: 8,
+    async embed(inputs: readonly string[]) {
+      embeddingCalls.push([...inputs]);
+      return { encodingId, vectors: inputs.map(() => [1, 0]) };
+    },
+  };
+  const runtime = new ContentAddressedSemanticRuntime(
+    store,
+    { encodingId, dimensions: 2 },
+    embedding,
+    embedding,
+    {
+      beginModelPreparation() {
+        throw new Error("Empty corpora must not prepare a model");
+      },
+      async waitModelPreparation() {
+        throw new Error("Empty corpora must not prepare a model");
+      },
+    },
+  );
+  try {
+    await mkdir(join(projectRoot, ".lorelum"), { recursive: true });
+    await writeFile(join(projectRoot, ".lorelum", "config.yaml"), "base: none\n");
+    const root = { rootPath: storeRoot };
+    const storeTarget = { kind: "store" as const, cacheRoot: storeCache };
+    await runtime.build(root, storeTarget);
+    await runtime.waitForIdle();
+    await expect(
+      runtime.query(
+        root,
+        storeTarget,
+        { text: "empty Store" },
+        { maxWaitMs: 0, minCoveragePercent: 0, ranking: "rrf60" },
+      ),
+    ).resolves.toMatchObject({
+      mode: "semantic",
+      coverage: "complete",
+      ranking: "rrf60",
+      results: [],
+      emptyReason: "corpus-empty",
+    });
+    // One canonical snapshot is read for build and one for query target resolution.
+    expect(storeSnapshots).toBe(2);
+
+    const projectTarget = {
+      kind: "project" as const,
+      projectRoot,
+      cacheRoot: projectCache,
+    };
+    await runtime.build(root, projectTarget);
+    await runtime.waitForIdle();
+    await expect(
+      runtime.query(
+        root,
+        projectTarget,
+        { text: "empty ProjectContext" },
+        {
+          maxWaitMs: 0,
+          minCoveragePercent: 0,
+          ranking: "rrf60",
+        },
+      ),
+    ).resolves.toMatchObject({
+      mode: "semantic",
+      coverage: "complete",
+      ranking: "rrf60",
+      results: [],
+      emptyReason: "corpus-empty",
+    });
+    expect(embeddingCalls).toEqual([]);
+  } finally {
+    await runtime.waitForIdle();
+    await Promise.all([
+      rm(storeRoot, { recursive: true, force: true }),
+      rm(storeCache, { recursive: true, force: true }),
+      rm(projectRoot, { recursive: true, force: true }),
+      rm(projectCache, { recursive: true, force: true }),
     ]);
   }
 });
@@ -115,10 +400,18 @@ test("uses the Store target when automatic semantic discovery reaches the select
       join(storeRoot, "packs", "agentic-coding", "artifact", "pack.yaml"),
       "name: agentic-coding\nversion: 1.0.0\n",
     );
-    const profile = createEmbeddingProfile({ encodingId, dimensions: 2 });
+    const encoding = { encodingId, dimensions: 2 };
     const journal = new SemanticOperationJournal(runtime);
     const service = new ContentAddressedSemanticRuntime(
       {
+        async readSnapshotIdentity() {
+          return {
+            rootBinding: "store-boundary",
+            generation: 0,
+            effectiveRevision: 0,
+            manifestDigest: "0".repeat(64),
+          };
+        },
         async readEffectivePracticeSnapshot() {
           return {
             identity: {
@@ -131,7 +424,7 @@ test("uses the Store target when automatic semantic discovery reaches the select
           };
         },
       },
-      profile,
+      encoding,
       {
         maxBatchSize: 8,
         async embed(inputs) {
@@ -174,13 +467,14 @@ test("uses the Store target when automatic semantic discovery reaches the select
       { rootPath: storeRoot },
       request,
       { text: "canonical Store guidance" },
-      { maxWaitMs: 1_000, minCoveragePercent: 0 },
+      { maxWaitMs: 1_000, minCoveragePercent: 0, ranking: "vector" },
     );
     expect(result).toMatchObject({
       mode: "semantic",
       coverage: "complete",
       results: [{ practiceId: "stored.canonical" }],
     });
+    expect(result).not.toHaveProperty("emptyReason");
     expect(result).not.toHaveProperty("context");
   } finally {
     await Promise.all([
@@ -213,7 +507,7 @@ test("coalesces rapid edits for one directory to the latest semantic target", as
         ),
       ),
     );
-    const profile = createEmbeddingProfile({ encodingId, dimensions: 2 });
+    const encoding = { encodingId, dimensions: 2 };
     let documentCalls = 0;
     let markFirstDocumentStarted!: () => void;
     const firstDocumentStarted = new Promise<void>((resolve) => {
@@ -225,6 +519,14 @@ test("coalesces rapid edits for one directory to the latest semantic target", as
     });
     const runtime = new ContentAddressedSemanticRuntime(
       {
+        async readSnapshotIdentity() {
+          return {
+            rootBinding: "test-store",
+            generation: 0,
+            effectiveRevision: 0,
+            manifestDigest: "0".repeat(64),
+          };
+        },
         async readEffectivePracticeSnapshot() {
           return {
             identity: {
@@ -237,16 +539,14 @@ test("coalesces rapid edits for one directory to the latest semantic target", as
           };
         },
       },
-      profile,
+      encoding,
       {
         maxBatchSize: 1,
         async embed(inputs) {
-          if (inputs[0]?.startsWith("Practice:")) {
-            documentCalls += 1;
-            if (documentCalls === 1) {
-              markFirstDocumentStarted();
-              await firstBatch;
-            }
+          documentCalls += inputs.length;
+          if (inputs.some((text) => text.includes("first"))) {
+            markFirstDocumentStarted();
+            await firstBatch;
           }
           return { encodingId, vectors: inputs.map(() => [1, 0]) };
         },
@@ -266,17 +566,21 @@ test("coalesces rapid edits for one directory to the latest semantic target", as
         },
       },
     );
-    const request = { kind: "project" as const, projectRoot: root, cacheRoot: cache };
+    const request = {
+      kind: "project" as const,
+      projectRoot: root,
+      cacheRoot: cache,
+      retrievalMethod: "multi-view-vector" as const,
+    };
     await expect(
       runtime.query(
         { rootPath: join(root, "store") },
         request,
         { text: "coalesce" },
-        { maxWaitMs: 0, minCoveragePercent: 100 },
+        { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" },
       ),
     ).resolves.toMatchObject({ state: "indexing" });
     await firstDocumentStarted;
-    expect(documentCalls).toBe(1);
     const original = await Bun.file(firstPath).text();
     await writeFile(
       firstPath,
@@ -287,15 +591,15 @@ test("coalesces rapid edits for one directory to the latest semantic target", as
         { rootPath: join(root, "store") },
         request,
         { text: "coalesce" },
-        { maxWaitMs: 0, minCoveragePercent: 100 },
+        { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" },
       ),
     ).resolves.toMatchObject({ state: "indexing" });
     releaseFirst();
     await runtime.waitForIdle();
-    // The original target yields after its first batch. Its unchanged first
-    // projection is reusable, so only the missing second Practice of the
-    // latest target is embedded after the edit.
-    expect(documentCalls).toBe(2);
+    // The original target yields after its first batch. The severity edit is
+    // outside the projection, so nothing already embedded is redone: each
+    // Practice's task-card and body inputs are embedded exactly once.
+    expect(documentCalls).toBe(4);
   } finally {
     await Promise.all([
       rm(root, { recursive: true, force: true }),
@@ -333,12 +637,11 @@ ${id}
         ),
       ),
     );
-    const profile = createEmbeddingProfile({ encodingId, dimensions: 2 });
+    const encoding = { encodingId, dimensions: 2 };
     let releaseSecond!: () => void;
     const second = new Promise<void>((resolve) => {
       releaseSecond = resolve;
     });
-    let documentCalls = 0;
     let markSecondDocumentStarted!: () => void;
     const secondDocumentStarted = new Promise<void>((resolve) => {
       markSecondDocumentStarted = resolve;
@@ -346,6 +649,14 @@ ${id}
     const journal = new SemanticOperationJournal(runtime);
     const service = new ContentAddressedSemanticRuntime(
       {
+        async readSnapshotIdentity() {
+          return {
+            rootBinding: "test-store",
+            generation: 0,
+            effectiveRevision: 0,
+            manifestDigest: "0".repeat(64),
+          };
+        },
         async readEffectivePracticeSnapshot() {
           return {
             identity: {
@@ -358,12 +669,11 @@ ${id}
           };
         },
       },
-      profile,
+      encoding,
       {
         maxBatchSize: 1,
         async embed(inputs) {
-          documentCalls += inputs.filter((input) => input.startsWith("Practice:")).length;
-          if (documentCalls === 2) {
+          if (inputs.some((text) => text.includes("platform.second"))) {
             markSecondDocumentStarted();
             await second;
           }
@@ -390,7 +700,7 @@ ${id}
       { rootPath: join(root, "store") },
       { kind: "project", projectRoot: root, cacheRoot: cache },
       { text: "persisted progress" },
-      { maxWaitMs: 0, minCoveragePercent: 100 },
+      { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" },
     );
     if (!("operationId" in result)) throw new Error("Expected an accepted index operation");
     await secondDocumentStarted;
@@ -410,23 +720,40 @@ ${id}
   }
 });
 
-test("queries only the 50 current Store Practices published by incremental progress", async () => {
+test("returns usable Store progress but waits for publication when complete coverage is required", async () => {
   const cache = await mkdtemp(join(tmpdir(), "lorelum-backend-store-progress-cache-"));
+  const secondBatch = Promise.withResolvers<void>();
+  const beforePublish = Promise.withResolvers<void>();
+  const publish = Promise.withResolvers<void>();
+  let runtime: ContentAddressedSemanticRuntime | undefined;
   try {
     const practices = Object.freeze(
       Array.from({ length: 100 }, (_value, index) =>
         storePractice(`platform.${String(index).padStart(3, "0")}`, `Store Practice ${index}`),
       ),
     );
-    const profile = createEmbeddingProfile({ encodingId, dimensions: 2 });
-    let releaseSecond!: () => void;
-    const second = new Promise<void>((resolve) => {
-      releaseSecond = resolve;
-    });
-    let documentBatches = 0;
+    const encoding = { encodingId, dimensions: 2 };
+    const journal = new (class extends SemanticOperationJournal {
+      override async upsert(record: Parameters<SemanticOperationJournal["upsert"]>[0]) {
+        await super.upsert(record);
+        // The last batch is readable while the builder is still recording progress.
+        if (record.state === "building" && record.indexedPracticeCount === practices.length) {
+          beforePublish.resolve();
+          await publish.promise;
+        }
+      }
+    })(join(cache, "journal"));
     let queryEmbeddings = 0;
-    const runtime = new ContentAddressedSemanticRuntime(
+    runtime = new ContentAddressedSemanticRuntime(
       {
+        async readSnapshotIdentity() {
+          return {
+            rootBinding: "store-progress",
+            generation: 1,
+            effectiveRevision: 1,
+            manifestDigest: "0".repeat(64),
+          };
+        },
         async readEffectivePracticeSnapshot() {
           return {
             identity: {
@@ -439,12 +766,11 @@ test("queries only the 50 current Store Practices published by incremental progr
           };
         },
       },
-      profile,
+      encoding,
       {
         maxBatchSize: 50,
         async embed(inputs) {
-          documentBatches += 1;
-          if (documentBatches === 2) await second;
+          if (inputs.some((text) => /platform\.0[5-9]\d/.test(text))) await secondBatch.promise;
           return { encodingId, vectors: inputs.map(() => [1, 0]) };
         },
       },
@@ -463,16 +789,21 @@ test("queries only the 50 current Store Practices published by incremental progr
           throw new Error("model preparation should not be needed");
         },
       },
+      journal,
     );
-    const result = await runtime.query(
-      { rootPath: "/isolated/store-progress" },
-      { kind: "store", cacheRoot: cache },
-      { text: "Store Practice", limit: 50 },
-      { maxWaitMs: 1_000, minCoveragePercent: 0 },
-    );
+    const root = { rootPath: "/isolated/store-progress" };
+    const target = { kind: "store", cacheRoot: cache } as const;
+    const request = { text: "Store Practice", limit: 50 };
+    const strict = { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" } as const;
+    const result = await runtime.query(root, target, request, {
+      maxWaitMs: 1_000,
+      minCoveragePercent: 0,
+      ranking: "rrf60",
+    });
     expect(result).toMatchObject({
       mode: "semantic",
       coverage: "partial",
+      ranking: "vector",
       indexedPracticeCount: 50,
       totalPracticeCount: 100,
     });
@@ -480,18 +811,30 @@ test("queries only the 50 current Store Practices published by incremental progr
     expect(result.results).toHaveLength(50);
     expect(result.results.every((item) => Number(item.practiceId.slice(-3)) < 50)).toBe(true);
     expect(queryEmbeddings).toBe(1);
-    await expect(
-      runtime.query(
-        { rootPath: "/isolated/store-progress" },
-        { kind: "store", cacheRoot: cache },
-        { text: "Store Practice", limit: 50 },
-        { maxWaitMs: 0, minCoveragePercent: 100 },
-      ),
-    ).resolves.toMatchObject({ state: "indexing", indexedPracticeCount: 50 });
+    await expect(runtime.query(root, target, request, strict)).resolves.toMatchObject({
+      state: "indexing",
+      indexedPracticeCount: 50,
+    });
     expect(queryEmbeddings).toBe(1);
-    releaseSecond();
+    secondBatch.resolve();
+    await beforePublish.promise;
+
+    await expect(runtime.query(root, target, request, strict)).resolves.toMatchObject({
+      state: "indexing",
+      indexedPracticeCount: 100,
+      totalPracticeCount: 100,
+    });
+    expect(queryEmbeddings).toBe(1);
+    publish.resolve();
     await runtime.waitForIdle();
+    await expect(runtime.query(root, target, request, strict)).resolves.toMatchObject({
+      coverage: "complete",
+      ranking: "rrf60",
+    });
   } finally {
+    secondBatch.resolve();
+    publish.resolve();
+    await runtime?.waitForIdle();
     await rm(cache, { recursive: true, force: true });
   }
 });
@@ -512,9 +855,17 @@ test("uses retained Store revision deltas and safely falls back when later histo
     let practices: readonly EffectivePractice[] = first;
     const deltaReads: number[] = [];
     let documentEmbeddings = 0;
-    const profile = createEmbeddingProfile({ encodingId, dimensions: 2 });
+    const encoding = { encodingId, dimensions: 2 };
     const runtime = new ContentAddressedSemanticRuntime(
       {
+        async readSnapshotIdentity() {
+          return {
+            rootBinding: "store-delta",
+            generation: revision,
+            effectiveRevision: revision,
+            manifestDigest: "0".repeat(64),
+          };
+        },
         async readEffectivePracticeSnapshot() {
           return {
             identity: {
@@ -547,11 +898,11 @@ test("uses retained Store revision deltas and safely falls back when later histo
           };
         },
       },
-      profile,
+      encoding,
       {
         maxBatchSize: 8,
         async embed(inputs) {
-          documentEmbeddings += inputs.filter((input) => input.startsWith("Practice:")).length;
+          documentEmbeddings += inputs.length;
           return { encodingId, vectors: inputs.map(() => [1, 0]) };
         },
       },
@@ -571,32 +922,42 @@ test("uses retained Store revision deltas and safely falls back when later histo
       },
     );
     const root = { rootPath: "/isolated/store-delta" };
-    const target = { kind: "store" as const, cacheRoot: cache };
-    const policy = { maxWaitMs: 1_000, minCoveragePercent: 100 };
+    const target = {
+      kind: "store" as const,
+      cacheRoot: cache,
+      retrievalMethod: "multi-view-vector" as const,
+    };
+    const policy = { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" } as const;
+    // Observe accepted work explicitly; this is not a one-second latency test.
+    const queryComplete = async (text: string) => {
+      await runtime.query(root, target, { text }, policy);
+      await runtime.waitForIdle();
+      return runtime.query(root, target, { text }, policy);
+    };
 
-    await expect(
-      runtime.query(root, target, { text: "projection" }, policy),
-    ).resolves.toMatchObject({
+    await expect(queryComplete("projection")).resolves.toMatchObject({
       mode: "semantic",
       coverage: "complete",
     });
-    expect(documentEmbeddings).toBe(2);
+    expect(documentEmbeddings).toBe(4);
 
     revision = 2;
     practices = second;
-    const updated = await runtime.query(root, target, { text: "changed" }, policy);
+    const updated = await queryComplete("changed");
     expect(updated).toMatchObject({ mode: "semantic", coverage: "complete" });
     if (!("results" in updated)) throw new Error("Expected a semantic query result");
     expect(updated.results.map((result) => result.practiceId)).toContain("platform.changed");
-    expect(deltaReads).toEqual([1]);
-    expect(documentEmbeddings).toBe(3);
+    expect(new Set(deltaReads)).toEqual(new Set([1]));
+    // applies_when and body both change, so the task-card and body views are new.
+    expect(documentEmbeddings).toBe(6);
 
     // Revision 3 intentionally has no retained history. The runtime must not
     // return the copied revision-2 row as the current winner; it falls back to
     // the generic current-corpus seed and embeds the new projection once.
+    const beforeFallbackReads = deltaReads.length;
     revision = 3;
     practices = third;
-    const recovered = await runtime.query(root, target, { text: "third" }, policy);
+    const recovered = await queryComplete("third");
     expect(recovered).toMatchObject({ mode: "semantic", coverage: "complete" });
     if (!("results" in recovered)) throw new Error("Expected a semantic query result");
     expect(recovered.results).toContainEqual(
@@ -605,10 +966,14 @@ test("uses retained Store revision deltas and safely falls back when later histo
         contentDigest: third[1]!.contentDigest,
       }),
     );
-    // A bounded predecessor lookup may try the immediately preceding revision
-    // and one older catalog entry before it gives up on unavailable history.
-    expect(deltaReads).toEqual([1, 2, 1]);
-    expect(documentEmbeddings).toBe(4);
+    // Each lookup tries the preceding revision before an older catalog entry.
+    // Re-observing an accepted query may repeat those same source reads.
+    const fallbackReads = deltaReads.slice(beforeFallbackReads);
+    expect(fallbackReads[0]).toBe(2);
+    expect(new Set(fallbackReads)).toEqual(new Set([2, 1]));
+    // The task-card and body views of the changed Practice are missing;
+    // the unchanged Practice still hits the vector cache.
+    expect(documentEmbeddings).toBe(8);
   } finally {
     await rm(cache, { recursive: true, force: true });
   }
@@ -635,7 +1000,9 @@ test("joins one content-addressed operation for equivalent ordinary directories"
         ]);
       }),
     );
-    const profile = createEmbeddingProfile({ encodingId, dimensions: 2 });
+    const encoding = { encodingId, dimensions: 2 };
+    // One shared build embeds the task-card and body views once each.
+    const sharedInputCount = 2;
     let release!: () => void;
     const block = new Promise<void>((resolve) => {
       release = resolve;
@@ -647,6 +1014,14 @@ test("joins one content-addressed operation for equivalent ordinary directories"
     });
     const runtime = new ContentAddressedSemanticRuntime(
       {
+        async readSnapshotIdentity() {
+          return {
+            rootBinding: "equivalent-project-store",
+            generation: 0,
+            effectiveRevision: 0,
+            manifestDigest: "0".repeat(64),
+          };
+        },
         async readEffectivePracticeSnapshot() {
           return {
             identity: {
@@ -659,7 +1034,7 @@ test("joins one content-addressed operation for equivalent ordinary directories"
           };
         },
       },
-      profile,
+      encoding,
       {
         maxBatchSize: 1,
         async embed(inputs) {
@@ -684,7 +1059,7 @@ test("joins one content-addressed operation for equivalent ordinary directories"
         },
       },
     );
-    const policy = { maxWaitMs: 0, minCoveragePercent: 100 };
+    const policy = { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" } as const;
     const firstResult = await runtime.query(
       { rootPath: join(first, "store") },
       { kind: "project", projectRoot: first, cacheRoot: cache },
@@ -696,17 +1071,18 @@ test("joins one content-addressed operation for equivalent ordinary directories"
       { rootPath: join(second, "store") },
       { kind: "project", projectRoot: second, cacheRoot: cache },
       { text: "shared" },
-      policy,
+      { ...policy, ranking: "vector" },
     );
-    expect(firstResult).toMatchObject({ state: "indexing" });
-    expect(secondResult).toMatchObject({ state: "indexing" });
     if (!("operationId" in firstResult) || !("operationId" in secondResult)) {
+      release();
       throw new Error("Expected accepted operations");
     }
-    expect(secondResult.operationId).toBe(firstResult.operationId);
-    expect(documentCalls).toBe(1);
     release();
     await runtime.waitForIdle();
+    expect(firstResult).toMatchObject({ state: "indexing" });
+    expect(secondResult).toMatchObject({ state: "indexing" });
+    expect(secondResult.operationId).toBe(firstResult.operationId);
+    expect(documentCalls).toBe(sharedInputCount);
   } finally {
     await Promise.all([
       rm(first, { recursive: true, force: true }),
@@ -722,13 +1098,21 @@ test("surfaces a persisted model preparation failure until explicit recovery mak
     realpath(await mkdtemp(join(tmpdir(), "lorelum-backend-terminal-failure-runtime-"))),
   ]);
   try {
-    const profile = createEmbeddingProfile({ encodingId, dimensions: 2 });
+    const encoding = { encodingId, dimensions: 2 };
     const practices = Object.freeze([storePractice("platform.failed")]);
     let modelReady = false;
     let preparations = 0;
     const journal = new SemanticOperationJournal(runtimeDirectory);
     const runtime = new ContentAddressedSemanticRuntime(
       {
+        async readSnapshotIdentity() {
+          return {
+            rootBinding: "terminal-failure-store",
+            generation: 1,
+            effectiveRevision: 1,
+            manifestDigest: "0".repeat(64),
+          };
+        },
         async readEffectivePracticeSnapshot() {
           return {
             identity: {
@@ -741,7 +1125,7 @@ test("surfaces a persisted model preparation failure until explicit recovery mak
           };
         },
       },
-      profile,
+      encoding,
       {
         maxBatchSize: 1,
         async embed(inputs) {
@@ -781,10 +1165,11 @@ test("surfaces a persisted model preparation failure until explicit recovery mak
     const root = { rootPath: "/isolated/terminal-failure-store" };
     const target = { kind: "store" as const, cacheRoot: cache };
     const query = { text: "terminal failure" };
+    const policy = { maxWaitMs: 1_000, minCoveragePercent: 100, ranking: "rrf60" } as const;
 
-    await expect(
-      runtime.query(root, target, query, { maxWaitMs: 1_000, minCoveragePercent: 100 }),
-    ).rejects.toMatchObject({ code: "embedding.download-failed" });
+    await expect(runtime.query(root, target, query, policy)).rejects.toMatchObject({
+      code: "embedding.download-failed",
+    });
     const persisted = (await journal.recover()).find((record) => record.state === "failed");
     expect(persisted).toMatchObject({ error: "embedding.download-failed" });
     if (persisted === undefined) throw new Error("Expected a persisted failed operation");
@@ -795,14 +1180,15 @@ test("surfaces a persisted model preparation failure until explicit recovery mak
     });
 
     await expect(
-      runtime.query(root, target, query, { maxWaitMs: 0, minCoveragePercent: 100 }),
+      runtime.query(root, target, query, { ...policy, maxWaitMs: 0 }),
     ).rejects.toMatchObject({ code: "embedding.download-failed" });
     expect(preparations).toBe(1);
 
     modelReady = true;
-    await expect(
-      runtime.query(root, target, query, { maxWaitMs: 1_000, minCoveragePercent: 100 }),
-    ).resolves.toMatchObject({ mode: "semantic", coverage: "complete" });
+    await expect(runtime.query(root, target, query, policy)).resolves.toMatchObject({
+      mode: "semantic",
+      coverage: "complete",
+    });
   } finally {
     await Promise.all([
       rm(cache, { recursive: true, force: true }),
@@ -810,3 +1196,368 @@ test("surfaces a persisted model preparation failure until explicit recovery mak
     ]);
   }
 });
+
+test("one runtime isolates method artifacts and preserves accepted operation targets on its shared queue", async () => {
+  const cacheRoot = await mkdtemp(join(tmpdir(), "lorelum-backend-method-cache-"));
+  const journalRoot = await realpath(
+    await mkdtemp(join(tmpdir(), "lorelum-backend-method-journal-")),
+  );
+  const encoding = { encodingId, dimensions: 2 };
+  const single = createVectorExecution(encoding, resolveVectorRetrievalMethod("single-vector"));
+  const multi = createVectorExecution(encoding, resolveVectorRetrievalMethod("multi-view-vector"));
+  const practices = Object.freeze([storePractice("platform.method", "Method-isolated content")]);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let markStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    markStarted = resolve;
+  });
+  let documentInputs = 0;
+  let activeBatches = 0;
+  let maxActiveBatches = 0;
+  const queryInputs: string[][] = [];
+  const journal = new SemanticOperationJournal(journalRoot);
+  const runtime = new ContentAddressedSemanticRuntime(
+    {
+      async readSnapshotIdentity() {
+        return {
+          rootBinding: "methods",
+          generation: 1,
+          effectiveRevision: 1,
+          manifestDigest: "0".repeat(64),
+        };
+      },
+      async readEffectivePracticeSnapshot() {
+        return {
+          identity: {
+            rootBinding: "methods",
+            generation: 1,
+            effectiveRevision: 1,
+            manifestDigest: "0".repeat(64),
+          },
+          practices,
+        };
+      },
+    },
+    encoding,
+    {
+      maxBatchSize: 1,
+      async embed(inputs) {
+        documentInputs += inputs.length;
+        activeBatches += 1;
+        maxActiveBatches = Math.max(maxActiveBatches, activeBatches);
+        markStarted();
+        try {
+          await gate;
+          return { encodingId, vectors: inputs.map(() => [1, 0]) };
+        } finally {
+          activeBatches -= 1;
+        }
+      },
+    },
+    {
+      maxBatchSize: 8,
+      async embed(inputs) {
+        queryInputs.push([...inputs]);
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    },
+    {
+      beginModelPreparation() {
+        throw new Error("No preparation expected");
+      },
+      async waitModelPreparation() {
+        throw new Error("No preparation expected");
+      },
+    },
+    journal,
+  );
+  const root = { rootPath: "/isolated/methods" };
+  const defaultTarget = { kind: "store" as const, cacheRoot };
+  const singleTarget = { ...defaultTarget, retrievalMethod: "single-vector" as const };
+  const multiTarget = { ...defaultTarget, retrievalMethod: "multi-view-vector" as const };
+  const policy = { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" } as const;
+  const secret = "method-runtime-test-secret";
+  const instance = createBackendApp({
+    backend: createBackendService({
+      identity: {
+        instanceId: "method-runtime-test",
+        buildIdentity: "method-runtime-build",
+        protocolVersion: PROTOCOL_VERSION,
+      },
+      build: {
+        toolVersion: "test-version",
+        revision: null,
+        dirty: null,
+        buildKind: "source",
+        buildIdentity: "method-runtime-build",
+      },
+      secret,
+      onStop: () => undefined,
+    }),
+    keywordQueryService: {
+      async query() {
+        throw new Error("Semantic requests must not use keyword retrieval");
+      },
+    },
+    semanticRuntime: runtime,
+  });
+  const request = (path: string, payload?: unknown) =>
+    new Request(`http://127.0.0.1/internal/v1/${path}`, {
+      method: payload === undefined ? "GET" : "POST",
+      headers: {
+        host: "127.0.0.1:26186",
+        authorization: `Bearer ${secret}`,
+        "content-type": "application/json",
+      },
+      ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+    });
+  try {
+    const original = await runtime.build(root, defaultTarget);
+    await started;
+    const joined = await runtime.build(root, multiTarget);
+    expect(joined.operationId).toBe(original.operationId);
+    const httpJoined = await instance.handle(
+      request("index/build", { storageRoot: root.rootPath, cacheRoot }),
+    );
+    expect(httpJoined.status).toBe(202);
+    expect(await httpJoined.json()).toMatchObject({ operationId: original.operationId });
+    const next = await runtime.build(root, singleTarget);
+    expect(next.operationId).not.toBe(original.operationId);
+    await expect(runtime.indexStatus(root, singleTarget)).resolves.toMatchObject({
+      state: "indexing",
+      profileId: single.profile.profileId,
+      operationId: next.operationId,
+    });
+    await expect(runtime.indexStatus(root, multiTarget)).resolves.toMatchObject({
+      state: "indexing",
+      profileId: multi.profile.profileId,
+      operationId: original.operationId,
+    });
+    const httpStatus = await instance.handle(
+      request(`index/status?${new URLSearchParams({ storageRoot: root.rootPath, cacheRoot })}`),
+    );
+    expect(httpStatus.status).toBe(200);
+    expect(await httpStatus.json()).toMatchObject({
+      state: "indexing",
+      profileId: multi.profile.profileId,
+      operationId: original.operationId,
+    });
+    await expect(journal.findById(original.operationId)).resolves.toMatchObject({
+      state: "building",
+      profileId: multi.profile.profileId,
+    });
+    release();
+    await runtime.waitForIdle();
+    expect(maxActiveBatches).toBe(1);
+    expect(documentInputs).toBe(multi.method.projectDocument(practices[0]!).inputs.length + 1);
+    await expect(runtime.indexOperation(original.operationId)).resolves.toMatchObject({
+      state: "ready",
+      index: { profileId: multi.profile.profileId },
+    });
+    await expect(runtime.indexOperation(next.operationId)).resolves.toMatchObject({
+      state: "ready",
+      index: { profileId: single.profile.profileId },
+    });
+    const query = { text: "First task. Second task." };
+    await expect(runtime.query(root, singleTarget, query, policy)).resolves.toMatchObject({
+      mode: "semantic",
+      coverage: "complete",
+      ranking: "vector",
+      profileId: single.profile.profileId,
+      results: [{ practiceId: "platform.method" }],
+    });
+    expect(queryInputs.at(-1)).toEqual([query.text]);
+    await expect(runtime.query(root, defaultTarget, query, policy)).resolves.toMatchObject({
+      mode: "semantic",
+      coverage: "complete",
+      profileId: multi.profile.profileId,
+      results: [{ practiceId: "platform.method" }],
+    });
+    expect(queryInputs.at(-1)).toEqual(
+      multi.method.projectQuery(query.text).map((input) => input.text),
+    );
+    const httpQuery = await instance.handle(
+      request("query", {
+        storageRoot: root.rootPath,
+        query: { ...query, cacheRoot, maxWaitMs: 0, minCoveragePercent: 100 },
+      }),
+    );
+    expect(httpQuery.status).toBe(200);
+    expect(await httpQuery.json()).toMatchObject({
+      mode: "semantic",
+      coverage: "complete",
+      ranking: "rrf60",
+      profileId: multi.profile.profileId,
+      results: [{ practiceId: "platform.method" }],
+    });
+    const keywordPaths = contentKeywordIndexPaths(cacheRoot, {
+      indexCorpusDigest: indexCorpusDigest(practices),
+    });
+    await rm(keywordPaths.directory, { recursive: true });
+    await writeFile(keywordPaths.directory, "a file prevents recreating this cache directory");
+    const failed = await instance.handle(
+      request("query", { storageRoot: root.rootPath, query: { ...query, cacheRoot } }),
+    );
+    expect(failed.status).toBe(500);
+    expect(await failed.json()).toEqual({
+      error: { code: "query.failed", message: expect.stringContaining("--mode multi-view-vector") },
+    });
+    expect(queryInputs.at(-1)).toEqual(
+      multi.method.projectQuery(query.text).map((input) => input.text),
+    );
+    const pure = await instance.handle(
+      request("query", {
+        storageRoot: root.rootPath,
+        query: { ...query, cacheRoot, retrievalMethod: "multi-view-vector" },
+      }),
+    );
+    expect(pure.status).toBe(200);
+    expect(await pure.json()).toMatchObject({
+      ranking: "vector",
+      profileId: multi.profile.profileId,
+      results: [{ practiceId: "platform.method" }],
+    });
+    await expect(runtime.query(root, singleTarget, query, policy)).resolves.toMatchObject({
+      mode: "semantic",
+      profileId: single.profile.profileId,
+    });
+    const reused = await runtime.build(root, singleTarget);
+    expect(reused.state).toBe("ready");
+    expect(documentInputs).toBe(multi.method.projectDocument(practices[0]!).inputs.length + 1);
+    await expect(journal.findById(original.operationId)).resolves.toMatchObject({
+      state: "ready",
+      profileId: multi.profile.profileId,
+    });
+    const rebuilt = await runtime.rebuild(root, singleTarget);
+    await runtime.waitForIdle();
+    await expect(runtime.indexOperation(rebuilt.operationId)).resolves.toMatchObject({
+      state: "ready",
+      index: { profileId: single.profile.profileId },
+    });
+    await expect(runtime.indexOperation(original.operationId)).resolves.toMatchObject({
+      state: "ready",
+      index: { profileId: multi.profile.profileId },
+    });
+    const httpRebuilt = await instance.handle(
+      request("index/rebuild", { storageRoot: root.rootPath, cacheRoot }),
+    );
+    expect(httpRebuilt.status).toBe(202);
+    const defaultRebuild = (await httpRebuilt.json()) as IndexOperation;
+    await runtime.waitForIdle();
+    await expect(runtime.indexOperation(defaultRebuild.operationId)).resolves.toMatchObject({
+      state: "ready",
+      index: { profileId: multi.profile.profileId },
+    });
+    await expect(runtime.indexStatus(root, singleTarget)).resolves.toMatchObject({
+      state: "ready",
+      profileId: single.profile.profileId,
+    });
+  } finally {
+    release();
+    await runtime.waitForIdle();
+    await Promise.all([
+      rm(cacheRoot, { recursive: true, force: true }),
+      rm(journalRoot, { recursive: true, force: true }),
+    ]);
+  }
+});
+
+test.each(
+  (["single-vector", "multi-view-vector"] as const).flatMap((method) =>
+    (["effective", "source-only", "root"] as const).map((mutation) => ({ method, mutation })),
+  ),
+)(
+  "Store query observes $mutation commits without mixing targets ($method)",
+  async ({ method, mutation }) => {
+    const cacheRoot = await mkdtemp(join(tmpdir(), "lorelum-store-freshness-"));
+    let identity = {
+      rootBinding: "store-freshness",
+      generation: 1,
+      effectiveRevision: 1,
+      manifestDigest: "1".repeat(64),
+    };
+    let practices: readonly EffectivePractice[] = [storePractice("platform.original")];
+    let mutateOnQuery = true;
+    const runtime = new ContentAddressedSemanticRuntime(
+      {
+        async readSnapshotIdentity() {
+          return identity;
+        },
+        async readEffectivePracticeSnapshot() {
+          return { identity, practices };
+        },
+      },
+      { encodingId, dimensions: 2 },
+      {
+        maxBatchSize: 8,
+        async embed(inputs) {
+          return { encodingId, vectors: inputs.map(() => [1, 0]) };
+        },
+      },
+      {
+        maxBatchSize: 8,
+        async embed(inputs) {
+          if (mutateOnQuery) {
+            mutateOnQuery = false;
+            identity = {
+              rootBinding: mutation === "root" ? "replacement-store" : identity.rootBinding,
+              generation: 2,
+              effectiveRevision: mutation === "effective" ? 2 : 1,
+              manifestDigest: "2".repeat(64),
+            };
+            if (mutation !== "source-only") practices = [storePractice("platform.current")];
+          }
+          return { encodingId, vectors: inputs.map(() => [1, 0]) };
+        },
+      },
+      {
+        beginModelPreparation() {
+          throw new Error("Unexpected model preparation");
+        },
+        async waitModelPreparation() {
+          throw new Error("Unexpected model preparation");
+        },
+      },
+    );
+    const root = { rootPath: "/isolated/store-freshness" };
+    const target = { kind: "store" as const, cacheRoot, retrievalMethod: method };
+    const policy = {
+      maxWaitMs: 0,
+      minCoveragePercent: 100,
+      ranking: method === "multi-view-vector" ? ("rrf60" as const) : ("vector" as const),
+    };
+    try {
+      await runtime.build(root, target);
+      await runtime.waitForIdle();
+      const first = await runtime.query(root, target, { text: "current guidance" }, policy);
+      if (mutation === "source-only") {
+        expect(first).toMatchObject({
+          coverage: "complete",
+          results: [{ practiceId: "platform.original" }],
+        });
+        await expect(runtime.build(root, target)).resolves.toMatchObject({ state: "ready" });
+      } else {
+        if ("results" in first) {
+          expect(first.results.map((result) => result.practiceId)).not.toContain(
+            "platform.original",
+          );
+        } else {
+          expect(first).toMatchObject({ state: "indexing" });
+        }
+        await runtime.waitForIdle();
+        await expect(
+          runtime.query(root, target, { text: "current guidance" }, policy),
+        ).resolves.toMatchObject({
+          coverage: "complete",
+          results: [{ practiceId: "platform.current" }],
+        });
+      }
+    } finally {
+      await runtime.waitForIdle();
+      await rm(cacheRoot, { recursive: true, force: true });
+    }
+  },
+);

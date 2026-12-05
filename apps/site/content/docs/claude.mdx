@@ -1,0 +1,48 @@
+---
+title: Claude Code
+description: Install and use the official Lorelum Plugin and /lorelum:lorelum Skill in Claude Code.
+icon: Plug
+---
+
+## Before you start
+
+Complete [Quickstart](./quickstart) so `lore` is on Claude Code's `PATH` and at least one Pack is installed. Plugins load in local and SSH sessions (not cloud or WSL sessions).
+
+## Install
+
+```sh
+claude plugin marketplace add lorelum/lorelum
+claude plugin install lorelum@lorelum-plugins
+```
+
+Add `--scope project` (shared with repo collaborators) or `--scope local` (this machine only) if needed. You can also install from `/plugin` inside a session or via **+ → Plugins → Add plugin** in the desktop app. Start a new session afterward.
+
+## Use Lorelum
+
+Type `/` to confirm `/lorelum:lorelum` is available, or simply ask Claude Code to use Lorelum on your task:
+
+```text
+/lorelum:lorelum How should we verify this change?
+```
+
+## Supported features
+
+- **Included:** Lorelum Skill (`/lorelum:lorelum`), CLI `get`/`query`, Main Pack Catalog, Bash (`export`) and PowerShell (`$env:`) session read recording, new-subagent read-candidate hints, and post-compact Main candidate refresh (`SessionStart(source=compact)`).
+- **Not included:** Separate Pack Catalog injection for subagents.
+- Shared session-hint behavior and command env-var prepending are documented in [Agent integration](./agent-setup#why-environment-assignments-appear-before-commands). Compare all hosts in the [capability matrix](./agent-setup#host-capabilities).
+
+## Update
+
+Run `claude plugin update lorelum@lorelum-plugins` (or click **Update now** in `/plugin`). Third-party marketplaces do not auto-update by default.
+
+## Remove
+
+Run `claude plugin uninstall lorelum@lorelum-plugins` (or remove it in `/plugin`). Installed Packs and the `lore` CLI remain untouched.
+
+## Troubleshoot
+
+1. Confirm `lorelum` is installed and enabled in `/plugin`.
+2. Verify `lore --version` in Claude Code's shell environment.
+3. Start a new local session after installing or updating.
+
+For query or model issues, see [Troubleshooting](./troubleshooting).

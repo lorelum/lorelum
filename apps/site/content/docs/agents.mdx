@@ -1,97 +1,59 @@
 ---
-title: Agent runtime reference
-description: Detailed instructions for an Agent that can execute Lorelum commands.
+title: Agent setup reference (for LLMs)
+description: Machine-friendly setup and operating instructions you can hand directly to an AI agent.
 icon: Bot
 ---
 
-This is a technical reference for an agent that can execute local commands, or for an advanced user who needs to supply those instructions directly to an agent. For normal installation and first use, start with [Agent integration](./agent-setup). The [Markdown version](./agents.md) can be supplied directly to the agent.
+> **Audience:** This page is written to be handed directly to a CLI-capable AI agent (use the raw [Markdown version](./agents.md)). Humans looking for step-by-step setup should start with [Quickstart](./quickstart) and [Agent integration](./agent-setup).
 
-## Set up the environment
+## 1. Verify or install the CLI
 
-Check `lore --version` in your command environment. If unavailable, follow [Installation](./installation), keeping the complete release directory intact.
+Check `lore --version` in the command environment you will actually use. If missing, install the recommended release for this host platform:
 
-Use the installer that matches the host where the agent runs commands. macOS on Apple Silicon and Linux x64 use the Unix installer:
+- **macOS Apple Silicon / Linux x64:**
 
-```sh
-curl -fsSL https://raw.githubusercontent.com/lorelum/lorelum/main/install.sh | sh -s -- --version 0.1.0-alpha.4
-```
+<CliInstall platform="unix" />
 
-Windows x64 uses PowerShell:
+- **Windows x64 (PowerShell only—do not run `install.sh`):**
 
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/lorelum/lorelum/main/install.ps1))) -Version 0.1.0-alpha.4
-```
+<CliInstall platform="windows" />
 
-Do not run `install.sh` or double-click the installer on Windows. Run the PowerShell command from an already-open session so errors remain visible. macOS is the priority and most thoroughly validated release target; Linux and Windows are best-effort targets. Read [Installation](./installation) before treating another environment as compatible.
+Preserve the complete extracted directory so `native/` stays beside `lore`.
 
-Inspect the installed CLI and Packs:
+## 2. Inspect and install Packs
+
+Check what is already installed first; only run `lore pack install agentic-coding` if `agentic-coding` is not installed yet (use `lore pack update agentic-coding` to update an existing copy):
 
 ```sh
-lore describe
 lore pack list --details
-```
-
-Install the requested Pack if it is missing. To start with the official engineering Pack:
-
-```sh
 lore pack install agentic-coding
 ```
 
-Follow [Agent integration](./agent-setup) for the current host. Codex, WorkBuddy, ZCode, and Cursor use their respective [official Plugins](./agent-setup); verify setup with a query about the current repository and a full Practice read.
+Browse additional Packs in the [official Knowledge Pack catalog](https://github.com/lorelum/lorelum-packs). If using a custom `--store-root`, pass the same root across `pack`, `query`, `get`, and `index`.
 
-If using a custom `--store-root`, use it consistently for install, query, get, and index operations. It chooses Pack and index data, not a different model or Backend.
+## 3. Connect the host integration
 
-## Retrieve when a judgment needs guidance
-
-Useful moments include defining scope, deciding implementation boundaries, choosing verification, recovering context, and preparing a completion claim.
-
-Describe the concrete task and moment:
+Install the official Plugin or portable Skill matching this host per [Agent integration](./agent-setup). Verify with one lookup and full read:
 
 ```sh
-lore query "I am implementing account settings. Focused component tests pass, and I am about to declare the whole feature complete."
-```
-
-Do not treat a Pack catalog as full guidance or a complete inventory of relevant knowledge. Query when it helps the decision; avoid mechanical retrieval before every command.
-
-## Read and apply
-
-Select results using their `title` and `appliesWhen`, then read the full body:
-
-```sh
+lore query "Describe a concrete task in this repository and the decision you face."
 lore get <practice-id>
 ```
 
-Use the exact `practiceId` from the query or Pack listing. Check applicability against the current code and user request. A Practice helps engineering judgment; it does not authorize new scope or replace evidence of completion.
+## 4. Operating rules
 
-Retrieve again if new facts change the decision. Describe how the relevant guidance affects the work without claiming that unrelated Practices were applied.
+- **Known exact Practice ID:** If the Pack Catalog, a read hint, or the user supplies an applicable exact ID, run `lore get <practice-id>` directly (skip `lore query` and `lore pack list --details` for that read).
+- **Unknown ID:** Run a natural-language `lore query` describing the observed situation, decision/task, and constraints, then read relevant Practices in full with `lore get <practice-id>` before applying them.
+- **Output format:** Read default text directly (`--verbose` for all fields, `--json` only for structured parsing or protocol inspection). Never parse text layout.
+- **Command syntax:** Run documented commands directly without checking `--help` first. Only when a task needs an undocumented command or flag, run the narrowest `lore <command> --help`.
+- **`resource:` links:** Resolve relative to the matching Store source's `packRoot` returned by `lore get`. Copy `assets/` to the workspace before editing; run `scripts/` only when authorized.
+- **Preparation & errors:** Never preflight status before `lore query` and never silently fall back to `--mode keyword`.
 
-### Use linked Pack resources on demand
-
-A Practice can link Pack-native material with a `resource:` target, such as `resource:references/api-compatibility.md`. Resolve it from the matching source's `packRoot` in the `get` result. Read a reference when it provides the extra detail needed for the decision; copy an asset into the task workspace before editing it; and run a script only when the current task authorizes it and the Practice explains its inputs and purpose.
-
-The link is the default task route, not a file-access allowlist. A visible SessionStart Catalog injected by a supported host Plugin gives every installed Pack its readable current `packRoot`, so you may use that root when the Pack context is already clear. For a retrieved Practice, keep multiple sources separate and use the matching `get` source root rather than silently choosing a Catalog entry. A root is a mutable current view: after a Pack mutation, retrieve `get` or `pack list` again before treating it as the current source; never derive roots from Store internals. Never assume a Pack script runs during install, validation, query, listing, get, indexing, or recovery.
-
-## Read default output and diagnose issues
-
-For normal Agent calls, use default text and read it directly. It contains the same public business data as JSON, including IDs, source, state, progress, diagnostics, and metadata; it is not a summary. Do not parse its layout as a protocol. A text failure includes `diagnostics.traceId` on stderr. If the failure blocks the authorized task or the user explicitly asks for diagnosis, read only that original trace with `lore logs --trace-id <traceId>` before any runtime preflight or reproduction, and report both verified records and `missingEvidence`. Do not rerun merely to obtain the trace or scan another trace. If that trace establishes a Lorelum bug or missing feature during a long task, finish the task or reach a safe stopping point, then ask whether to create a local draft; never create it automatically. Creating or updating an external Issue needs a separate explicit user authorization. Use `--json` only for protocol fields; scripts and CI that programmatically parse output must use it.
-
-| Result | Next action |
+| Outcome | Next step |
 | --- | --- |
-| Ready query shows Practices | Select relevant results and read them with `get`. |
-| Query shows `state: preparing`, exit `1` | Check model state, wait with `lore model load`, then retry the same query. |
-| Ready query shows an empty result list | Check installed Packs and refine the task description if useful. |
-| Index operation is accepted | Follow its visible operation ID until it is ready or failed. |
-| Command failure, exit `2` | Read its code/recovery and original `diagnostics.traceId`; if diagnosis is needed, inspect only that trace and follow [Troubleshooting](./troubleshooting). Use `--json` only for protocol-level fields. |
+| `state: preparing` (exit `1`) | Run `lore model status` / `lore model load`, then retry the same query. |
+| `state: indexing` (exit `1`) | Track the returned `operationId` with `lore index operation <id>`, then retry. |
+| Empty results (exit `0`) | Confirm relevant Packs are installed (`lore pack list --details`) or refine the query once if key context was missing. |
+| Blocking failure (exit `2`) | Inspect the original `diagnostics.traceId` with `lore logs --trace-id <id>`, then follow [Troubleshooting](./troubleshooting). |
 
-Semantic query is the default. A failed semantic query does not mean that relevant guidance is absent. Use keyword mode only for an intentional offline lookup or to isolate a semantic-runtime problem, and identify that mode explicitly.
-
-## Inspect the installed contract during diagnosis
-
-```sh
-lore describe query --json
-lore describe get --json
-lore describe pack.list --json
-lore describe index.build --json
-```
-
-Use these JSON schemas only when diagnosing a protocol or automation issue. For ordinary retrieval, keep using default text. Start from the [CLI reference](./cli) or [documentation overview](./index.md) for further guidance.
+For exact command schemas in scripts, run `lore describe <command> --json` (raw Markdown docs: [CLI reference](./cli.md) · [All commands & options](./reference/commands.md)).

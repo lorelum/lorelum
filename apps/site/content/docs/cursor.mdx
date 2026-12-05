@@ -1,58 +1,47 @@
 ---
 title: Cursor
-description: Install Lorelum in Cursor and use the /lore command in a new task.
+description: Install and use the official Lorelum Plugin and /lore command in Cursor.
 icon: Plug
 ---
 
-The Lorelum Plugin adds engineering guidance and the `/lore` command to Cursor.
-
 ## Before you start
 
-Complete [Quickstart](./quickstart). The `lore` command must be available to
-Cursor, and you need at least one installed Pack.
+Complete [Quickstart](./quickstart) so `lore` is available to Cursor and at least one Pack is installed.
 
 ## Install
 
-1. In Cursor, open **Customize**.
-2. Install **Lorelum** from `lorelum-plugins` when it is listed in the
-   marketplace, or add the Lorelum repository (`lorelum/lorelum`) or your local
-   checkout as a marketplace.
-3. Install **Lorelum** from `lorelum-plugins`.
-4. Start a new conversation.
+1. Open **Customize** in Cursor.
+2. Install **Lorelum** from the marketplace, or add `lorelum/lorelum` (or a local checkout) as a marketplace and install **Lorelum** from `lorelum-plugins`.
+3. Start a new session.
 
-To try a local copy without a marketplace, place the Plugin directory in
-`~/.cursor/plugins/local/lorelum` and reload Cursor. Use a real copy rather
-than a symlink to a checkout: Cursor only loads symlinks whose target resolves
-inside that folder.
+For a local copy without a marketplace, copy `plugins/cursor/lorelum` into `~/.cursor/plugins/local/lorelum` and reload Cursor (use a real copy rather than an external symlink).
 
 ## Use Lorelum
 
-Check that `/lore` appears in the command menu. You can run:
+Verify `/lore` appears in the command menu and run it with a task question (for a known exact Practice ID, use `lore get <practice-id>` directly):
 
 ```text
-/lore How should I verify this change?
+/lore How should we verify this change?
 ```
 
-Or ask Cursor to use Lorelum before it finalizes an important decision.
+You can also let Cursor invoke the Lorelum Skill automatically during normal tasks.
 
-Cursor injects the Installed Pack Catalog when a new conversation starts
-without waiting for it, so the Catalog may not be visible right away. The
-Lorelum Skill reuses a visible Catalog and otherwise builds one with a single
-`lore pack list --details`; you do not need to run it yourself.
+## Supported features and limits
+
+- **Included:** Lorelum Skill, `/lore` command, CLI `get`/`query`, asynchronous Main Pack Catalog, and Shell session read recording (controlled by [`agent.shellSessionInjection`](./configuration#agent-shell-session-identity)).
+- **Limits:**
+  - `sessionStart` runs asynchronously and may arrive after the first turn; if no Catalog is visible yet and guidance discovery is needed, the Skill lists installed Packs once (skipped for exact-ID reads).
+  - Cursor does not expose a context-injection entry after compaction or on `subagentStart`, so post-compact Main refresh, subagent read hints, and subagent Pack Catalogs are unavailable. Use normal `lore get`/`query` after context loss.
+- Shared session-hint behavior is documented in [Agent integration](./agent-setup#session-read-hints). Compare all hosts in the [capability matrix](./agent-setup#host-capabilities).
 
 ## Update
 
-Open **Customize**, select Lorelum, and install the offered update. A
-marketplace backed by the Lorelum repository picks up updates from the branch
-it tracks; for a local copy, replace the directory under
-`~/.cursor/plugins/local/` and reload Cursor.
+In **Customize**, select **Lorelum** and install the update (or replace `~/.cursor/plugins/local/lorelum` and reload for local copies).
 
 ## Troubleshoot
 
-If `/lore` or guidance is missing:
+1. Confirm **Lorelum** is installed and enabled in **Customize**.
+2. Verify `lore --version` in Cursor's terminal environment.
+3. Start a new session after installing or updating.
 
-1. Confirm Lorelum is installed and enabled under **Customize**.
-2. Confirm `lore --version` works in the environment used by Cursor.
-3. Start a new conversation after installing or updating.
-
-For retrieval or model problems, see [Troubleshooting](./troubleshooting).
+For query or model issues, see [Troubleshooting](./troubleshooting).

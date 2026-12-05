@@ -9,10 +9,9 @@ export const workspaceTypecheckConfigs = [
   "packages/engine/tsconfig.json",
   "packages/format/tsconfig.json",
   "packages/log/tsconfig.json",
-  "packages/mcp/tsconfig.json",
-  "packages/shared/tsconfig.json",
   "packages/ui/tsconfig.json",
   "apps/site/tsconfig.json",
+  "scripts/skill-guidance/tsconfig.json",
 ] as const;
 
 export const releaseTypecheckConfig = "scripts/release/tsconfig.json";

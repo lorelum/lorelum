@@ -1,9 +1,12 @@
+import type { QueryRanking } from "@lorelum/backend/client";
+import { VECTOR_RETRIEVAL_METHOD_IDS } from "@lorelum/engine";
 import { SeverityEnum } from "@lorelum/format";
 
 import type { JsonSchema } from "../output/protocol.js";
 
 const stringSchema: JsonSchema = { type: "string" };
 const severitySchema: JsonSchema = { enum: SeverityEnum.options };
+const retrievalMethodSchema: JsonSchema = { enum: [...VECTOR_RETRIEVAL_METHOD_IDS] };
 
 const queryHitSchema: JsonSchema = {
   type: "object",
@@ -30,6 +33,17 @@ const queryHitSchema: JsonSchema = {
 
 const resultsSchema: JsonSchema = { type: "array", items: queryHitSchema };
 
+const emptySchema: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["reason", "nextAction", "message"],
+  properties: {
+    reason: { enum: ["empty", "corpus-empty"] },
+    nextAction: { const: "finish-lookup" },
+    message: stringSchema,
+  },
+};
+
 const contextWarningSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
@@ -52,14 +66,36 @@ const contextSchema: JsonSchema = {
   },
 };
 
+function semanticResultSchema(ranking: QueryRanking): JsonSchema {
+  return {
+    type: "object",
+    additionalProperties: false,
+    required: ["mode", "retrievalMethod", "ranking", "profileId", "coverage", "results"],
+    properties: {
+      mode: { const: "semantic" },
+      ranking: { const: ranking },
+      retrievalMethod: ranking === "rrf60" ? { const: "multi-view-vector" } : retrievalMethodSchema,
+      coverage: ranking === "rrf60" ? { const: "complete" } : { enum: ["complete", "partial"] },
+      profileId: stringSchema,
+      indexedPracticeCount: { type: "integer" },
+      totalPracticeCount: { type: "integer" },
+      operationId: stringSchema,
+      results: resultsSchema,
+      empty: emptySchema,
+      context: contextSchema,
+    },
+  };
+}
+
 export const queryResultSchema: JsonSchema = {
   oneOf: [
     {
       type: "object",
       additionalProperties: false,
-      required: ["state", "preparationId", "message"],
+      required: ["state", "retrievalMethod", "preparationId", "message"],
       properties: {
         state: { const: "preparing" },
+        retrievalMethod: retrievalMethodSchema,
         preparationId: stringSchema,
         message: stringSchema,
         context: contextSchema,
@@ -68,9 +104,17 @@ export const queryResultSchema: JsonSchema = {
     {
       type: "object",
       additionalProperties: false,
-      required: ["state", "operationId", "indexedPracticeCount", "totalPracticeCount", "message"],
+      required: [
+        "state",
+        "retrievalMethod",
+        "operationId",
+        "indexedPracticeCount",
+        "totalPracticeCount",
+        "message",
+      ],
       properties: {
         state: { const: "indexing" },
+        retrievalMethod: retrievalMethodSchema,
         operationId: stringSchema,
         indexedPracticeCount: { type: "integer" },
         totalPracticeCount: { type: "integer" },
@@ -85,23 +129,11 @@ export const queryResultSchema: JsonSchema = {
       properties: {
         mode: { const: "keyword" },
         results: resultsSchema,
+        empty: emptySchema,
         context: contextSchema,
       },
     },
-    {
-      type: "object",
-      additionalProperties: false,
-      required: ["mode", "profileId", "coverage", "results"],
-      properties: {
-        mode: { const: "semantic" },
-        profileId: stringSchema,
-        coverage: { enum: ["complete", "partial"] },
-        indexedPracticeCount: { type: "integer" },
-        totalPracticeCount: { type: "integer" },
-        operationId: stringSchema,
-        results: resultsSchema,
-        context: contextSchema,
-      },
-    },
+    semanticResultSchema("rrf60"),
+    semanticResultSchema("vector"),
   ],
 };

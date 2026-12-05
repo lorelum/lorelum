@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { chinesePracticeId, type InstalledPacksFixture } from "../fixtures/installed-packs.js";
 import { runGet, runQuery } from "../support/commands.js";
+import { runProcess } from "../support/process.js";
 import {
   isRecord,
   parseSingleResponse,
@@ -53,7 +54,7 @@ export async function verifyGetAndQueryScenario(
   // the comparison; a non-locator value fails realpath outright.
   assert.equal(
     await realpath(String(source.packRoot)),
-    await realpath(join(fixture.storageRoot, "packs", "p-integration-pack", "current")),
+    await realpath(join(fixture.storageRoot, "packs", "integration-pack", "current")),
   );
 
   const keyword = await runQuery(compiledBinary, "retrieval OR", fixture.storageRoot, 3);
@@ -71,18 +72,62 @@ export async function verifyGetAndQueryScenario(
   assert.equal(keywordHit.contentDigest, queriedGetData.contentDigest);
   assert.equal(queriedGetData.contentDigest, firstData.contentDigest);
 
+  const noMatches = await runQuery(compiledBinary, "zzzxylophone", fixture.storageRoot);
+  assert.equal(noMatches.exitCode, 0);
+  const emptyData = requireSuccessData(parseSingleResponse(noMatches.stdout), "query");
+  assert.deepEqual(emptyData.results, []);
+  const explanation = emptyData.empty;
+  assert(isRecord(explanation));
+  assert.equal(explanation.reason, "empty");
+  assert.equal(explanation.nextAction, "finish-lookup");
+  assert.match(String(explanation.message), /decision, constraints, and technology context/);
+  assert.match(String(explanation.message), /at most one substantive rewrite for this lookup/);
+  assert.match(
+    String(explanation.message),
+    /already specific or the rewrite is still empty, end this lookup only/,
+  );
+  assert.match(
+    String(explanation.message),
+    /Query Lorelum normally for other topics or new decisions/,
+  );
+  assert.equal("empty" in keywordData, false);
+  await Promise.all(
+    [[], ["--verbose"]].map(async (flags) => {
+      const text = await runProcess([
+        compiledBinary,
+        "query",
+        "zzzxylophone",
+        "--mode",
+        "keyword",
+        "--store-root",
+        fixture.storageRoot,
+        ...flags,
+      ]);
+      assert.equal(text.exitCode, 0);
+      assert.equal(text.stderr, "");
+      assert(text.stdout.startsWith(String(explanation.message)));
+      assert.match(text.stdout, /results: \[\]/);
+    }),
+  );
+
+  // An empty topic must not suppress a later, independent query/get on another topic.
   const chinese = await runQuery(compiledBinary, "认证接口", fixture.storageRoot, 5);
   assert.equal(chinese.exitCode, 0);
   assert.equal(chinese.stderr, "");
   const chineseData = requireSuccessData(parseSingleResponse(chinese.stdout), "query");
   assert(Array.isArray(chineseData.results));
-  assert(
-    chineseData.results.some((value) => isRecord(value) && value.practiceId === chinesePracticeId),
+  const chineseHit = chineseData.results.find(
+    (value) => isRecord(value) && value.practiceId === chinesePracticeId,
   );
-
-  const noMatches = await runQuery(compiledBinary, "zzzxylophone", fixture.storageRoot);
-  assert.equal(noMatches.exitCode, 0);
-  assert.deepEqual(requireSuccessData(parseSingleResponse(noMatches.stdout), "query").results, []);
+  assert(isRecord(chineseHit));
+  assert.equal("empty" in chineseData, false);
+  const chineseGet = await runGet(compiledBinary, chinesePracticeId, fixture.storageRoot);
+  assert.equal(chineseGet.exitCode, 0);
+  const chineseGetData = requireSuccessData(parseSingleResponse(chineseGet.stdout), "get");
+  assert(isRecord(chineseGetData.practice));
+  assert.equal(chineseGetData.practice.id, chinesePracticeId);
+  assert.match(String(chineseGetData.practice.body), /通过现有认证接口完成页面请求/);
+  assert.equal(chineseHit.contentDigest, chineseGetData.contentDigest);
 
   const before = await runGet(
     compiledBinary,
@@ -91,15 +136,11 @@ export async function verifyGetAndQueryScenario(
     "before",
   );
   assert.equal(before.exitCode, 0);
-  assert.equal(before.stdout, first.stdout);
-  const after = await runGet(
-    compiledBinary,
-    fixture.primaryPracticeId,
-    fixture.storageRoot,
-    "after",
-  );
-  assert.equal(after.exitCode, 0);
-  assert.equal(after.stdout, first.stdout);
+  assert.equal(before.stderr, "");
+  const beforeData = requireSuccessData(parseSingleResponse(before.stdout), "get");
+  assert.deepEqual(beforeData.practice, firstData.practice);
+  assert.equal(beforeData.contentDigest, firstData.contentDigest);
+  assert.deepEqual(beforeData.sources, firstData.sources);
 
   const absent = await runGet(compiledBinary, "integration.retrieval.absent", fixture.storageRoot);
   assert.equal(absent.exitCode, 2);
@@ -108,6 +149,14 @@ export async function verifyGetAndQueryScenario(
 
   const isolatedRoot = join(workingDirectory, "isolated-store");
   await mkdir(isolatedRoot, { recursive: true });
+  const emptyStore = await runQuery(compiledBinary, "anything", isolatedRoot);
+  assert.equal(emptyStore.exitCode, 0);
+  const emptyStoreData = requireSuccessData(parseSingleResponse(emptyStore.stdout), "query");
+  assert.deepEqual(emptyStoreData.results, []);
+  assert(isRecord(emptyStoreData.empty));
+  assert.equal(emptyStoreData.empty.reason, "corpus-empty");
+  assert.equal(emptyStoreData.empty.nextAction, "finish-lookup");
+  assert.doesNotMatch(String(emptyStoreData.empty.message), /try at most one/);
   const isolated = await runGet(compiledBinary, fixture.primaryPracticeId, isolatedRoot);
   assert.equal(isolated.exitCode, 2);
   requireFailureCode(parseSingleResponse(isolated.stdout), "get", "practice.not-found");

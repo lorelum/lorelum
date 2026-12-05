@@ -1,82 +1,33 @@
 ---
 title: Pack 命令
-description: 安装、浏览、更新、移除和校验 Pack。
+description: 安装、列出、检查更新、升级、移除、迁移与校验 Pack 的命令参考。
 ---
 
-## 安装
+所有 `pack` 命令均作用于所选 Store（`--store-root <path>` 或默认 Store）。日常流程与 Registry 配置见[安装与管理 Pack](../packs)。
 
-```sh
-lore pack install agentic-coding
-```
+## 命令速查
 
-全局 `--store-root <path>` 选择 LocalStore，`--log-level <level>` 控制 stderr 日志；`--registry <source>` 与 `--path <directory>` 仅用于 install 和 update，并选择互斥的 source route。
+| 命令 | 行为 |
+| --- | --- |
+| `lore pack install <name>[@version] [--registry <source>]` | 按 `--registry` → 默认源 → `official` 安装最高稳定版（或精确版本/预发布版），并触发索引同步（`indexSync`: `ready` \| `pending` \| `failed`）。 |
+| `lore pack install --path <dir>` | 从本地 Pack 目录安装一次性快照（无需 Git 或 Registry，不保存目录路径）。 |
+| `lore pack list` | 列出当前 Store 已安装的 Pack 名称与版本。 |
+| `lore pack list --details` | 离线显示 Pack 描述、`appliesTo` 与已记录的 `updateSource`。 |
+| `lore pack list <name>` | 显示指定 Pack 当前的 `packRoot` 与 Practice 摘要（`id`、`title`、`applies_when`）。 |
+| `lore pack outdated [names...] [--registry <source>]` | 只读对照 Registry 检查版本状态（`available`、`current`、`manual`、`failed`；传 `--registry` 时至少需指定一个包名；远端源会拉取描述文件）。 |
+| `lore pack update` | 将所有已安装的 Registry Pack 升级到最新稳定版（自动跳过 `--path` 快照）。 |
+| `lore pack update <specifier>... [--registry <source>]` | 更新指定 Pack（单个未锁版本 `<name>` 会选择该源最高稳定版，已装更高版时可能降级；批量未锁版本目标仅升不降；`name@version` 精确切版）。 |
+| `lore pack update --path <dir>` | 从本地目录快照更新同名已安装 Pack。 |
+| `lore pack update -i` | 终端交互选择更新（输入编号如 `1,3`、`all` 或直接回车取消；不可与包名、`--registry`、`--path`、`--json` 混用）。 |
+| `lore pack remove <name>` | 从所选 Store 移除指定 Pack。 |
+| `lore pack migrate --json` | 离线将 v1 Store（`packs/p-<name>/current`）迁移到 v2（`packs/<name>/current`），返回 `{ layoutVersion: 2, migrated: N }`。 |
+| `lore validate <dir>` | 校验 Pack schema、本地化与 `resource:` 链接（不执行脚本）。 |
 
-指定版本可固定发行内容。省略版本时，使用选中 Registry 的最新版本。不传 `--registry` 时，Lorelum
-使用保存的 default Registry；没有 default 时使用内置 `official`。`--registry` 可以接已保存 alias，
-也可以接一次性的受支持 Git locator。catalog 命令、transport 和“不回退”行为见[安装与管理 Pack](../packs)。
+## 输出与脚本注意事项
 
-```sh
-lore pack install team-pack --registry team
-lore pack update team-pack@0.2.0 --registry https://gitlab.com/acme/team-packs.git
-```
+- **来源元数据**：Registry 安装记录 `registry` 与 `source: { type: "git" | "local-git", ref, commit }`；目录安装仅记录 `source: { type: "directory" }`，不暴露本地路径。
+- **可变 `packRoot`**：`packRoot` 指向当前视图，更新或移除后可能变动或失效；变更后请重新通过 `lore get` 或 `lore pack list <name>` 获取，不要自行拼路径。
+- **批次结构与退出码**：单包或 `--path` 更新返回 `data.pack.version`；`outdated` 返回 `data.items`（逐项状态：`available`、`current`、`manual`、`failed`）；全量或多包更新返回 `data.items`（逐项状态：`updated`、`unchanged`、`skipped`、`failed`、`not-attempted`）。全部成功/正常跳过退出 `0`，存在失败或未尝试项退出 `1`，调用或起始 Store 失败退出 `2`。
+- **常见错误**：`pack.update-required`（同名已装不同内容，请改用 `pack update`）、`source.unavailable`（目录不可读）、`pack.invalid`（校验未通过）、`registry.unavailable`（所选 Registry 不可达，不会静默切回其他源）。
 
-如果要从一次性的本地 Pack 目录读取，则不要传 Pack positional，改用 `--path`：
-
-```sh
-lore pack install --path ./packs/team-pack
-lore pack update --path ../team-pack
-```
-
-目录路径相对于命令执行时的 cwd 解析，必须是可读取的 Pack root；它不要求 Git 或
-`.lorelum/registry.yaml`，不会保存、watch，也不会写入 Store provenance。`--path` 不能与 Pack
-specifier 或 `--registry` 混用。
-
-重复安装相同内容是安全的。如果同名 Pack 已安装不同内容，会返回 `pack.update-required`，请改用 `pack update`。
-
-安装也会启动 Pack 所需的 semantic index 工作。结果还会返回可直接读取的公开 `packRoot`，路径为 `packs/p-<pack-name>/current`；`indexSync` 为 `ready`、`pending` 或 `failed`，index 失败不会撤销 Pack 安装。Registry、source、Pack 校验、Store 与 `pack.update-required` 错误退出 `2`，恢复步骤见[故障排查](../troubleshooting)。
-
-Registry source 的结果包含 `registry` 和 `source: { type: "git" | "local-git", ref, commit }`；
-目录 source 的结果包含 `source: { type: "directory" }`，不包含 Registry、Git ref/commit 或输入
-路径。`pack install --path` 与其他 install 一样有 `indexSync`；`pack update --path` 保持现有
-update 结果，不会启动 index synchronization。
-
-本地目录无法打开时返回 `source.unavailable`；目录可打开但 Pack 解码或校验失败时返回
-`pack.invalid`。这些错误不会泄露 source path，也不会替换已安装 Pack。选中的 Registry 不可用时
-同样会直接失败，不会尝试其他保存 source，也不会静默切回 `official`。
-
-## 浏览
-
-```sh
-lore pack list
-lore pack list --details
-lore pack list agentic-coding
-```
-
-第一条列出已安装 Pack，并在每个 Pack 上返回当前本机 `packRoot`；`--details` 加上发现所需的元数据，也会返回 Pack locator。指定 Pack 名则列出其中的 Practice，并在 `pack` object 上返回 `packRoot`。把结果中的 ID 传给 [get](./get)。Practice 摘要刻意不重复每条 Practice 或资源路径。
-
-`packRoot` 适合调用方已经明确选择一个 Pack 后进行浏览或维护；它不会进入 query 结果，但 Codex 和 ZCode Plugin 注入的 Pack Catalog 会为每个已安装 Pack 提供它。Catalog 仍不会自动加载或枚举 Pack 资源。它是可变的 `current` view，不是 artifact digest 路径：发生 mutation 后，相同路径可能解析到新 bytes，或在 Pack 移除后消失。重新运行 `pack list` 或 `get` 后再将它视为当前 root，不能从 Pack 名或 Store 布局推导路径。详见 [Pack 格式](./pack-format)。
-
-## 更新和移除
-
-```sh
-lore pack update <pack-name>@<version>
-lore pack remove <pack-name>
-```
-
-每次更新一个 Pack。两条命令在 Pack 未安装时返回 `pack.not-installed`。
-
-## Validate a Pack
-
-```sh
-lore validate /path/to/pack
-```
-
-校验检查 Pack 并报告本地化状态，也会报告非法资源目录和 `resource:` target，但不会执行 Pack script。适合[创建 Pack](../create-pack)时使用；完整资源边界见 [Pack 格式](./pack-format)。退出码为 `0`、`1` 或 `2`；具体诊断与命令错误的区别见结果和 `lore describe validate`。
-
-## 选择 Store
-
-```sh
-lore --store-root /path/to/store pack install agentic-coding
-```
-
-所有 Pack 操作都使用选中的 Store。完整命令 schema 与错误见 `lore describe`。
+运行 `lore pack --help` 或 `lore pack <subcommand> --help` 查看本机参数，完整自动同步速查见[全部命令与参数速查](./commands)，精确机读 schema 请运行 `lore describe pack.install --json`（或对应子命令）。

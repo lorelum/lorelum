@@ -56,7 +56,7 @@ test("discovers the supported Pack lifecycle and catalog commands", () => {
     errorCodes: readonly string[];
   };
   expect(update.name).toBe("pack.update");
-  expect(update.usage).toBe("pack update [pack[@version]]");
+  expect(update.usage).toBe("pack update [pack[@version]...]");
   expect(update.options.map((option) => option.name)).toEqual([
     "-h, --help",
     "--json",
@@ -65,8 +65,15 @@ test("discovers the supported Pack lifecycle and catalog commands", () => {
     "--store-root <path>",
     "--registry <source>",
     "--path <directory>",
+    "-i, --interactive",
   ]);
   expect(update.errorCodes).toContain("pack.not-installed");
+  expect(update).toMatchObject({ exitCodes: [0, 1, 2] });
+  expect(describeCommand("pack.outdated")).toMatchObject({
+    usage: "pack outdated [pack...]",
+    positionals: [{ name: "pack", required: false, variadic: true }],
+    exitCodes: [0, 1, 2],
+  });
 
   const remove = describeCommand("pack.remove") as {
     name: string;
@@ -100,6 +107,7 @@ test("discovers the supported Pack lifecycle and catalog commands", () => {
     "--log-level <level>",
     "--store-root <path>",
     "--details",
+    "--verbose",
   ]);
   expect(list.errorCodes).toContain("pack.not-installed");
 });
@@ -248,7 +256,8 @@ test("rejects registry definitions that would make parser metadata ambiguous", (
 });
 
 test("describes registered commands from a single registry", () => {
-  expect(describeCommand()).toMatchObject({
+  const rootDescription = describeCommand();
+  expect(rootDescription).toMatchObject({
     name: "lore",
     options: [
       { behavior: "help", name: "-h, --help", scope: "global" },
@@ -260,7 +269,15 @@ test("describes registered commands from a single registry", () => {
         response: {
           command: "version",
           resultSchema: {
-            required: ["protocolVersion", "toolVersion"],
+            required: [
+              "protocolVersion",
+              "backendProtocolVersion",
+              "toolVersion",
+              "buildIdentity",
+              "revision",
+              "dirty",
+              "buildKind",
+            ],
             type: "object",
           },
         },
@@ -307,11 +324,15 @@ test("describes registered commands from a single registry", () => {
               "describe",
               "pack.install",
               "pack.update",
+              "pack.outdated",
+              "pack.migrate",
               "update",
               "registry.add",
               "registry.list",
               "registry.remove",
               "registry.set-default",
+              "registry.packs",
+              "reminder.dismiss",
               "pack.remove",
               "get",
               "init",
@@ -346,7 +367,12 @@ test("describes registered commands from a single registry", () => {
         name: "pack.install",
         positionals: [{ name: "pack[@version]", required: false }],
       },
-      { name: "pack.update", positionals: [{ name: "pack[@version]", required: false }] },
+      {
+        name: "pack.update",
+        positionals: [{ name: "pack[@version]", required: false, variadic: true }],
+      },
+      { name: "pack.outdated", positionals: [{ name: "pack", required: false, variadic: true }] },
+      { name: "pack.migrate", positionals: [] },
       { name: "update", positionals: [] },
       {
         name: "registry.add",
@@ -361,6 +387,8 @@ test("describes registered commands from a single registry", () => {
         name: "registry.set-default",
         positionals: [{ name: "alias|official", required: true }],
       },
+      { name: "registry.packs", positionals: [{ name: "source", required: false }] },
+      { name: "reminder.dismiss", positionals: [{ name: "id", required: true }] },
       { name: "pack.remove", positionals: [{ name: "pack", required: true }] },
       { name: "get", positionals: [{ name: "practice-id", required: true }] },
       { name: "init", positionals: [] },
@@ -413,6 +441,13 @@ test("describes registered commands from a single registry", () => {
     "--registry <source>",
     "--path <directory>",
   ]);
+  const versionResponse = (
+    rootDescription as {
+      options: readonly { behavior?: string; response?: Record<string, unknown> }[];
+    }
+  ).options.find((option) => option.behavior === "version")?.response;
+  expect(versionResponse).toBeDefined();
+  expect(versionResponse).not.toHaveProperty("data");
 });
 
 test("registers every command definition with an executable handler", () => {
@@ -445,11 +480,15 @@ test("derives parser options and describe metadata from registered commands", as
           "describe",
           "pack.install",
           "pack.update",
+          "pack.outdated",
+          "pack.migrate",
           "update",
           "registry.add",
           "registry.list",
           "registry.remove",
           "registry.set-default",
+          "registry.packs",
+          "reminder.dismiss",
           "pack.remove",
           "get",
           "init",
@@ -717,4 +756,53 @@ test("registers parent and nested commands from dotted command names", async () 
     command: "describe",
     data: { name: "config.path", usage: "config path" },
   });
+});
+
+test("reuses already-validated registry snapshots in O(1) without trusting unvalidated frozen arrays", () => {
+  expect(snapshotCommandDefinitions(commandRegistry)).toBe(commandRegistry);
+
+  const customSnapshot = snapshotCommandDefinitions([...commandRegistry, futureCommand]);
+  expect(snapshotCommandDefinitions(customSnapshot)).toBe(customSnapshot);
+
+  const externallyFrozenInvalid = Object.freeze([
+    Object.freeze({
+      ...futureCommand,
+      name: "Invalid Name",
+    }),
+  ]);
+  expect(() => snapshotCommandDefinitions(externallyFrozenInvalid)).toThrow(
+    'Command name "Invalid Name" must be a dotted kebab-case id.',
+  );
+});
+
+test("keeps Help metadata out of describe JSON and declares Store-root Help targets on commands", () => {
+  const queryDescription = describeCommand("query") as Record<string, unknown>;
+  expect(queryDescription.help).toBeUndefined();
+  expect(queryDescription.usesStoreRoot).toBeUndefined();
+  const options = queryDescription.options as Array<Record<string, unknown>>;
+  for (const option of options) {
+    expect(option.helpHint).toBeUndefined();
+  }
+
+  const storeCommands = new Set(
+    commandRegistry
+      .filter((definition) => definition.usesStoreRoot === true)
+      .map((definition) => definition.name),
+  );
+  expect(storeCommands).toEqual(
+    new Set([
+      "pack.install",
+      "pack.list",
+      "pack.outdated",
+      "pack.update",
+      "pack.remove",
+      "pack.migrate",
+      "query",
+      "get",
+      "index.status",
+      "index.build",
+      "index.rebuild",
+      "context.status",
+    ]),
+  );
 });

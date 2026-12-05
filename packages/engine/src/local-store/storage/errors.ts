@@ -18,8 +18,9 @@ export class ArtifactIntegrityError extends LocalStoreStorageError {
   constructor(
     readonly artifactPath: string,
     message: string,
+    cause?: unknown,
   ) {
-    super("Artifact is invalid: " + message);
+    super("Artifact is invalid: " + message, cause);
     this.name = "ArtifactIntegrityError";
   }
 }
@@ -66,8 +67,8 @@ export class StoreBusyError extends Error {
 
 /** The store cannot be queried until `lore reindex` re-derives its state. */
 export class StoreRecoveryRequiredError extends Error {
-  constructor(message = "LocalStore recovery is required; run lore reindex") {
-    super(message);
+  constructor(message = "LocalStore recovery is required; run lore reindex", cause?: unknown) {
+    super(message, cause === undefined ? undefined : { cause });
     this.name = "StoreRecoveryRequiredError";
   }
 }

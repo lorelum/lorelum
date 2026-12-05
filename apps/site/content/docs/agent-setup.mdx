@@ -1,75 +1,81 @@
 ---
 title: Agent integration
-description: Add Lorelum to your coding agent, then use it in a new task.
+description: Connect Lorelum to your coding agent and compare host capabilities.
 icon: Bot
 ---
 
-Lorelum helps your coding agent find relevant engineering guidance while it
-works. Complete [Quickstart](./quickstart) first so the `lore` command and at
-least one Pack are available to the agent.
+Complete [Quickstart](./quickstart) first so `lore` is on your agent's `PATH` and at least one Pack is installed.
 
 ## Choose your agent
 
-| Agent | Recommended setup |
+| Agent | Setup |
 | --- | --- |
-| Codex | Install the [Lorelum Plugin](./codex). |
-| WorkBuddy | Install the [Lorelum Plugin](./workbuddy). |
-| ZCode | Install the [Lorelum Plugin](./zcode). |
-| Claude Code | Add the Lorelum Skill to the project or your personal Skills folder. |
-| Cursor | Install the [Lorelum Plugin](./cursor). |
-| Another command-capable agent | Use its supported Skill mechanism or project instructions. |
+| Codex | [Codex Plugin](./codex) |
+| Oh-My-Pi | [Oh-My-Pi Plugin](./omp) (CLI: `omp`; for todo reminders, [check CLI version](#cli-for-oh-my-pi-todo-reminders)) |
+| Antigravity | [Antigravity Plugin](./agy) (CLI: `agy`) |
+| Claude Code | [Claude Code Plugin](./claude) |
+| Cursor | [Cursor Plugin](./cursor) |
+| WorkBuddy | [WorkBuddy Plugin](./workbuddy) |
+| ZCode | [ZCode Plugin](./zcode) |
+| Any other CLI-capable agent | Install the generic Skill (`skills/lorelum/`) or copy its retrieval rules into your project instructions |
 
-## Add the Skill
+## Host capabilities
 
-For Claude Code, add the Skill to this project:
+Every official Plugin uses the same Lorelum Skill alongside your installed `lore` CLI (`lore query` and `lore get`). Lifecycle automation varies by what each host exposes:
 
-```sh
-mkdir -p .claude/skills/lorelum
-curl -fsSL https://raw.githubusercontent.com/lorelum/lorelum/main/skills/lorelum/SKILL.md \
-  -o .claude/skills/lorelum/SKILL.md
-```
+**Legend:** ✓ supported · △ partial or opt-in · ✗ not exposed by host.
 
-For personal Claude Code use, put the same file in
-`~/.claude/skills/lorelum/SKILL.md`.
+<div className="[&_table]:min-w-3xl [&_th:first-child]:w-64 [&_td:first-child]:min-w-64">
 
-For Cursor, install the [Lorelum Plugin](./cursor) instead of a file-based
-Skill.
+| Feature | [Codex](./codex) | [Oh-My-Pi](./omp) | [Antigravity](./agy) | [Claude Code](./claude) | [Cursor](./cursor) | [WorkBuddy](./workbuddy) | [ZCode](./zcode) |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| Skill and CLI `get` / `query` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Main Pack Catalog injection | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ |
+| Session read recording | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Subagent read-candidate hints | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Subagent Pack Catalog (opt-in) | ✗ | △ | △ | ✗ | ✗ | ✗ | ✗ |
+| Refresh Main read candidates after compact | ✓ | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
 
-## Other agents
+</div>
 
-Agents that can execute commands can use the same CLI. Install the Skill through the host's supported mechanism. If the host uses project instructions instead, include the Skill's retrieval instructions there.
-
-The essential behavior is to describe the task and current decision with `lore query`, read relevant results with `lore get`, and apply the guidance within its stated conditions. The Agent reads default text directly; it does not parse its layout. When a retrieved Practice contains a `resource:` link, the installed Skill explains how to resolve it from the displayed mutable current `packRoot`, read references on demand, copy assets before editing, and explicitly run a script only under task authorization. Use `--json` only to diagnose an unexpected result or inspect protocol details. See [Agent instructions](./agents) for the full execution contract.
-
-## First use
-
-Start a new task and tell your agent:
-
-```text
-Use Lorelum to find engineering guidance for this task before you finalize the plan.
-```
-
-The agent should use the installed guidance when it can help with a design,
-implementation, verification, or recovery decision.
+- **Cursor Catalog (`△`):** Cursor runs `sessionStart` asynchronously, so the first turn may not see the Catalog yet; when absent and guidance discovery is needed, the Skill lists installed Packs once (skipped for known exact-ID reads).
+- **Subagent Pack Catalog (`△`):** In Oh-My-Pi and Antigravity, subagents receive originating-Main read hints by default and no Pack Catalog. Set `agent.subagentPackCatalog: true` in [Configuration](./configuration#subagent-pack-catalog) to also inject Pack routing metadata.
+- **Oh-My-Pi todo reminders:** In Oh-My-Pi, mark deferred lookups on a todo step as `[query: specific question]` or `[get: exact.practice.id]`, run them as a standalone Bash command with `--todo P1`, or cancel with `lore reminder dismiss P2`.
 
 ## Session read hints
 
-Lorelum can keep a short list of Practices read during an agent conversation. A successful `lore get` reports a candidate only when the local Backend is already running and the host integration can associate the read with a session. A host may pass its session identity to the command or use a supported activity-window fallback. The Backend keeps the list under `~/.lorelum/sessions/<host>/<session-id>/practice-reads.jsonl`; it survives a Backend restart or deletion of the original worktree. A failed or unassociated read is simply not added, and the result of `get` does not change.
+When the local Backend is running and the host supplies session identity, successful `lore get` calls record compact read metadata under `~/.lorelum/sessions/<host>/<session-id>/practice-reads.jsonl`.
 
-An integration with a subagent-start Hook can pass those candidates to a new subagent as IDs, titles, and applicability hints. The subagent decides whether to run `lore get` itself; no Practice body is injected automatically. The list may be incomplete and says only that a Practice was read, not that the parent adopted it. It is not a task log or an access-control record. This belongs to the shared Agent integration layer; each host Plugin defines which Hooks it supports.
+- Supported hosts pass those candidates (ID, title, `appliesWhen`) to new subagents and/or back to Main after context compaction.
+- Candidates are lightweight hints, not full Practice bodies or proof of adoption—the agent still runs `lore get <practice-id>` when a candidate applies.
+- Missing hints or a stopped Backend never block tasks or change `lore get` results.
+- Which shell commands carry session identity is controlled by [`agent.shellSessionInjection`](./configuration#agent-shell-session-identity) (default `lore-only`).
 
-For hosts that can pass session identity to shell commands, the shared [Agent setting](./configuration#agent-shell-session-identity) controls which commands receive it. See each host's guide for its Hook behavior.
+### Why environment assignments appear before commands
 
-## If it does not work
+Across hosts with shell session recording (Codex, Oh-My-Pi, Antigravity, Claude Code, Cursor, WorkBuddy, and ZCode), when a shell command matches [`agent.shellSessionInjection`](./configuration#agent-shell-session-identity) (default `lore-only`), the Plugin's pre-tool Hook prepends `LORELUM_HOST_KEY=<host>` and `LORELUM_HOST_SESSION_ID=<session-id>` (using POSIX `export` on macOS/Linux/Git Bash, `$env:` on supported Windows PowerShell shells, or `agent.omp.shell` for Oh-My-Pi external shells).
 
-1. Check that `lore --version` works in the environment used by the agent.
-2. Check that the Skill or Plugin is installed and enabled.
-3. Start a new task after installing or updating a Plugin.
-4. Use [Troubleshooting](./troubleshooting) if Lorelum starts but cannot
-   retrieve guidance.
+- These are session correlation markers—**not credentials**—used only to map successful `lore get` calls to your conversation.
+- The rewrite never bypasses or alters your host's normal approval prompts or sandbox rules (hosts such as Antigravity also display a one-line transparency notice when rewriting a command).
+- Disabling the pre-tool Hook stops session read recording while leaving `lore get`, `lore query`, and the Pack Catalog working (in Oh-My-Pi, the pre-tool handler also prepares `--todo` lookup reminders and `lore reminder dismiss`).
 
-## Update
+## Other agents
 
-For a file-based Skill, replace `SKILL.md` with the latest version. For Codex,
-WorkBuddy, ZCode, and Cursor, update the Plugin in the host application; their
-installation pages explain the exact steps.
+For any command-capable agent without a dedicated Plugin, install the portable Skill (`skills/lorelum/SKILL.md` + `references/semantic-query-recovery.md`) or hand the agent [Agent setup reference (for LLMs)](./agents).
+
+## First use
+
+Start a new session after installing a Plugin and try a real task:
+
+```text
+Use Lorelum to check relevant Practices before we design or review this change.
+```
+
+## Update & quick checks
+
+- **Update:** Update Plugins through your host's plugin manager (see each host guide); for a file-based Skill, replace `SKILL.md` and `references/semantic-query-recovery.md`.
+- **Not working?** Check that (1) `lore --version` works in the agent's shell, (2) the Plugin/Skill is enabled, and (3) you started a new session after installing or updating. For query or model errors, see [Troubleshooting](./troubleshooting).
+
+### CLI for Oh-My-Pi todo reminders
+
+Oh-My-Pi todo reminders require a CLI release newer than `0.1.0-alpha.7` that includes `--todo` and `lore reminder dismiss` (ordinary `lore query`/`get` still work on older builds). If your CLI is an official installer-managed default install, run `lore update --channel prerelease` and `lore update --channel prerelease --apply` (otherwise download and reinstall the matching archive from [GitHub Releases](https://github.com/lorelum/lorelum/releases)), then restart Oh-My-Pi.

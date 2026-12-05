@@ -1,46 +1,43 @@
 ---
 title: ZCode
-description: Install Lorelum in ZCode and use the /lore command in a new task.
+description: Install and use the official Lorelum Plugin and /lore command in ZCode.
 icon: Plug
 ---
 
-The Lorelum Plugin adds engineering guidance and the `/lore` command to ZCode.
-
 ## Before you start
 
-Complete [Quickstart](./quickstart). The `lore` command must be available to
-ZCode, and you need at least one installed Pack.
+Complete [Quickstart](./quickstart) so `lore` is available to ZCode and at least one Pack is installed.
 
 ## Install
 
-1. In ZCode, open **Settings → Plugin Management → Discover**.
-2. Select **+** and add the Lorelum repository (`lorelum/lorelum`) or your
-   local checkout as a marketplace.
-3. Install **Lorelum** from `lorelum-plugins`.
-4. Start a new session.
+1. Open **Settings → Plugin Management → Discover** in ZCode.
+2. Click **+** and add `lorelum/lorelum` (or a local checkout) as a marketplace.
+3. Install **Lorelum** from `lorelum-plugins`, then start a new session.
 
 ## Use Lorelum
 
-Check that `/lore` appears in the command menu. You can run:
+Verify `/lore` appears in the command menu and run it with a task question (for a known exact Practice ID, use `lore get <practice-id>` directly):
 
 ```text
-/lore How should I verify this change?
+/lore How should we verify this change?
 ```
 
-Or ask ZCode to use Lorelum before it finalizes an important decision.
+You can also let ZCode invoke the Lorelum Skill automatically during normal tasks.
+
+## Supported features and limits
+
+- **Included:** Lorelum Skill, `/lore` command, CLI `get`/`query`, startup/resume Main Pack Catalog, and Bash session read recording (using POSIX `export` for ZCode's POSIX/Git Bash tool).
+- **Limits:** ZCode does not expose a post-compact context hook or a subagent-start hook, so post-compact Main refresh, subagent read hints, and subagent Pack Catalogs are unavailable. Use normal `lore get`/`query` after context loss.
+- Shared session-hint behavior and command env-var prepending are documented in [Agent integration](./agent-setup#why-environment-assignments-appear-before-commands). Compare all hosts in the [capability matrix](./agent-setup#host-capabilities).
 
 ## Update
 
-Open **Settings → Plugin Management**, select Lorelum, and install the offered
-update. For a local checkout, uninstall and reinstall it from Discover after
-you change Plugin files.
+Select **Lorelum** in **Settings → Plugin Management** and install available updates, then start a new session.
 
 ## Troubleshoot
 
-If `/lore` or guidance is missing:
-
-1. Confirm Lorelum is installed and enabled in Plugin Management.
-2. Confirm `lore --version` works in the environment used by ZCode.
+1. Confirm **Lorelum** is installed and enabled in Plugin Management.
+2. Verify `lore --version` in ZCode's environment.
 3. Start a new session after installing or updating.
 
-For retrieval or model problems, see [Troubleshooting](./troubleshooting).
+For query or model issues, see [Troubleshooting](./troubleshooting).

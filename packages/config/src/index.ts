@@ -1,4 +1,19 @@
-export { loadConfig, ConfigError, MAX_CONFIG_BYTES, type LoadConfigOptions } from "./document/load";
+export {
+  loadConfig,
+  MAX_CONFIG_BYTES,
+  type ConfigDocument,
+  type ConfigReader,
+  type LoadConfigOptions,
+} from "./document/load";
+export {
+  ConfigError,
+  configValueType,
+  formatConfigFailure,
+  type ConfigFailure,
+  type ConfigRule,
+  type ConfigSource,
+} from "./failure";
+export { resolveConfigWithFallback, type ConfigResolution } from "./fallback";
 export { initializeConfig, type InitializeConfigResult } from "./document/initialize";
 export {
   defaultFeedbackDirectory,
@@ -9,8 +24,11 @@ export {
 export {
   DEFAULT_LOGGING_SETTINGS,
   loadLoggingSettings,
+  resolveLoggingSettings,
   loggingLevels,
   type LoggingLevel,
+  type LoggingResolution,
+  type ResolveLoggingSettingsOptions,
   type LoggingSettings,
 } from "./logging";
 export {
@@ -18,6 +36,8 @@ export {
   readRegistryCatalog,
   removeRegistryCatalogSource,
   setRegistryCatalogDefault,
+  validateAlias as validateRegistryAlias,
+  validateRemoteLocator,
   RegistryCatalogBusyError,
   RegistryCatalogConflictError,
   RegistryCatalogError,

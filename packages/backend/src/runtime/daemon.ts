@@ -1,9 +1,9 @@
-import { prepareModel } from "../models/prepare";
+import { prepareEmbeddingResources } from "./embedding-resources";
 import { createEmbeddingService } from "../modules/embedding/service";
 import { createEmbeddingProcess } from "./embedding-process";
 import { consumeDaemonLaunch, resolveBackendSettings, resolveEmbeddingConfig } from "../config";
-import { createEmbeddingProfile, createLocalStore, createQueryService } from "@lorelum/engine";
-import { defaultLogDirectory, loadLoggingSettings } from "@lorelum/config";
+import { createLocalStore, createQueryService } from "@lorelum/engine";
+import { defaultLogDirectory, resolveLoggingSettings } from "@lorelum/config";
 import { SinkLogEmitter, TraceDetailLogEmitter } from "@lorelum/log";
 import { join } from "node:path";
 import { BACKEND_HOST, MAX_BODY_BYTES } from "../protocol/constants";
@@ -19,11 +19,18 @@ import {
 import { ContentAddressedSemanticRuntime } from "../modules/query/content-addressed-semantic-runtime";
 import { SemanticOperationJournal } from "../modules/query/project-operation-journal";
 import { isSameProcess } from "./process-identity";
-import { removeActivityRecord, setRuntimeActivity, withActivityLock } from "./activity-state";
+import {
+  assessRuntimeActivityV4,
+  readActivityRecord,
+  removeActivityRecord,
+  setRuntimeActivity,
+  withActivityLock,
+} from "./activity-state";
 import { readRecord, removeRecord, writeRecord } from "./runtime-state";
 import { createPrivateJsonlSink, type PrivateJsonlSink } from "./private-jsonl-sink";
+import type { BuildInfo } from "../protocol/build-provenance";
 
-export async function runBackendDaemon(options: { readonly buildIdentity: string }): Promise<void> {
+export async function runBackendDaemon(options: { readonly build: BuildInfo }): Promise<void> {
   const { runtimeDirectory: directory, instanceId, port, logDirectory } = consumeDaemonLaunch();
   // Bounded stdin launch grant ensures a dead starter cannot leave an unpublished daemon.
   const grant = await readGrant();
@@ -33,7 +40,7 @@ export async function runBackendDaemon(options: { readonly buildIdentity: string
     grant !== instanceId ||
     record.instanceId !== instanceId ||
     record.pid !== process.pid ||
-    record.buildIdentity !== options.buildIdentity ||
+    record.buildIdentity !== options.build.buildIdentity ||
     !(await isSameProcess(record))
   )
     throw new BackendError("backend.unauthorized");
@@ -41,14 +48,32 @@ export async function runBackendDaemon(options: { readonly buildIdentity: string
   // This is a startup security boundary. An unsafe target remains a backend
   // state failure; only I/O after a successful preflight degrades to a
   // disabled diagnostic sink.
-  const loggingLevel = await loadLoggingSettings()
-    .then((logging) => logging.level)
-    .catch(() => "info" as const);
+  const logging = await resolveLoggingSettings();
   const diagnosticSink = await createPrivateJsonlSink({
     directory: join(logDirectory ?? defaultLogDirectory(), "backend"),
     fileName: "current.jsonl",
   });
-  const diagnostics = new TraceDetailLogEmitter(loggingLevel, new SinkLogEmitter(diagnosticSink));
+  const diagnostics = new TraceDetailLogEmitter(
+    logging.effectiveLevel,
+    new SinkLogEmitter(diagnosticSink),
+  );
+  if (logging.kind === "fallback") {
+    diagnostics.emit({
+      time: new Date().toISOString(),
+      level: "warn",
+      component: "backend",
+      event: "logging.level-fallback",
+      context: {
+        instanceId,
+        cause: logging.cause.kind,
+        ...(logging.cause.kind === "config" && logging.cause.error.failure !== undefined
+          ? { failure: logging.cause.error.failure }
+          : {}),
+        fallbackLevel: logging.fallbackLevel,
+        effectiveLevel: logging.effectiveLevel,
+      },
+    });
+  }
   const updateActivity = async (
     kind: "daemon-startup" | "model-preparation" | "index-operation",
     active: boolean,
@@ -63,10 +88,13 @@ export async function runBackendDaemon(options: { readonly buildIdentity: string
     diagnostics,
     onPreparationActivityChange: (active) => updateActivity("model-preparation", active),
     threads: embeddingConfig.threads,
-    prepareModel: (signal, progress) => prepareModel(embeddingConfig, signal, progress),
-    createRuntime: (modelPath, preparationId) =>
+    prepareModel: (signal, progress, preparationDiagnostics) =>
+      prepareEmbeddingResources(embeddingConfig, signal, progress, {
+        diagnostics: preparationDiagnostics,
+      }),
+    createRuntime: (prepared, preparationId) =>
       createEmbeddingProcess(
-        { modelPath, threads: embeddingConfig.threads },
+        { ...prepared!, threads: embeddingConfig.threads },
         async (modelProcess) => {
           const current = await readRecord(directory);
           if (!current || current.instanceId !== instanceId)
@@ -83,6 +111,7 @@ export async function runBackendDaemon(options: { readonly buildIdentity: string
   });
   let ready = false;
   const backend = createBackendService({
+    build: options.build,
     identity: {
       instanceId: record.instanceId,
       buildIdentity: record.buildIdentity,
@@ -91,20 +120,32 @@ export async function runBackendDaemon(options: { readonly buildIdentity: string
     secret: record.secret,
     isReady: () => ready,
     modelState: () => embedding.status().state,
+    onTryBeginIdleStop: () =>
+      withActivityLock(directory, settings.requestTimeoutMs, async () => {
+        const activity = await readActivityRecord(directory).catch(() => undefined);
+        const assessment = assessRuntimeActivityV4(activity, instanceId);
+        if (assessment.state === "idle")
+          await setRuntimeActivity(directory, instanceId, "handoff-stop", true);
+        return assessment;
+      }),
     onStop: shutdown,
-    onStopFailure: () => {
+    onStopFailure: (error) => {
       process.exitCode = 1;
+      diagnostics.emit({
+        time: new Date().toISOString(),
+        level: "error",
+        component: "backend",
+        event: "backend.daemon.stop-failed",
+        code: "backend.failed",
+        error,
+      });
     },
   });
   const store = createLocalStore();
   const model = embedding.status();
-  const profile = createEmbeddingProfile({
-    encodingId: model.encodingId,
-    dimensions: model.dimensions,
-  });
   const semanticRuntime = new ContentAddressedSemanticRuntime(
     store,
-    profile,
+    { encodingId: model.encodingId, dimensions: model.dimensions },
     createEmbeddingAdapter(embedding),
     createQueryEmbeddingAdapter(embedding),
     embedding,
@@ -188,6 +229,7 @@ export async function runBackendDaemon(options: { readonly buildIdentity: string
       component: "backend",
       event: "backend.daemon.failed",
       code: "backend.failed",
+      error,
     });
     await flushDiagnostics(diagnosticSink, Date.now() + settings.shutdownTimeoutMs);
     throw new BackendError("backend.failed", { cause: error });

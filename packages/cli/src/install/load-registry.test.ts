@@ -121,6 +121,10 @@ test.each([
   "git@git.example.com:team/../packs.git",
   "https://git.example.com/team/packs.git?token=secret",
   "https://git.example.com/team/packs.git#fragment",
+  "https://github.com/acme/packs.git?",
+  "git@git.example.com:team/packs.git?token=secret",
+  "file:relative",
+  "C:relative",
 ])("rejects unsupported or unsafe generic locator %s before git transport", (locator) => {
   expect(() => resolveRegistryRepository(locator)).toThrow("valid Git repository");
 });
@@ -349,5 +353,18 @@ test("maps malformed descriptor content over git transport to registry.invalid",
     ).rejects.toMatchObject({ code: "registry.invalid" });
   } finally {
     await removeDescriptorRepository(fixture);
+  }
+});
+
+test("retains HTTP status cause on raw Registry fetch failure", async () => {
+  const fetch403 = (async () =>
+    new Response("rate limit", { status: 403 })) as unknown as typeof fetch;
+  try {
+    await loadRegistry("lorelum/lorelum-packs", fetch403);
+    throw new Error("expected failure");
+  } catch (error) {
+    expect(error).toMatchObject({ code: "registry.unavailable" });
+    expect((error as Error).cause).toBeInstanceOf(Error);
+    expect(((error as Error).cause as Error).message).toContain("HTTP 403");
   }
 });

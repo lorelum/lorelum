@@ -5,18 +5,28 @@ import {
   BackendRemoteError,
   EMBEDDING_MODEL,
   ENCODING_ID,
+  PROTOCOL_VERSION,
   type IndexOperation,
   type IndexStatus,
 } from "@lorelum/backend/protocol";
 import { expect, test } from "bun:test";
+import { loadConfig } from "@lorelum/config";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 
 import { run as runCli } from "../main";
 import { protocolResponseSchema, type OutputWriter } from "../output/protocol";
 import { validateJsonSchema } from "../output/protocol-schema.test-helper";
 import { snapshotCommandDefinitions } from "../registry";
 import { createIndexCommands } from "./index-commands";
+import {
+  DEFAULT_SEMANTIC_RETRIEVAL_SETTINGS,
+  type SemanticRetrievalSettings,
+} from "../query/settings";
+import { CliError } from "../runtime/errors";
+import { Logger } from "../runtime/logger";
 
 const run = (arguments_: readonly string[], options?: Parameters<typeof runCli>[1]) =>
   runCli(["--json", ...arguments_], options);
@@ -43,8 +53,16 @@ function backend(
       protocolVersion: 2,
       proof: "a".repeat(64),
     }),
-    status: async () => ({ state: "ready", model: "unloaded" }),
+    status: async () => ({
+      state: "ready",
+      model: "unloaded",
+      instanceId: "instance",
+      buildIdentity: "build",
+      backendProtocolVersion: PROTOCOL_VERSION,
+      build: { toolVersion: "0.1.0-test", revision: null, dirty: null, buildKind: "source" },
+    }),
     stop: async () => ({ state: "stopped", model: "unloaded" }),
+    stopIfIdle: async () => ({ state: "stopped", model: "unloaded" }),
     loadModel: async () => ({
       state: "ready",
       encodingId: ENCODING_ID,
@@ -111,6 +129,7 @@ async function invoke(
   services: {
     readonly backend?: BackendClient;
     readonly runtime?: IndexRuntimeClient;
+    readonly loadSemanticSettings?: () => Promise<SemanticRetrievalSettings>;
   } = {},
 ) {
   const stdout = new MemoryWriter();
@@ -123,6 +142,8 @@ async function invoke(
           throw new Error("unexpected runtime client");
         }),
       storageRoot: { rootPath: "/default" },
+      loadSemanticSettings:
+        services.loadSemanticSettings ?? (async () => DEFAULT_SEMANTIC_RETRIEVAL_SETTINGS),
     }),
   );
   const exitCode = await run(arguments_, { registry: definitions, stdout });
@@ -183,6 +204,7 @@ test("index commands defer automatic ProjectContext resolution to Backend and fo
       "build",
       { rootPath: resolve("/isolated") },
       {
+        retrievalMethod: "multi-view-vector",
         projectContext: {
           cacheRoot: resolve("/cache"),
           startDirectory: process.cwd(),
@@ -309,3 +331,115 @@ test("index status preserves Store availability failures from the Backend bounda
     message: "The local Pack store is busy.",
   });
 });
+
+test("status, build and rebuild read the selected method for every invocation", async () => {
+  let retrievalMethod: SemanticRetrievalSettings["retrievalMethod"] = "multi-view-vector";
+  const calls: unknown[] = [];
+  const operation: IndexOperation = { operationId: crypto.randomUUID(), state: "queued" };
+  const definitions = snapshotCommandDefinitions(
+    createIndexCommands({
+      storageRoot: { rootPath: "/isolated" },
+      loadSemanticSettings: async () => ({ retrievalMethod }),
+      createClient: async () => ({
+        ...backend(),
+        indexStatus: async (_root, options) => {
+          calls.push(["status", options?.retrievalMethod]);
+          return { state: "missing", profileId };
+        },
+      }),
+      createRuntimeClient: async () => ({
+        build: async (_root, options) => {
+          calls.push(["build", options?.retrievalMethod]);
+          return operation;
+        },
+        rebuild: async (_root, options) => {
+          calls.push(["rebuild", options?.retrievalMethod]);
+          return operation;
+        },
+      }),
+    }),
+  );
+  const stdout = new MemoryWriter();
+  expect(await run(["index", "status"], { registry: definitions, stdout })).toBe(0);
+  expect(await run(["index", "build"], { registry: definitions, stdout })).toBe(0);
+  retrievalMethod = "single-vector";
+  expect(await run(["index", "rebuild"], { registry: definitions, stdout })).toBe(0);
+  expect(calls).toEqual([
+    ["status", "multi-view-vector"],
+    ["build", "multi-view-vector"],
+    ["rebuild", "single-vector"],
+  ]);
+});
+
+test.each(["status", "build", "rebuild"])(
+  "index %s rejects invalid methods before connecting",
+  async (command) => {
+    const result = await invoke(["index", command], {
+      loadSemanticSettings: async () => {
+        throw new CliError("query.config-invalid", "Fix query.retrievalMethod.");
+      },
+      backend: backend(async () => {
+        throw new Error("must not connect");
+      }),
+      runtime: runtime(async () => {
+        throw new Error("must not build");
+      }),
+    });
+    expect(result.exitCode).toBe(2);
+    expect(result.response.error.code).toBe("query.config-invalid");
+  },
+);
+
+test("operation lookup does not read a subsequently invalid method configuration", async () => {
+  const operationId = crypto.randomUUID();
+  const result = await invoke(["index", "operation", operationId], {
+    loadSemanticSettings: async () => {
+      throw new Error("operation identity is already fixed");
+    },
+    backend: {
+      ...backend(),
+      indexOperation: async () => ({ operationId, state: "building" }),
+    },
+  });
+  expect(result.exitCode).toBe(0);
+  expect(result.response.data).toEqual({ operationId, state: "building" });
+});
+
+test.each(["status", "build", "rebuild"])(
+  "index %s validates its invocation document rather than rereading user configuration",
+  async (command) => {
+    const directory = await mkdtemp(join(tmpdir(), "lorelum-index-config-"));
+    try {
+      const filePath = join(directory, "config.yaml");
+      await writeFile(filePath, "query:\n  retrievalMethod: invalid\n");
+      const snapshot = await loadConfig({ filePath });
+      await writeFile(filePath, "query:\n  retrievalMethod: single-vector\n");
+      const stdout = new MemoryWriter();
+      const definitions = createIndexCommands({
+        storageRoot: { rootPath: join(directory, "store") },
+        createClient: async () => {
+          throw new Error("invalid method must fail before connecting");
+        },
+        createRuntimeClient: async () => {
+          throw new Error("invalid method must fail before building");
+        },
+      });
+      expect(
+        await run(["index", command], {
+          registry: definitions,
+          stdout,
+          runtime: {
+            logger: new Logger(new MemoryWriter()),
+            readConfig: async () => snapshot,
+          },
+        }),
+      ).toBe(2);
+      expect(JSON.parse(stdout.value)).toMatchObject({
+        ok: false,
+        error: { code: "query.config-invalid" },
+      });
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+);

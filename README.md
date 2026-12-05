@@ -1,6 +1,6 @@
 <p align="center">
   <h1 align="center">Lorelum</h1>
-  <p align="center">The right engineering Practice for the right AI coding task and moment.</p>
+  <p align="center">Retrieve the right Practice for your AI agent at the moment a task needs it.</p>
   <p align="center">
     <a href="./LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
     <a href="https://github.com/lorelum/lorelum/releases"><img alt="Status: public alpha" src="https://img.shields.io/badge/status-public%20alpha-orange"></a>
@@ -16,210 +16,91 @@
 
 ---
 
-> **Public alpha · `0.1.0-alpha.4`.** Prebuilt archives are available for macOS on Apple Silicon, Linux x64, and Windows x64. macOS is Lorelum's priority platform and the most thoroughly validated release target. Linux and Windows are best-effort: compatibility and performance across all distributions, system builds, hardware, and local security policies are not guaranteed. CLI contracts, Pack formats, and indexes may change between releases; automatic migration is not guaranteed.
+> **Public alpha.** Prebuilt binaries are published for macOS Apple Silicon (primary), Linux x64, and Windows x64 (best-effort). See [Alpha compatibility](https://lorelum.com/en/docs/alpha) before upgrading shared environments.
 
-> **Give your Agent this prompt.**
+> **Let your agent set it up:**
 >
 > ```text
-> Set up Lorelum v0.1.0-alpha.4 for this project using
-> https://lorelum.com/en/docs/agents.md. Install the CLI and the agentic-coding
-> Pack, connect the Lorelum Skill for this host, then verify a natural-language
-> query and a full Practice read before using it for work.
+> Follow https://lorelum.com/en/docs/agents.md to set up Lorelum here: install the CLI and the
+> agentic-coding Pack, connect Lorelum for this host, and verify with one natural-language query
+> and one full `lore get`.
 > ```
 
-Lorelum is a local retrieval layer for engineering knowledge. It turns reusable experience into **Practices**: self-contained guidance with explicit applicability conditions. **Knowledge Packs** organize those Practices into versioned collections that you can install and share.
+Lorelum is a local knowledge retrieval layer for AI agents. It stores reusable guidance as self-contained **Practices** (with `applies_when` conditions, concrete actions, and anti-patterns) and packages them into versioned **Knowledge Packs**.
 
-## Working code leaves engineering decisions unresolved
+Instead of stuffing hundreds of rules into `AGENTS.md` / `CLAUDE.md` or juggling dozens of overlapping knowledge Skills, install one thin Lorelum entry point so your agent shares the same Practices across design, implementation, and code review—loading only what fits the current decision (see [Why Lorelum](https://lorelum.com/en/docs/why-lorelum)).
 
-You ask an agent to build a login page. It renders, submits the form, and passes a quick browser check. But the component now makes HTTP requests directly and persists the token itself. The visible result tells you little about whether the implementation respects the application's architecture and security boundaries.
+## How it works
 
-If you know those boundaries, you can catch the problem in review. If you are building with an agent precisely because you do not yet have that experience, you may not know which question to ask. Either way, the engineering decision has already been made by the time you see the result.
-
-The difficulty also appears in smaller decisions. A settings card grows extra interactions and abstractions because they look like thorough work. A long-running task reaches green component tests and is reported as complete before anyone checks persistence or authorization. Producing code, deciding how much work belongs in scope, and knowing what evidence establishes completion are different judgments.
-
-This is the **knowledge-and-judgment gap**: the guidance that would improve a decision may be missing, overlooked, or applied outside the conditions that make it useful.
-
-## Why more instructions are not enough
-
-An `AGENTS.md`, `CLAUDE.md`, or Skill gives an agent valuable instructions. Teams can record conventions there, but a growing collection still leaves the agent to decide which advice matters now. A deployment rule, a UI pattern, and a migration checklist may all be correct while only one is relevant to the current change.
-
-Timing matters too. Scope guidance helps before the plan expands; verification guidance helps before the agent declares success. If a compacted summary preserves a passed test but loses the acceptance criterion it covers, adding more generic rules does not restore the missing facts. The agent needs to recognize the decision in front of it and return to the right sources.
-
-And writing a larger rulebook assumes you already know what belongs in it. A small team or vibe coder may need engineering experience they have not yet accumulated, while an experienced team needs its hard-earned lessons to remain usable beyond the person who wrote them.
-
-## Bring the right Practice into the decision
-
-Lorelum makes engineering experience something an agent can retrieve when it helps. A Practice explains a concrete action, the task or moment in which it applies, and the anti-patterns to avoid. A Knowledge Pack makes a collection of that guidance reviewable, versioned, and reusable across agents.
-
-Before choosing how to implement the login page, the agent can describe the authentication change and the boundary it is deciding. Before planning the settings card, it can ask for guidance on scope and proportionate validation. Lorelum searches installed Packs for that description; the agent selects relevant summaries, reads the full Practices, and checks them against the repository and the user's request.
-
-Teams can package their own standards. Vibe coders and small teams can start with shared Packs without first having to discover every engineering anti-pattern themselves. The aim is to make useful knowledge available at the moment of judgment, while keeping its applicability visible. The agent still owns the decision and the evidence needed to verify its work.
-
-## See the workflow
-
-Before defining an implementation plan:
+When a Pack's Catalog description or task already names an exact Practice ID (illustrative example when a matching Pack is installed), read it directly:
 
 ```sh
-lore query "I am implementing a settings card from an existing design. I am about to define the scope, implementation plan, and validation."
+lore get code-review.navigation.backend
 ```
 
-Choose a result using its `title` and `appliesWhen`, then read its `practiceId`:
+When the ID is unknown, query in natural language and read the matching Practice in full:
 
 ```sh
-lore get <practice-id>
+lore query "An order worker acks a queue message before charging payment; how should we avoid losing work?"
+lore get backend-engineering.delivery.align-effects-and-acknowledgements
 ```
 
-The same task can call for different guidance as the work progresses:
+Retrieval runs locally against the Packs you install (built-in local embedding model by default, or explicit offline `--mode keyword`). Lorelum never searches the web.
 
-| Moment | Guidance the agent can look for |
-| --- | --- |
-| Defining scope | Which changes are required, and what would add unrequested work? |
-| Choosing an implementation | Which existing contracts and engineering boundaries matter? |
-| Recovering after context loss | Which requirements, decisions, and evidence need rechecking? |
-| Preparing to report completion | Does the verification cover the requested user-visible result? |
+## What is available today
 
-The agent decides when to query and which Practices apply. Lorelum retrieves the knowledge; the agent remains responsible for the work.
-
-## What you can use today
-
-- **Local semantic retrieval.** Search installed Practices by task and moment with `lore query`. The local Backend reuses the embedding model across requests.
-- **Full Practice reads.** Use `lore get` to read complete guidance and its applicability conditions before acting on a summary.
-- **Versioned Knowledge Packs.** Install, inspect, update, and remove Packs. Keep separate collections with `--store-root`.
-- **Agent integration.** Use the Lorelum Skill in command-capable agents, or the official Codex, WorkBuddy, ZCode, and Cursor Plugins with their host-native Pack catalogs.
-- **An explicit offline path.** Use `lore query --mode keyword` for term matching without a model or Backend.
-- **Pack authoring tools.** Validate source files, format Practices, and maintain localization with the CLI.
-
-Natural-language queries use a fixed local embedding model and a Store-specific index. Initial Pack installation and model preparation need downloads; once prepared, retrieval runs locally. Lorelum searches your installed knowledge, not the web.
+- **Local semantic & hybrid retrieval:** `lore query` ranks installed Practices locally; a lightweight local Backend reuses the embedding model across calls.
+- **Direct exact-ID reads:** `lore get <practice-id>` returns the full Practice body and linked Pack resource roots.
+- **Versioned Knowledge Packs:** install, update, and isolate Packs from the [official catalog](https://github.com/lorelum/lorelum-packs), team Git registries, or local directories.
+- **Native Agent integrations:** portable Skill plus official Plugins for Codex, Oh-My-Pi, Antigravity, Claude Code, Cursor, WorkBuddy, and ZCode.
+- **Pack authoring tools:** `lore validate`, `format`, and `i18n sync` for creating and maintaining your own Packs.
 
 ## Quickstart
 
 ### 1. Install the CLI
 
-Choose the installer for the host that will run `lore`.
+Follow [Installation](https://lorelum.com/en/docs/installation) for macOS Apple Silicon, Linux x64, or Windows x64, then confirm `lore --version`.
 
-#### macOS on Apple Silicon and Linux x64
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/lorelum/lorelum/main/install.sh | sh -s -- --version 0.1.0-alpha.4
-```
-
-#### Windows x64
-
-```powershell
-& ([scriptblock]::Create((irm https://raw.githubusercontent.com/lorelum/lorelum/main/install.ps1))) -Version 0.1.0-alpha.4
-```
-
-The macOS/Linux installer verifies the archive and creates `~/.local/bin/lore`. The Windows installer verifies the ZIP and creates `$env:LOCALAPPDATA\Lorelum\bin\lore.cmd`. Keep the complete release directory intact: semantic retrieval uses the native libraries and runtime assets shipped with the executable. Do not run `install.sh` or double-click the installer on Windows; run the command above from an already-open PowerShell session so errors stay visible.
-
-On macOS and Linux, make sure `~/.local/bin` is on `PATH`. The Windows installer adds `$env:LOCALAPPDATA\Lorelum\bin` to your user `Path` when needed; open a new terminal, then check:
-
-```sh
-lore --version
-```
-
-For manual installation, source builds, and updates, see [Installation](https://lorelum.com/en/docs/installation).
-
-### 2. Install a Pack
+### 2. Install a Pack and run your first lookup
 
 ```sh
 lore pack install agentic-coding
-```
-
-Installation saves the Pack and starts the required semantic index work. The response's `data.indexSync` indicates whether that work is ready, pending, or failed. Pack installation is preserved if indexing fails.
-
-### 3. Retrieve and read
-
-```sh
-lore query "I am changing the login flow and deciding which existing API and security boundaries to check before coding."
+lore query "I am adding a webhook retry worker and need to decide failure handling and completion boundaries."
+# Replace <practice-id> with a practiceId returned by the query above
 lore get <practice-id>
 ```
 
-Replace `<practice-id>` with a `practiceId` from `data.results`. Read the full body and check its applicability to the task.
+If the first query returns `state: preparing` while the local model downloads, run `lore model load` and retry; if it returns `state: indexing`, wait for the returned `operationId` with `lore index operation <id>` and retry. See [Troubleshooting](https://lorelum.com/en/docs/troubleshooting) for recovery steps.
 
-On first use, a query may return `data.state: "preparing"` while the model downloads or loads. Run `lore model load` to wait, then retry. If the query reports a missing index, run `lore index build` and inspect any returned operation with `lore index operation <operation-id>` until it is ready. See [Troubleshooting](https://lorelum.com/en/docs/troubleshooting) for recovery.
+### 3. Connect your agent
 
-## Connect your agent
-
-After you complete Quickstart, choose the setup that matches the coding agent
-you use:
-
-| Host | Setup |
+| Host | Official integration |
 | --- | --- |
-| Codex | Official Plugin, including the Skill and a Pack-catalog Hook |
-| WorkBuddy | Official Plugin, including the Skill, a `/lore` command, and a Pack-catalog Hook |
-| ZCode | Official Plugin, including the Skill, a `/lore` command, and a Pack-catalog Hook |
-| Claude Code | Project or personal Lorelum Skill |
-| Cursor | Official Plugin, including the Skill, a `/lore` command, and a Pack-catalog Hook |
-| Other command-capable agents | Host-supported Skill or project instructions |
+| [Codex](https://lorelum.com/en/docs/codex) | Skill, Main Pack Catalog, session read hints, subagent hints, post-compact refresh |
+| [Oh-My-Pi](https://lorelum.com/en/docs/omp) | Skill, Main Pack Catalog, subagent hints (opt-in Catalog), post-compact refresh, todo reminders |
+| [Antigravity](https://lorelum.com/en/docs/agy) | Skill (`/lorelum`), Main Pack Catalog, `run_command` session hints, subagent hints (opt-in Catalog) |
+| [Claude Code](https://lorelum.com/en/docs/claude) | Skill (`/lorelum:lorelum`), Main Pack Catalog, session & subagent hints, post-compact refresh |
+| [Cursor](https://lorelum.com/en/docs/cursor) | Skill, `/lore`, asynchronous Main Pack Catalog, Shell session recording |
+| [WorkBuddy](https://lorelum.com/en/docs/workbuddy) | Skill, `/lore`, Main Pack Catalog, Bash session recording, post-compact refresh |
+| [ZCode](https://lorelum.com/en/docs/zcode) | Skill, `/lore`, Main Pack Catalog, Bash session recording |
+| Other CLI-capable agents | Portable Skill (`skills/lorelum/`) or project instructions |
 
-Install the selected Skill or Plugin, then start a new task and tell the agent to
-use Lorelum before it finalizes an important plan or implementation decision.
-Each host guide includes its own update steps and the shortest recovery path.
+See [Agent integration and the host capability matrix](https://lorelum.com/en/docs/agent-setup#host-capabilities) for full details.
 
-See [Agent integration](https://lorelum.com/en/docs/agent-setup), [Codex setup](https://lorelum.com/en/docs/codex), [WorkBuddy setup](https://lorelum.com/en/docs/workbuddy), [ZCode setup](https://lorelum.com/en/docs/zcode), and [Cursor setup](https://lorelum.com/en/docs/cursor) for installation and verification.
+## Authoring Knowledge Packs
 
-## Choose or create a Knowledge Pack
+Each Practice is a standalone Markdown file with structured frontmatter (`id`, `title`, `stage`, `tech_stack`, `applies_when`, `severity`) and optional `resource:` links to Pack `references/`, `assets/`, or `scripts/`. See [Create a Pack](https://lorelum.com/en/docs/create-pack) and [Pack format](https://lorelum.com/en/docs/reference/pack-format).
 
-| Official Pack | Version | Focus |
-| --- | --- | --- |
-| `agentic-coding` | `0.5.1` | 34 step-style decision procedures for planning, implementation, evidence, recovery, and delivery |
-| `pack-creator` | `0.2.0` | 27 Practices for project-local Packs, authoring, evaluation, and Registry releases |
-| `react-web-craft` | `0.1.0` | React web application design and performance: component state, async data flow, loading, rendering, and composition |
-| `issue-pr-etiquette` | `0.1.0` | Evidence-grounded single-problem Issues, single-scope PRs, review communication, and honest AI-assistance disclosure |
+## Documentation & contributing
 
-Browse what you have installed:
-
-```sh
-lore pack list --details
-lore pack list agentic-coding
-```
-
-A Practice is a Markdown document with structured metadata. For example:
-
-```markdown
----
-id: delivery.verify-user-flow
-title: Verify the complete user flow
-stage: verification
-tech_stack: [web]
-applies_when: Preparing to report completion of a user-visible change.
-severity: warn
----
-
-1. Read the agreed acceptance criteria before selecting verification.
-2. Check the user action, its observable result, and the relevant failure path.
-3. Report which criteria were verified and which remain open.
-
-Match verification to the change and risk. For copy-only edits, keep unrelated API and storage behavior outside the verification scope.
-```
-
-Keep each Practice independently understandable: an agent may retrieve it without reading the rest of the Pack. Follow [Create a Pack](https://lorelum.com/en/docs/create-pack) for a complete, valid example, or explore the [official Pack repository](https://github.com/lorelum/lorelum-packs).
-
-## Responsibilities and limits
-
-| Component | Responsibility |
-| --- | --- |
-| Agent and Skill | Describe the task and moment, request guidance, read it, and judge applicability. |
-| Lorelum retrieval | Search installed Packs, rank candidates, and return summaries or complete Practices. |
-| Local Backend | Host the model runtime and long-running semantic index work. |
-| Store | Keep installed Pack data and derived indexes for the selected root. |
-
-Lorelum Core does not manage your task, inspect the full transcript, or decide that an implementation is accepted. A retrieved Practice is guidance, not verification evidence.
-
-The Codex, WorkBuddy, ZCode, and Cursor Plugins supply a Pack catalog at their supported session events. Broader guidance before and after compaction depends on host capabilities and remains [research](https://github.com/lorelum/lorelum/issues/32). The current user integration is through the CLI and Skill.
-
-## Documentation and contributing
-
-- [User documentation](https://lorelum.com/en/docs) — guides, configuration, and troubleshooting.
-- [CLI reference](https://lorelum.com/en/docs/cli) — commands, JSON responses, errors, and exit codes. Run `lore describe query` for the installed schema.
-- [Development guide](./docs/development/README.md) — source builds, local CLI work, and isolated Stores.
-- [Contributing](./CONTRIBUTING.md) — issues, design alignment, tests, and pull requests.
-- [Agent instructions for this repository](./AGENTS.md) — conventions for AI-assisted contributions.
-- [Discussions](https://github.com/lorelum/lorelum/discussions) and [issues](https://github.com/lorelum/lorelum/issues) — questions, proposals, and bug reports.
-- [Security policy](./SECURITY.md) — private vulnerability reporting.
+- [User documentation](https://lorelum.com/en/docs) — quickstart, host guides, configuration, and troubleshooting.
+- [CLI reference](https://lorelum.com/en/docs/cli) — global flags, JSON envelope, exit codes, and command docs.
+- [Maintainer development guide](./docs/development/README.md) — source builds, worktrees, and release runbooks.
+- [Contributing](./CONTRIBUTING.md) & [Repository agent instructions](./AGENTS.md).
+- [Discussions](https://github.com/lorelum/lorelum/discussions), [Issues](https://github.com/lorelum/lorelum/issues), and [Security policy](./SECURITY.md).
 
 ## License
 
-This repository is licensed under [Apache 2.0](./LICENSE). The [official Knowledge Packs](https://github.com/lorelum/lorelum-packs) use CC-BY-4.0; other Packs carry their own licenses.
+Apache 2.0 ([LICENSE](./LICENSE)). Official Knowledge Packs in [`lorelum-packs`](https://github.com/lorelum/lorelum-packs) use CC-BY-4.0.
 
-The name combines **Lore**, knowledge handed down through practice, and **Lum**, light: engineering experience that AI agents can work by.
+**Lorelum** combines **Lore** (knowledge passed through practice) and **Lum** (light): bringing hard-won experience into focus right when an agent needs it.

@@ -24,16 +24,23 @@ export async function runProcess(
   command: readonly string[],
   timeoutMs = 60_000,
   input?: string,
+  options: {
+    readonly environment?: Readonly<Record<string, string | undefined>>;
+    readonly cwd?: string;
+  } = {},
 ): Promise<ProcessResult> {
   const child = Bun.spawn({
     cmd: [...command],
+    ...(options.environment === undefined ? {} : { env: options.environment }),
+    ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
     stdin: input === undefined ? "ignore" : "pipe",
     stderr: "pipe",
     stdout: "pipe",
   });
   if (input !== undefined) {
-    child.stdin.write(input);
-    child.stdin.end();
+    // The spawn options pipe stdin exactly when input is supplied.
+    child.stdin!.write(input);
+    child.stdin!.end();
   }
   const completed = Promise.all([
     new Response(child.stdout).text(),

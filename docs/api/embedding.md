@@ -24,15 +24,19 @@
 }
 ```
 
-`state` 为 `unloaded`、`loading`、`ready`、`unloading` 或 `failed`。`device` 为当前运行时实际使用的执行设备（`metal` 或 `cpu`，未就绪或降级到纯 CPU 时为 `cpu`），`dimensions` 固定为 `384`。`threads` 是实际 native 配置；native 以固定的 2048 context 初始化，但 Lorelum 不把它作为用户可配置或输入准入上限。
+`state` 为 `unloaded`、`loading`、`ready`、`unloading` 或 `failed`。`device` 为当前运行时实际使用的执行设备（`metal` 或 `cpu`，未就绪或降级到纯 CPU 时为 `cpu`），`dimensions` 固定为 `384`。`threads` 是实际 native 配置；Lorelum 不把内部 context 或 batch 初始化参数作为用户可配置或新的输入准入上限。
+
+`ready` 表示可接受编码，不承诺模型持续驻留；默认连续 60 秒无 native 工作后释放模型权重与临时缓冲区，进程继续运行。下一次编码自动重载，耗时计入既有请求 deadline；这是闲置内存回收，不降低编码峰值。完整语义以本页开头链接的 canonical spec 为准，用户操作说明见[站点 Model 命令](../../apps/site/content/docs/reference/model.zh.mdx)。
 
 `progress` 只在加载期间出现，`phase` 为 `resolving`、`downloading`、`verifying` 或 `starting`。字节字段是数值；未知总大小时可以省略 `totalBytes`。状态响应不包含 URL、凭据、缓存路径或私有端口。`encodingId` 绑定模型身份、实现、pooling、normalization 和特殊 token 规则；threads、native 初始化参数与下载策略不改变它。
+
+文件校验失败的 status 仍以 `error` 给出稳定 code，并附可选 `resource: { kind, file, check, expected?, actual? }`。`file` 是相对于 native target 的逻辑名称、`model.gguf` 或 `embedding.modelPath`，不包含绝对路径；预期和实际值仅用于大小或 digest 检查。native 安装失败使用 `embedding.native-resource-invalid`；模型文件失败使用 `embedding.resource-invalid`。
 
 ## Load
 
 `POST /internal/v1/model/load`，body `{}`。
 
-- 已经 `ready`：返回 `200` 和 ready status。
+- 已经 `ready`：返回 `200` 和 ready status，不唤醒模型，也不阻止空闲回收。
 - 新任务被接受或已有 loading 任务被复用：立即返回 `202` 和 loading status。
 - `unloading`：返回 busy 错误。
 
@@ -42,7 +46,7 @@
 
 ## Status
 
-`GET /internal/v1/model/status` 只读取内存状态，不触发下载、验证、启动或文件 hash。加载失败时返回 `state: "failed"` 和允许的 `error` code；成功的 status 不泄露本机路径。
+`GET /internal/v1/model/status` 只读取内存状态，不触发下载、验证、启动、文件 hash 或空闲模型唤醒。内部模型/context 已释放时仍可返回 `ready`。加载失败时返回 `state: "failed"` 和允许的 `error` code；资源校验失败还返回 `resource`。成功的 status 不泄露本机路径。
 
 ## Unload
 
@@ -54,7 +58,7 @@ HTTP 客户端断开、CLI 停止等待不会取消共享加载任务；显式�
 
 ## Automatic preparation
 
-`POST /internal/v1/model/prepare`，body `{}`，供按需 semantic query、index build/rebuild 和 install-driven index 使用。它立即开始或加入一次 daemon 持有的 configured preparation：缓存缺失时可以下载或续传 `.part`，完整文件会先校验再启动 native runtime。HTTP handler 不等待传输完成。
+`POST /internal/v1/model/prepare`，body `{}`，供按需 semantic query、index build/rebuild 和 install-driven index 使用。它立即开始或加入一次 daemon 持有的 configured preparation：先校验随 CLI 安装的 native artifact，缓存缺失时再下载或续传 `.part`，完整模型文件在使用前校验。HTTP handler 不等待传输完成；native 缺失时不会先传输模型。
 
 接受或加入同一准备时返回 `202`：
 
@@ -99,6 +103,10 @@ HTTP 客户端断开、CLI 停止等待不会取消共享加载任务；显式�
 ```
 
 向量必须与输入数量一致、维度 384、有限且 L2 范数接近 1。模型未 ready 返回 `embedding.not-loaded`；已有编码请求时返回 `embedding.busy`。
+
+Backend 将整组 inputs 交给一次 native array request，而不是逐条调用。native 在同一计算批次内合并可容纳的独立序列；2048-token 的 aggregate batch 放不下时分轮调度，不拼接原文、不跨输入共享 attention，也不静默截断。返回行按 native `index` 恢复输入顺序；数量不符、重复或越界 index、错误模型 alias、非法向量都会使整次请求失败，不返回部分结果。两个 native slot 不增加外部并发准入，仍只有一个编码请求可以在途。
+
+量化 CPU kernel 的结果可能随 batch 形状出现小幅数值差异；相同 `encodingId` 不承诺跨 batch 或线程配置逐位相同。验证必须区分输入关联、独立语义、数值偏差和实际检索质量，不能只凭维度与归一化正确就宣称检索结果无损。
 
 ## Download errors
 

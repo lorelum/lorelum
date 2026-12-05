@@ -1,9 +1,11 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
 
-/** Wire contract for Backend query dispatch; Engine owns text and limit validation. */
+/** Wire shape only; controllers validate method/strategy and Engine validates text/limit. */
 export const queryModeSchema = z.enum(["semantic", "keyword"]);
 export type QueryMode = z.infer<typeof queryModeSchema>;
+const queryRankingSchema = z.enum(["rrf60", "vector"]);
+export type QueryRanking = z.infer<typeof queryRankingSchema>;
 const absolutePath = z.string().min(1).refine(isAbsolute, "path must be absolute");
 export const projectSemanticRequestSchema = z
   .strictObject({
@@ -16,19 +18,31 @@ export const projectSemanticRequestSchema = z
     "projectContext requires projectRoot or startDirectory",
   );
 export type ProjectContextTargetRequest = z.infer<typeof projectSemanticRequestSchema>;
+const queryRequestFields = {
+  text: z.string(),
+  limit: z.int().optional(),
+  projectContext: projectSemanticRequestSchema.optional(),
+  cacheRoot: absolutePath.optional(),
+  maxWaitMs: z.int().nonnegative().max(120_000).optional(),
+  minCoveragePercent: z.int().min(0).max(100).optional(),
+};
 export const queryRequestSchema = z
   .strictObject({
     // The store root must be explicit and absolute; the separator convention is the host's.
     storageRoot: z.string().min(1).refine(isAbsolute, "storageRoot must be an absolute path"),
-    query: z.strictObject({
-      text: z.string(),
-      limit: z.int().optional(),
-      mode: queryModeSchema.optional(),
-      projectContext: projectSemanticRequestSchema.optional(),
-      cacheRoot: absolutePath.optional(),
-      maxWaitMs: z.int().nonnegative().max(120_000).optional(),
-      minCoveragePercent: z.int().min(0).max(100).optional(),
-    }),
+    query: z.union([
+      z.strictObject({
+        ...queryRequestFields,
+        mode: z.literal("semantic").optional(),
+        retrievalMethod: z.unknown().optional(),
+        ranking: z.unknown().optional(),
+      }),
+      z.strictObject({
+        ...queryRequestFields,
+        mode: z.literal("keyword"),
+        retrievalMethod: z.unknown().optional(),
+      }),
+    ]),
   })
   .refine(
     (value) => value.query.projectContext === undefined || value.query.cacheRoot === undefined,
@@ -48,12 +62,15 @@ export const queryHitSchema = z.strictObject({
 
 export const keywordQueryResultSchema = z.strictObject({
   mode: z.literal("keyword"),
+  emptyReason: z.literal("corpus-empty").optional(),
   results: z.array(queryHitSchema),
 });
 export const semanticQueryResultSchema = z.strictObject({
   mode: z.literal("semantic"),
   profileId: z.string().regex(/^[a-f0-9]{64}$/),
   coverage: z.enum(["complete", "partial"]),
+  ranking: queryRankingSchema,
+  emptyReason: z.literal("corpus-empty").optional(),
   indexedPracticeCount: z.int().nonnegative().optional(),
   totalPracticeCount: z.int().nonnegative().optional(),
   operationId: z.string().uuid().optional(),

@@ -1,4 +1,4 @@
 {
-  "title": "命令",
-  "pages": ["query", "get", "packs", "pack-format", "indexing", "model", "backend", "authoring"]
+  "title": "命令与格式",
+  "pages": ["commands", "query", "get", "packs", "pack-format", "indexing", "model", "backend", "authoring"]
 }

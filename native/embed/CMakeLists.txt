@@ -5,16 +5,20 @@ set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
+option(LORE_EMBED_BUILD_TESTS "Build standalone C++ unit tests for native/embed core" ON)
+
 set(LORE_EMBED_VERSION "0.1.0" CACHE STRING "lore-model version string")
 set(LORE_EMBED_BUILD_COMMIT "dev" CACHE STRING "lore-model build identity")
 
+# Portable C++20 core (compiles on macOS, Linux, Windows without platform GPU deps)
 set(CORE_SOURCES
     core/gguf.cpp
     core/tokenizer.cpp
     core/plan.cpp
     core/engine.cpp
-    backends/cpu_accelerate.cpp
 )
+
+set(BACKEND_SOURCES)
 
 if(APPLE)
     enable_language(OBJCXX)
@@ -23,7 +27,7 @@ if(APPLE)
     set(METAL_HDR "${CMAKE_CURRENT_BINARY_DIR}/metal_kernels_embedded.h")
 
     # Prefer build-time precompiled .metallib when Metal Toolchain is installed;
-    # fall back to embedding the tiny 290-line Metal source (compiles in ~40ms + OS-cached).
+    # fall back to embedding the Metal shader source (compiled & OS-cached at runtime).
     execute_process(
         COMMAND xcrun -sdk macosx metal --version
         RESULT_VARIABLE METAL_TOOL_RES
@@ -71,13 +75,14 @@ if(APPLE)
         )
     endif()
 
-    list(APPEND CORE_SOURCES
+    list(APPEND BACKEND_SOURCES
+        backends/cpu/accelerate_backend.cpp
         backends/metal/metal_backend.mm
         "${METAL_HDR}"
     )
 endif()
 
-add_library(lore_embed STATIC ${CORE_SOURCES})
+add_library(lore_embed STATIC ${CORE_SOURCES} ${BACKEND_SOURCES})
 target_include_directories(lore_embed PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_BINARY_DIR}"
@@ -87,6 +92,8 @@ if(APPLE)
     # Compatible across M1/M2/M3/M4 (Apple Silicon ARMv8.4 + dotprod + fp16 + fp16fml)
     target_compile_options(lore_embed PRIVATE
         -O3
+        -Wall
+        -Wextra
         -march=armv8.4-a+dotprod+fp16+fp16fml
         -fobjc-arc
     )
@@ -100,14 +107,26 @@ if(APPLE)
         ${MPS_FRAMEWORK}
         ${FOUNDATION_FRAMEWORK}
     )
+elseif(NOT MSVC)
+    target_compile_options(lore_embed PRIVATE -O3 -Wall -Wextra)
 endif()
 
-add_executable(lore-model cli/main.cpp)
-target_link_libraries(lore-model PRIVATE lore_embed)
-target_compile_definitions(lore-model PRIVATE
-    LORE_EMBED_VERSION="${LORE_EMBED_VERSION}"
-    LORE_EMBED_BUILD_COMMIT="${LORE_EMBED_BUILD_COMMIT}"
-)
 if(APPLE)
-    target_compile_options(lore-model PRIVATE -O3 -march=armv8.4-a+dotprod+fp16)
+    add_executable(lore-model cli/main.cpp)
+    target_link_libraries(lore-model PRIVATE lore_embed)
+    target_compile_definitions(lore-model PRIVATE
+        LORE_EMBED_VERSION="${LORE_EMBED_VERSION}"
+        LORE_EMBED_BUILD_COMMIT="${LORE_EMBED_BUILD_COMMIT}"
+    )
+    target_compile_options(lore-model PRIVATE -O3 -Wall -Wextra -march=armv8.4-a+dotprod+fp16)
+endif()
+
+if(LORE_EMBED_BUILD_TESTS)
+    enable_testing()
+    add_executable(lore_embed_tests tests/core_test.cpp)
+    target_link_libraries(lore_embed_tests PRIVATE lore_embed)
+    if(NOT MSVC)
+        target_compile_options(lore_embed_tests PRIVATE -O2 -Wall -Wextra)
+    endif()
+    add_test(NAME lore_embed_core COMMAND lore_embed_tests)
 endif()

@@ -1,5 +1,10 @@
 import { expect, test } from "bun:test";
-import { InvalidQueryRequestError, SemanticIndexNotReadyError } from "@lorelum/engine";
+import {
+  InvalidQueryRequestError,
+  KeywordIndexError,
+  KeywordIndexUnavailableError,
+  SemanticIndexNotReadyError,
+} from "@lorelum/engine";
 import { MemoryLogSink, SinkLogEmitter } from "@lorelum/log";
 
 import { createBackendApp } from "../../app";
@@ -35,7 +40,18 @@ function app(
   diagnostics?: SinkLogEmitter,
 ) {
   return createBackendApp({
-    backend: createBackendService({ identity, secret, onStop: () => undefined }),
+    backend: createBackendService({
+      identity,
+      build: {
+        toolVersion: "test-version",
+        revision: null,
+        dirty: null,
+        buildKind: "source",
+        buildIdentity: identity.buildIdentity,
+      },
+      secret,
+      onStop: () => undefined,
+    }),
     keywordQueryService,
     semanticRuntime,
     ...(diagnostics === undefined ? {} : { diagnostics }),
@@ -51,12 +67,13 @@ test("defaults query mode to semantic and preserves semantic result metadata", a
       },
     },
     createContentAddressedSemanticRuntimeStub({
-      async query(root, _target, query) {
-        calls.push(`${root.rootPath}:${query.text}`);
+      async query(root, target, query) {
+        calls.push(`${root.rootPath}:${query.text}:${target.retrievalMethod}`);
         return {
           mode: "semantic",
           profileId: "a".repeat(64),
           coverage: "partial",
+          ranking: "vector",
           results: [],
         };
       },
@@ -71,9 +88,10 @@ test("defaults query mode to semantic and preserves semantic result metadata", a
     mode: "semantic",
     profileId: "a".repeat(64),
     coverage: "partial",
+    ranking: "vector",
     results: [],
   });
-  expect(calls).toEqual(["/tmp/query-controller:deployment"]);
+  expect(calls).toEqual(["/tmp/query-controller:deployment:multi-view-vector"]);
 });
 
 test("records one trace's declared query evidence without serializing request credentials", async () => {
@@ -191,6 +209,61 @@ test("explicit keyword mode selects only the keyword facade", async () => {
   expect(calls).toEqual(["deployment"]);
 });
 
+test("preserves the proven empty reason through keyword and semantic response schemas", async () => {
+  const keyword = app(
+    {
+      async query() {
+        return { mode: "keyword", results: [], emptyReason: "corpus-empty" };
+      },
+    },
+    createContentAddressedSemanticRuntimeStub(),
+  );
+  const keywordResponse = await keyword.handle(
+    request({
+      storageRoot: "/tmp/query-controller",
+      query: { text: "anything", mode: "keyword" },
+    }),
+  );
+  expect(keywordResponse.status).toBe(200);
+  expect(await keywordResponse.json()).toEqual({
+    mode: "keyword",
+    results: [],
+    emptyReason: "corpus-empty",
+  });
+
+  const semantic = app(
+    {
+      async query() {
+        return { mode: "keyword", results: [] };
+      },
+    },
+    createContentAddressedSemanticRuntimeStub({
+      async query() {
+        return {
+          mode: "semantic",
+          profileId: "a".repeat(64),
+          coverage: "complete",
+          ranking: "rrf60",
+          results: [],
+          emptyReason: "corpus-empty",
+        };
+      },
+    }),
+  );
+  const semanticResponse = await semantic.handle(
+    request({ storageRoot: "/tmp/query-controller", query: { text: "anything" } }),
+  );
+  expect(semanticResponse.status).toBe(200);
+  expect(await semanticResponse.json()).toEqual({
+    mode: "semantic",
+    profileId: "a".repeat(64),
+    coverage: "complete",
+    ranking: "rrf60",
+    emptyReason: "corpus-empty",
+    results: [],
+  });
+});
+
 test("maps semantic index readiness failures to a typed remote error", async () => {
   const instance = app(
     {
@@ -211,7 +284,12 @@ test("maps semantic index readiness failures to a typed remote error", async () 
   expect(await response.json()).toMatchObject({ error: { code: "semantic.index-not-ready" } });
 });
 
-test("maps a terminal embedding failure to its stable public error", async () => {
+test("maps a terminal embedding failure and preserves structured resource details", async () => {
+  const resource = {
+    kind: "native",
+    file: "native/darwin-arm64/llama-server",
+    check: "missing",
+  } as const;
   const instance = app(
     {
       async query() {
@@ -220,7 +298,7 @@ test("maps a terminal embedding failure to its stable public error", async () =>
     },
     createContentAddressedSemanticRuntimeStub({
       async query() {
-        throw new EmbeddingError("embedding.download-failed");
+        throw new EmbeddingError("embedding.native-resource-invalid", undefined, resource);
       },
     }),
   );
@@ -228,7 +306,9 @@ test("maps a terminal embedding failure to its stable public error", async () =>
     request({ storageRoot: "/tmp/query-controller", query: { text: "deployment" } }),
   );
   expect(response.status).toBe(503);
-  expect(await response.json()).toMatchObject({ error: { code: "embedding.download-failed" } });
+  expect(await response.json()).toMatchObject({
+    error: { code: "embedding.native-resource-invalid", resource },
+  });
 });
 
 test("maps invalid Engine input before exposing an implementation failure", async () => {
@@ -238,11 +318,7 @@ test("maps invalid Engine input before exposing an implementation failure", asyn
         throw new InvalidQueryRequestError();
       },
     },
-    createContentAddressedSemanticRuntimeStub({
-      async query() {
-        return { mode: "semantic", profileId: "a".repeat(64), coverage: "complete", results: [] };
-      },
-    }),
+    createContentAddressedSemanticRuntimeStub(),
   );
   const response = await instance.handle(
     request({
@@ -263,6 +339,7 @@ test("uses the project runtime for partial and indexing query results", async ()
         mode: "semantic",
         profileId: "a".repeat(64),
         coverage: "partial",
+        ranking: "vector",
         indexedPracticeCount: 1,
         totalPracticeCount: 2,
         operationId: "f47ac10b-58cc-4372-a567-0e02b2c3d479",
@@ -304,13 +381,19 @@ test("uses the project runtime for partial and indexing query results", async ()
   expect(await response.json()).toMatchObject({
     mode: "semantic",
     coverage: "partial",
+    ranking: "vector",
     indexedPracticeCount: 1,
     totalPracticeCount: 2,
   });
   expect(calls).toEqual([
     {
       root: { rootPath: "/tmp/query-controller" },
-      context: { kind: "project", projectRoot: "/tmp/project", cacheRoot: "/tmp/cache" },
+      context: {
+        kind: "project",
+        projectRoot: "/tmp/project",
+        cacheRoot: "/tmp/cache",
+        retrievalMethod: "multi-view-vector",
+      },
       query: { text: "deployment" },
     },
   ]);
@@ -362,17 +445,131 @@ test("uses the Store target runtime whenever semantic query supplies a cache roo
     }),
   );
   expect(response.status).toBe(200);
-  expect(await response.json()).toMatchObject({
+  expect(await response.json()).toEqual({
     state: "indexing",
+    operationId: "f47ac10b-58cc-4372-a567-0e02b2c3d479",
     indexedPracticeCount: 50,
     totalPracticeCount: 100,
   });
   expect(calls).toEqual([
     {
       root: { rootPath: "/tmp/query-controller" },
-      target: { kind: "store", cacheRoot: "/tmp/query-cache" },
+      target: {
+        kind: "store",
+        cacheRoot: "/tmp/query-cache",
+        retrievalMethod: "multi-view-vector",
+      },
       query: { text: "deployment" },
-      policy: { maxWaitMs: 5000, minCoveragePercent: 80 },
+      policy: { maxWaitMs: 5000, minCoveragePercent: 80, ranking: "rrf60" },
     },
   ]);
+});
+
+test("selects ranking per semantic request and rejects invalid combinations", async () => {
+  const methods: unknown[] = [];
+  let keywordCalls = 0;
+  const instance = app(
+    {
+      async query() {
+        keywordCalls += 1;
+        return { mode: "keyword", results: [] };
+      },
+    },
+    createContentAddressedSemanticRuntimeStub({
+      async query(_root, target, _query, policy) {
+        methods.push([target.retrievalMethod, policy.ranking]);
+        return {
+          mode: "semantic",
+          profileId: "a".repeat(64),
+          coverage: "complete",
+          ranking: policy.ranking,
+          results: [],
+        };
+      },
+    }),
+  );
+  const cases = [
+    [{}, "multi-view-vector", "rrf60"],
+    [{ retrievalMethod: "multi-view-vector" }, "multi-view-vector", "vector"],
+    [{ retrievalMethod: "single-vector" }, "single-vector", "vector"],
+    [{ retrievalMethod: "multi-view-vector", ranking: "rrf60" }, "multi-view-vector", "rrf60"],
+    [{ ranking: "vector" }, "multi-view-vector", "vector"],
+  ] as const;
+  for (const [options, , ranking] of cases) {
+    const response = await instance.handle(
+      request({
+        storageRoot: "/tmp/method-query",
+        query: { text: "Method selection", ...options },
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ coverage: "complete", ranking });
+  }
+  expect(methods).toEqual(cases.map(([, method, ranking]) => [method, ranking]));
+  const invalid = [
+    ...["simple", "multi-view", "multiview", null, 1, false, {}].map((retrievalMethod) => ({
+      retrievalMethod,
+    })),
+    { retrievalMethod: "single-vector", ranking: "rrf60" },
+    { ranking: "hybrid" },
+    { ranking: null },
+  ];
+  for (const options of invalid) {
+    const response = await instance.handle(
+      request({
+        storageRoot: "/tmp/method-query",
+        query: { text: "Method selection", ...options },
+      }),
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ error: { code: "usage.invalid" } });
+  }
+  expect(methods).toHaveLength(cases.length);
+  const keyword = await instance.handle(
+    request({
+      storageRoot: "/tmp/method-query",
+      query: { text: "Method selection", mode: "keyword", retrievalMethod: null },
+    }),
+  );
+  expect(keyword.status).toBe(200);
+  expect(keywordCalls).toBe(1);
+  expect(methods).toHaveLength(cases.length);
+});
+
+test.each([
+  [new KeywordIndexUnavailableError(), 503, "query.unavailable"],
+  [new KeywordIndexError(), 500, "query.failed"],
+] as const)("reports an unrecoverable fused keyword failure (%s)", async (error, status, code) => {
+  const instance = app(
+    {
+      async query() {
+        throw new Error("Unexpected fallback");
+      },
+    },
+    createContentAddressedSemanticRuntimeStub({
+      async query() {
+        throw error;
+      },
+    }),
+  );
+  const response = await instance.handle(
+    request({ storageRoot: "/tmp/query-controller", query: { text: "deployment" } }),
+  );
+  expect(response.status).toBe(status);
+  expect(await response.json()).toEqual({
+    error: { code, message: expect.stringContaining("--mode multi-view-vector") },
+  });
+});
+
+test("returns the preparation ID without a ranking while the model is preparing", async () => {
+  const pending = { state: "preparing", preparationId: crypto.randomUUID() } as const;
+  const instance = app(
+    { query: async () => ({ mode: "keyword", results: [] }) },
+    createContentAddressedSemanticRuntimeStub({ query: async () => pending }),
+  );
+  const response = await instance.handle(
+    request({ storageRoot: "/tmp/query-controller", query: { text: "deployment" } }),
+  );
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual(pending);
 });

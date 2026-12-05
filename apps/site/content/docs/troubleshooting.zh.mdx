@@ -1,81 +1,59 @@
 ---
 title: 故障排查
-description: 排查安装、模型准备和检索问题。
+description: 按现象快速定位 PATH、模型准备、Backend 冲突、索引/模型校验失败与 trace 排障。
 icon: Wrench
 ---
 
-## Agent 找不到 `lore`
+## 常见现象速查
 
-在启动 Agent 的环境中运行 `lore --version`。如果终端中正常、Agent 中失败，检查 Agent 的 `PATH` 是否包含 `~/.local/bin`，然后重启应用。详见[安装](./installation)。
+| 现象 / 错误码 | 首选处理方式 |
+| --- | --- |
+| Agent 找不到 `lore` | 在 Agent 所用终端确认 `lore --version`；macOS/Linux 把 `~/.local/bin` 加入 `PATH` 后重启应用。 |
+| 查询返回 `state: preparing`（退出码 `1`） | 运行 `lore model load` 等待模型就绪，再重试原查询。 |
+| 查询返回 `state: indexing`（退出码 `1`） | 用返回的 ID 运行 `lore index operation <operation-id>` 查看进度，完成后重试。 |
+| `semantic.index-incompatible` 或索引缺失 | 运行 `lore index rebuild`（或 `lore index build`），有 operation ID 时等待完成再重试。 |
+| `backend.protocol-mismatch` | 运行 `lore backend stop --if-idle`；仅在返回 `state: stopped` 后运行 `lore backend start` 并重试。若返回 `deferred`，保留正在运行的实例，不要强停。 |
+| `backend.build-mismatch` | 先用 `lore backend status --json` 与 `lore --version --json` 核对运行时构建身份，确认 CLI 与运行中 Backend 来自同一构建后再按需重启空闲实例。 |
+| `backend.unavailable` | 运行 `lore backend start` 后重试。 |
+| 查询返回空结果 | 运行 `lore pack list --details` 确认已安装相关 Pack，并把任务描述写得更具体。 |
+| `embedding.native-resource-invalid` | 重新安装完整的匹配 CLI 发行包（必须保留同目录 `native/<target>/`）；重下模型文件无法修复。 |
+| `embedding.resource-invalid` | 运行 `lore model status --json` 定位校验失败的模型文件，修正或替换后运行 `lore model load`。 |
+| `query.config-invalid` / `backend.config-invalid` | 按报错指出的字段名修正或删除 `~/.lorelum/config.yaml` 中对应配置（若报错指向 `LORELUM_*` 环境变量覆盖，则修正对应环境变量）。 |
 
-## 命令失败时先查看原始 trace
+---
 
-普通 CLI failure 会在 stderr 显示 code、message、recovery 和 `diagnostics.traceId`。这个 trace 属于原始调用，重试前先复制它：
+## 先查原始调用的 trace
+
+CLI 失败时会输出 `diagnostics.traceId`——默认文本模式输出在 stderr，传入 `--json` 时输出在 **stdout** 的 JSON envelope 中。重试前先复制它，只查看本次失败的本机日志：
 
 ```sh
 lore logs --trace-id <traceId> --limit 100
 ```
 
-该命令只读取已经与这次调用关联的 Lorelum 管理日志；不会启动 Backend 或模型、下载内容、重新执行 query，也不会查看其他调用。`missingEvidence` 表示保留下来的证据存在限制：文件缺失、已轮转、已损坏，或此前没有记录 debug，都不能证明另一个原因。
-
-如果现有记录仍无法解释问题，并且你能控制安全的最小复现，再使用 `--debug`：
+`lore logs` 只读本地日志，不会启动 Backend 或重跑失败命令。如果已有记录不足以定位且允许做最小复现，再执行一次带 `--debug` 的调用（会生成一条**新的** trace ID）：
 
 ```sh
-lore --debug query "相同的最小任务描述"
+lore --debug query "<最小复现问题描述>"
 ```
 
-这次复现会产生新的 trace，不能把它的日志当作原始 failure 的现场。只有需要 protocol 字段或脚本需要 JSON envelope 时才使用 `--json`；不要为了取得原始 trace 而重跑命令。
+Hook 的 stdout 必须保持宿主协议格式，不附带 trace。排查 Hook 反复失败时，可在[配置](./configuration#配置错误与-logging-回退)中设 `logging.level: debug`，再用 `lore logs --source hook.<host>` 或 `lore logs --source backend` 查看。
 
-Host Hook 的 stdout 保持宿主 raw protocol，不会附带普通 CLI diagnostics。不要从它的 stdout 解析 trace。若 Hook 问题反复出现，可设置 `logging.level: debug`，或通过宿主支持的路径复现，再有意识地检查产生的本机证据。
+## 用关键词模式隔离语义问题
 
-## 查询返回 `preparing`
-
-这是退出码为 `1` 的成功响应：模型准备已接受，但在 CLI 的观察时间内尚未就绪。检查状态并等待加载完成：
-
-```sh
-lore model status
-lore model load
-```
-
-重新运行原来的 query。如果返回 index 缺失，再检查并构建 index：
-
-```sh
-lore index status
-lore index build
-```
-
-如果返回 `semantic.index-incompatible`，应运行 `lore index rebuild`。构建被接受后可能仍在后台执行，用 `lore index operation <operation-id>` 跟踪 operation ID；涉及 Store 的命令使用同一个 `--store-root`。恢复步骤见 [Index 命令](./reference/indexing)。
-
-## 查询没有结果
-
-运行 `lore pack list --details`，确认当前 Store 已安装目标 Pack。查询中写清任务和决策，避免只写宽泛主题；也可以用 `lore pack list <pack-name>` 浏览 Practice。
-
-空结果、`preparing` 和错误分别表示不同状态。Agent 应先检查 JSON 结果，再决定下一步；详见 [CLI 协议](./cli)。
-
-## 模型下载失败
-
-查看 `error.code`，检查剩余磁盘空间，以及能否访问配置中的模型来源。解决原因后，`lore model load` 会重试并等待加载。模型路径、缓存和下载设置见 [Embedding 配置](./configuration)。
-
-## 用 keyword 检索诊断
-
-需要离线查找，或想确认问题是否来自模型时，可以运行：
+需要离线检索，或想确认问题是否只出在本地模型/语义运行时：
 
 ```sh
 lore query "authentication token session" --mode keyword
 ```
 
-keyword 按词语匹配。解决 semantic 检索的问题后，再运行原来的自然语言 query。
+关键词模式按词匹配，不依赖 Backend 或模型。语义运行时恢复后再切回默认的自然语言 `lore query`。
 
-## 报告问题
+## 生成本地问题草稿
 
-如果它有助于说明问题，先从选定 trace 生成一份本地、可审阅的草稿：
+如果某条 trace 确认了 Lorelum 的缺陷，先生成一份本地可审阅草稿（保存在 `~/.lorelum/feedback/`，不会自动上传）：
 
 ```sh
 lore feedback draft --trace-id <traceId> --kind bug
 ```
 
-它只会在 `~/.lorelum/feedback/` 下创建 `report.json` 和 `report.md`，不会上传数据、打开 URL 或创建 Issue。默认就会保留已留存的同 trace `error`、`warn`、`info` 调用链：普通 query/结果 context、correlation ID、路径和已记录的 Error stack 都是有价值的本机证据。`--include-logs info` 与默认选择相同；只有需要追加此前已经记录的 debug 时才使用 `--include-logs debug`。若原调用没有 debug record，草稿会标明 `debug-records-not-found`，不会假装能补回 detail。
-
-创建本机草稿不需要因为普通本机证据而额外确认。之后如果你决定创建 Issue 或上传材料，那是另一个明确动作；检查 credential、secret 或你不希望公开的信息即可，普通 query、结果、路径和 stack 不需要一概脱敏。
-
-如果决定提交 Issue，请附上 `lore --version`、平台、执行的命令、返回的错误码，以及确实能帮助维护者复现的、已经审阅过的证据。安全问题请按 [SECURITY.md](https://github.com/lorelum/lorelum/blob/main/SECURITY.md) 报告。
+只有在原 trace 已写入 debug 日志时才追加 `--include-logs debug`。外发前审阅生成的 `report.md` / `report.json`（移除凭据或隐私信息），提 Issue 时附上 `lore --version`、系统平台和复现命令。草稿详情见 [CLI 参考](./cli#本地-feedback-草稿)，安全问题请按 [SECURITY.md](https://github.com/lorelum/lorelum/blob/main/SECURITY.md) 报告。

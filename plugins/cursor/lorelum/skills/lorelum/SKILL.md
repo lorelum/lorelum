@@ -1,72 +1,31 @@
 ---
 name: lorelum
-description: Use Lorelum's injected Pack Catalog to discover and retrieve relevant engineering Practices for the current task or decision, including through the /lore command.
+description: Read this Skill first whenever the user's request matches any Pack in the Lorelum Pack Catalog (including Packs that name a starting `lore get` ID), or before non-trivial work such as reviewing, designing, implementing, debugging, or writing, or when invoked via /lore.
 ---
+<!-- Generated from scripts/skill-guidance/content/skill.md.tmpl and profiles.ts. Run bun run skills:generate to regenerate. -->
 
 # Lorelum
 
-Lorelum is an optional local retrieval layer for engineering Practices. It stores reusable, trigger-conditioned Practices inside Knowledge Packs. It helps Cursor bring relevant team knowledge into planning, implementation, verification, and recovery without becoming a task workflow or mandatory ceremony.
+## Find and read guidance
 
-For normal retrieval, read the default text output directly. It is the complete visual representation of the command's public data, not a summary. Do not parse its layout as a protocol. Use `--json` only while diagnosing an unexpected result, checking protocol/envelope details, or deliberately passing a result to a machine parser.
+Reuse any usable Pack Catalog already in context instead of rerunning `lore pack list --details`. If no usable Catalog is in context and you need to discover installed Packs, run `lore pack list --details` once and reuse it. Do not list Packs merely because a task started or when you already have an exact Practice ID.
 
-## Use the injected Pack Catalog when it is visible
-
-Cursor may receive a compact **Installed Pack Catalog** from the `sessionStart` Hook. The Hook does not block session startup, so the Catalog may be absent from the current task context. Treat a visible Catalog as lightweight routing metadata, not as complete engineering guidance or a hard filter. Each Pack entry includes its current, directly readable `packRoot` view rather than an internal artifact path, while resource files and Practice bodies remain absent. Use each Pack's description and declared stack scope as relevance hints.
-
-When a Catalog is visible in the current task context, reuse it; do not rerun `lore pack list --details` at the start because the Hook already supplies the same metadata. When no Catalog is visible, run `lore pack list --details` once for the task and reuse that result for subsequent ordinary edits, commands, and replies; establishing it this way is the normal path, not a fallback. Either way, do not assume omitted Packs are absent; run `lore pack list --details` again only when refreshing discovery would help the current task or decision.
-
-## Use semantic retrieval for material decisions
-
-When the current scope, plan, high-risk boundary, verification, recovery, or completion moment is worth retrieving engineering guidance for, use this sequence. Describe the task goal, the decision currently being made, and the concrete boundary or constraint:
+- **Known ID:** If the Catalog, a read hint, or the user gives an exact Practice ID for the task, run `lore get <practice-id>` directly (skip `lore query` and `lore pack list --details` for that read). After reading it—or if it is unavailable—use task evidence and `lore query` only for separate open questions.
+- **Unknown ID:** When the task needs guidance and no exact ID is known, query with the observed situation, what you need to decide or do, and the constraints or consequences that matter:
 
 ```sh
-lore query "I am designing idempotent writes for a payment API. I need to decide whether the client or service generates the idempotency key, while preserving database uniqueness and safe retry behavior."
+lore query "A payment may commit before a timeout; clients retry. How should we prevent duplicate charges and test recovery?"
 ```
 
-Then read the complete body of every candidate Practice you will use:
+- **Read before applying:** Use default text output (`--verbose` for all fields, `--json` only for structured parsing or protocol checks). Run `lore get <practice-id>` to read the full Practice before applying it.
+- **Command syntax:** Run documented commands (`lore query`, `lore get`, `lore pack list`) directly without checking `--help` first. Only when a task needs an undocumented command or flag, run the narrowest `lore <command> --help` (use `lore --help` only if the command or group is unknown).
 
-```sh
-lore get <practice-id>
-```
+## Use linked Pack resources
 
-## Protect a host Agent's long-running Backend work
+Resolve `resource:` links against the matching Store source's `packRoot` from `lore get`. Use `lore pack list <pack-name>` to browse a Pack's current root. Copy `assets/` to the workspace before editing, and run `scripts/` only when authorized.
 
-For a multi-step host task that must keep an already running Lorelum Backend available beyond one ordinary query, acquire a task lease before the long-running portion, renew it before expiry while the task continues, and release it in its completion/cancellation path. The lease is machine state, not a user decision: keep its opaque ID private and do not ask the user to operate it. Model preparation and semantic indexing publish their own Backend activity automatically; do not create a lease merely for a short one-shot query.
+## Recovery, diagnostics, and leases
 
-```sh
-lore backend lease acquire
-lore backend lease renew <lease-id>
-lore backend lease release <lease-id>
-```
+Run the default `lore query` directly without checking Backend, model, or index status first. Read [recovery reference](references/semantic-query-recovery.md) only when it returns `preparing`/`indexing`, a blocking Lorelum command fails, the user asks to diagnose a failure or agrees to a local feedback draft, or a multi-step task needs a Backend lease—never fall back to `--mode keyword` automatically, and retry the original command once resolved.
 
-## Diagnose current-trace failures and offer local feedback without interrupting the main task
-
-A normal `lore` text failure displays `diagnostics.traceId`; the `--json` envelope carries the same local correlation ID. It identifies one invocation chain, not a credential, user identity, or public sharing ID.
-
-If a clear Lorelum bug, retrieval/guidance gap, or requested capability does not block the task and the user did not ask for diagnosis, retain only a candidate—no extra logs, draft, upload, or Issue—and finish the task. Make at most one non-blocking feedback offer at the final summary or a visible milestone.
-
-If the failure blocks the task, or the user explicitly asks for diagnosis, inspect only its original trace:
-
-```sh
-lore logs --trace-id <traceId>
-```
-
-Do not scan another trace or arbitrary location, and do not preflight Backend, model, index, or status before this read. Then read [diagnostic recovery](references/semantic-query-recovery.md). It owns evidence limits, controlled debug reproduction, consented local feedback, and semantic-query lifecycle recovery including progressive index operations.
-
-## Use Pack resources when a retrieved Practice points to them
-
-Packs may include optional `references/`, `assets/`, and `scripts/` directories. A Practice can point to one with a normal Markdown link whose target begins with `resource:`, for example:
-
-```markdown
-[API compatibility matrix](resource:references/api-compatibility.md)
-```
-
-The link is the Practice's suggested route for the current task, not an access-control allowlist. When the relevant Pack is already clear, a visible injected Catalog provides its `packRoot` for Pack-level browsing. Resolve the part after `resource:` from the corresponding source shown by `lore get` whenever the selected Practice has a source; this preserves source choice when multiple Packs provide the same Practice. A `packRoot` is a mutable current view, so after a Pack mutation retrieve the current Practice/source again before interpreting a resource. When the user explicitly needs to browse or maintain a Pack, `lore pack list <pack-name>` obtains a fresh `packRoot`. Do not construct paths from a Pack name or use the Store's SQLite/projection layout as an interface.
-
-- Read linked `references/` material only when the Practice needs the extra detail.
-- Copy an `assets/` file to the task destination before editing it; the installed Pack is not a writable work directory.
-- Run a `scripts/` file only under the current task's authorization and with the Practice's stated purpose and inputs. Lorelum never runs Pack scripts automatically during install, validation, query, list, get, indexing, or recovery.
-
-If `lore get` shows multiple sources, preserve their separate roots and do not silently combine their resources or choose one source. A returned root names the current local artifact; if it is no longer available after a Pack update, obtain a fresh locator with `lore get` or `lore pack list`.
-
-The default query is semantic. Do not skip a ready semantic query solely because of expected latency. Do not run backend, model, index, or status commands before this query. Only after the query itself returns a preparation state or an error, read [semantic query recovery](references/semantic-query-recovery.md), follow the relevant recovery path, then retry the same query. Do not silently substitute keyword results for a failed or empty semantic query; use `--mode keyword` only for an intentional offline lookup or semantic-runtime diagnosis. Do not query before every edit, command, or ordinary reply.
+For a non-blocking Lorelum bug or guidance gap when diagnosis was not requested, keep going without reading logs or retrying; at completion or a safe stopping point, briefly report the visible facts once—and offer a local feedback draft only if an original `traceId` is available.

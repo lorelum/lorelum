@@ -2,9 +2,16 @@ import { InvalidQueryRequestError } from "./errors";
 import type { QueryRequest } from "./types";
 
 // Query-domain defaults live here, not in CLI parsing or other protocol adapters.
-const DEFAULT_QUERY_LIMIT = 5;
-const MAX_QUERY_LIMIT = 50;
-const MAX_QUERY_CODE_POINTS = 4_096;
+export const QUERY_REQUEST_LIMITS = Object.freeze({
+  defaultLimit: 5,
+  minLimit: 1,
+  maxLimit: 50,
+  maxCodePoints: 4_096,
+} as const);
+
+const DEFAULT_QUERY_LIMIT = QUERY_REQUEST_LIMITS.defaultLimit;
+const MAX_QUERY_LIMIT = QUERY_REQUEST_LIMITS.maxLimit;
+const MAX_QUERY_CODE_POINTS = QUERY_REQUEST_LIMITS.maxCodePoints;
 
 /** Validate before Store I/O; length is measured after trim in Unicode code points. */
 export function parseQueryRequest(request: QueryRequest): Required<QueryRequest> {

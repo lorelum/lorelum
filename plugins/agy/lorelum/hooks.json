@@ -1,0 +1,30 @@
+{
+  "lorelum": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "lore hook agy || (command printf '%s\\n' '{}' 2>/dev/null || powershell -NoProfile -Command \"Write-Output '{}'\")",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "lore hook agy || (command printf '%s\\n' '{}' 2>/dev/null || powershell -NoProfile -Command \"Write-Output '{}'\")",
+        "timeout": 10
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "lore hook agy || (command printf '%s\\n' '{\"decision\":\"allow\"}' 2>/dev/null || powershell -NoProfile -Command \"Write-Output ('{' + [char]34 + 'decision' + [char]34 + ':' + [char]34 + 'allow' + [char]34 + '}')\")",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

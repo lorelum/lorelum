@@ -11,17 +11,24 @@ The current host integration contract is [agent-integration](../../../openspec/s
 
 The `/lore` command is the explicit entry point: it accepts an optional natural-language question and routes it through the Lorelum Skill.
 
+## Supported features and limits
+
+Cursor provides the Skill, successful-read association, and an asynchronous Main Catalog that can arrive after the first turn. The Skill lists Packs once if no Catalog is visible. Main compact recovery is absent: compaction does not rerun `sessionStart`, and `preCompact` only returns a user message, not model context. Retaining the initial injected context does not refresh later read candidates. Subagent candidates and a separate child Catalog are also absent. See the [capability comparison](https://lorelum.com/en/docs/agent-setup#host-capabilities) and [Cursor guide](https://lorelum.com/en/docs/cursor#supported-features-and-limits).
+
+
 The bundled runtime integration calls `lore hook cursor`, the versioned Cursor Hook ABI. Cursor fires the `sessionStart` Hook when a new conversation starts. The CLI reads the Hook payload from stdin and writes the Cursor envelope — a top-level `additional_context` string — directly to stdout; it does not use the `hookSpecificOutput` wrapper of the Codex and ZCode hosts.
 
 `sessionStart` is fire-and-forget in Cursor: the agent loop does not wait for the Hook, and the Hook cannot block session creation. The injected Catalog is therefore best-effort context. The Lorelum Skill treats it conditionally: when the Catalog is visible in the current task context the Skill reuses it, and when it is not visible the Skill runs `lore pack list --details` once for the task instead. Either way the Skill never reruns discovery before ordinary edits, commands, or replies.
 
-The integration requests Pack-level discovery data, including each current Pack root, but not Practice bodies or resource content. It does not install or update Packs, or automatically run `lore query` or `lore get`; the Skill makes those task-specific decisions and opening the LocalStore still follows its normal lifecycle. When the Hook ABI runs but cannot process its input or read the Store, it writes a diagnostic to stderr and returns a non-blocking response without additional context.
+The integration requests Pack names, descriptions, and stack scopes, not Pack roots, Practice bodies, or resource content. It does not install or update Packs or automatically run query/get; the Skill makes task-specific decisions. Input or Store failures write stderr diagnostics and return a non-blocking response.
 
 ## Integration scope
 
 This Plugin is deliberately CLI-first: it uses the compiled `lore` executable together with the Lorelum Skill, the `/lore` command, and the Cursor `sessionStart` Hook. It does not bundle, configure, or call a local MCP server, and a local MCP wrapper is not a planned Plugin optimization — the Plugin declares no `mcpServers` even though Cursor supports them. MCP is reserved for a separately approved future platform remote-retrieval service.
 
 The Hook command is a bare `lore` invocation resolved from the `PATH` inherited by Cursor; the Plugin ships no hook scripts and does not use `${CURSOR_PLUGIN_ROOT}`.
+
+A `preToolUse` Hook (matcher `^Shell$`, Cursor's name for its terminal tool) prepends two POSIX `export` lines with the host and session identity to Shell commands that qualify under the shared `agent.shellSessionInjection` setting, so a successful `lore get` is associated with the conversation and recorded as a read candidate by a running Backend. The response uses Cursor's flat `updated_input` field without a `permission` decision, so the rewritten command keeps its normal approval flow; the session id is read from `session_id` with a `conversation_id` fallback. Cursor runs Hook commands fail-open, so the bare command needs no output-filtering wrapper, and `lore.cmd` resolves by name under Cursor's Windows PowerShell executor. Cursor's `subagentStart` response cannot carry injected context, so no subagent Hook is registered.
 
 ## Retrieval availability
 

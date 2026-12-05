@@ -4,7 +4,6 @@ import {
   type ModelPreparation,
   type BackendQueryResult,
   EmbeddingError,
-  BackendError,
   PROTOCOL_VERSION,
 } from "@lorelum/backend/protocol";
 
@@ -18,6 +17,7 @@ const complete: BackendQueryResult = {
   mode: "semantic",
   profileId,
   coverage: "complete",
+  ranking: "rrf60",
   indexedPracticeCount: 1,
   totalPracticeCount: 1,
   results: [],
@@ -28,7 +28,6 @@ function backend(overrides: Partial<BackendClient> = {}): BackendClient {
     ...createBackendClient({
       identity: { instanceId: "test", buildIdentity: "test", protocolVersion: PROTOCOL_VERSION },
       secret: "test",
-      buildIdentity: "test",
     }),
     identity: async () => ({
       instanceId: "test",
@@ -142,32 +141,41 @@ test("model preparation observes the caller's full semantic wait budget", async 
   expect(observationBudgets).toEqual([5_000]);
 });
 
-test("annotates a compatibility error with the local automatic recovery policy", async () => {
-  const coordinator: SemanticRuntimeCoordinator = {
-    connect: async () => {
-      throw new BackendError("backend.build-mismatch");
-    },
-    beginModelPreparation: async () => {
-      throw new Error("must not prepare");
-    },
-    observeModelPreparation: async () => {
-      throw new Error("must not observe");
+test("semantic query preserves resource details from a failed preparation status", async () => {
+  const resource = {
+    kind: "native",
+    file: "native/darwin-arm64/llama-server",
+    check: "missing",
+  } as const;
+  const preparation = loadingPreparation();
+  const failed = {
+    ...preparation,
+    status: {
+      ...preparation.status,
+      state: "failed" as const,
+      error: "embedding.native-resource-invalid" as const,
+      resource,
     },
   };
-  await expect(
-    createSemanticRuntimeClient(coordinator, undefined, async () => ({
-      action: "backend.stop-if-idle",
-      automation: "auto",
-      reason: "idle",
-      retry: "original-command",
-    })).query(root, { text: "recover", minCoveragePercent: 0 }),
-  ).rejects.toMatchObject({
-    code: "backend.build-mismatch",
-    recovery: {
-      action: "backend.stop-if-idle",
-      automation: "auto",
-      reason: "idle",
-      retry: "original-command",
+  const client = backend({
+    query: async () => {
+      throw new EmbeddingError("embedding.not-loaded");
     },
+  });
+  const coordinator: SemanticRuntimeCoordinator = {
+    connect: async () => client,
+    beginModelPreparation: async () => preparation,
+    observeModelPreparation: async () => failed,
+  };
+
+  await expect(
+    createSemanticRuntimeClient(coordinator).query(root, {
+      text: "missing runtime",
+      minCoveragePercent: 0,
+    }),
+  ).rejects.toMatchObject({
+    code: "embedding.native-resource-invalid",
+    resource,
+    message: new EmbeddingError("embedding.native-resource-invalid", undefined, resource).message,
   });
 });

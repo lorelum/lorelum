@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { access, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 const productId = "lorelum";
@@ -44,6 +44,32 @@ interface WorkbuddyMarketplace {
   }[];
 }
 
+interface ClaudeMarketplace {
+  readonly name: string;
+  readonly plugins: readonly {
+    readonly name: string;
+    readonly source: string;
+    readonly version?: string;
+  }[];
+}
+
+interface OmpMarketplace {
+  readonly name: string;
+  readonly owner: { readonly name: string };
+  readonly plugins: readonly {
+    readonly name: string;
+    readonly source: string;
+    readonly version: string;
+  }[];
+}
+
+interface OmpPackage {
+  readonly name: string;
+  readonly version: string;
+  readonly files: readonly string[];
+  readonly omp: { readonly extensions: readonly string[] };
+}
+
 function assertHostPluginIdentity(input: {
   readonly hostKey: string;
   readonly manifestName: string;
@@ -70,6 +96,34 @@ function assertMarketplaceVersion(
   }
 }
 
+test("omp keeps its marketplace version aligned with its own package", async () => {
+  const root = join(import.meta.dir, "../..");
+  const manifest = JSON.parse(
+    await readFile(join(root, "plugins/omp/lorelum/package.json"), "utf8"),
+  ) as NativeManifest;
+  const marketplace = JSON.parse(
+    await readFile(join(root, ".omp-plugin/marketplace.json"), "utf8"),
+  ) as {
+    readonly name: string;
+    readonly plugins: readonly {
+      readonly name: string;
+      readonly source: string;
+      readonly version?: string;
+    }[];
+  };
+
+  expect(marketplace.name).toBe("lorelum-plugins");
+  expect(marketplace.plugins).toHaveLength(1);
+  const entry = marketplace.plugins[0]!;
+  expect(entry.name).toBe(productId);
+  assertHostPluginIdentity({
+    hostKey: "omp",
+    manifestName: manifest.name,
+    source: entry.source,
+  });
+  assertMarketplaceVersion(entry.version, manifest.version);
+});
+
 test("host adapters use a stable product ID and host-specific source roots", async () => {
   const root = join(import.meta.dir, "../..");
   const [
@@ -77,10 +131,12 @@ test("host adapters use a stable product ID and host-specific source roots", asy
     zcodeManifest,
     cursorManifest,
     workbuddyManifest,
+    claudeManifest,
     codexMarketplace,
     zcodeMarketplace,
     cursorMarketplace,
     workbuddyMarketplace,
+    claudeMarketplace,
   ] = await Promise.all([
     readFile(join(root, "plugins/codex/lorelum/.codex-plugin/plugin.json"), "utf8").then(
       (content) => JSON.parse(content) as NativeManifest,
@@ -92,6 +148,9 @@ test("host adapters use a stable product ID and host-specific source roots", asy
       (content) => JSON.parse(content) as NativeManifest,
     ),
     readFile(join(root, "plugins/workbuddy/lorelum/.codebuddy-plugin/plugin.json"), "utf8").then(
+      (content) => JSON.parse(content) as NativeManifest,
+    ),
+    readFile(join(root, "plugins/claude/lorelum/.claude-plugin/plugin.json"), "utf8").then(
       (content) => JSON.parse(content) as NativeManifest,
     ),
     readFile(join(root, ".agents/plugins/marketplace.json"), "utf8").then(
@@ -106,12 +165,16 @@ test("host adapters use a stable product ID and host-specific source roots", asy
     readFile(join(root, ".codebuddy-plugin/marketplace.json"), "utf8").then(
       (content) => JSON.parse(content) as WorkbuddyMarketplace,
     ),
+    readFile(join(root, ".claude-plugin/marketplace.json"), "utf8").then(
+      (content) => JSON.parse(content) as ClaudeMarketplace,
+    ),
   ]);
 
   expect(codexMarketplace.name).toBe("lorelum-plugins");
   expect(workbuddyMarketplace.name).toBe("lorelum-plugins");
   expect(zcodeMarketplace.name).toBe("lorelum-plugins");
   expect(cursorMarketplace.name).toBe("lorelum-plugins");
+  expect(claudeMarketplace.name).toBe("lorelum-plugins");
   assertHostPluginIdentity({
     hostKey: "codex",
     manifestName: codexManifest.name,
@@ -132,35 +195,54 @@ test("host adapters use a stable product ID and host-specific source roots", asy
     manifestName: cursorManifest.name,
     source: cursorMarketplace.plugins[0]?.source ?? "",
   });
+  assertHostPluginIdentity({
+    hostKey: "claude",
+    manifestName: claudeManifest.name,
+    source: claudeMarketplace.plugins[0]?.source ?? "",
+  });
   assertMarketplaceVersion(zcodeMarketplace.plugins[0]?.version, zcodeManifest.version);
   assertMarketplaceVersion(cursorMarketplace.plugins[0]?.version, cursorManifest.version);
   assertMarketplaceVersion(workbuddyMarketplace.plugins[0]?.version, workbuddyManifest.version);
-  await expect(access(join(root, ".claude-plugin/marketplace.json"))).rejects.toThrow();
+  assertMarketplaceVersion(claudeMarketplace.plugins[0]?.version, claudeManifest.version);
 });
 
 test("each host registration declares only its own host artifact", async () => {
   const root = join(import.meta.dir, "../..");
-  const [codexMarketplace, zcodeMarketplace, cursorMarketplace, workbuddyMarketplace] =
-    await Promise.all([
-      readFile(join(root, ".agents/plugins/marketplace.json"), "utf8").then(
-        (content) => JSON.parse(content) as CodexMarketplace,
-      ),
-      readFile(join(root, "marketplace.json"), "utf8").then(
-        (content) => JSON.parse(content) as ZCodeMarketplace,
-      ),
-      readFile(join(root, ".cursor-plugin/marketplace.json"), "utf8").then(
-        (content) => JSON.parse(content) as CursorMarketplace,
-      ),
-      readFile(join(root, ".codebuddy-plugin/marketplace.json"), "utf8").then(
-        (content) => JSON.parse(content) as WorkbuddyMarketplace,
-      ),
-    ]);
+  const [
+    codexMarketplace,
+    zcodeMarketplace,
+    cursorMarketplace,
+    workbuddyMarketplace,
+    claudeMarketplace,
+    ompMarketplace,
+  ] = await Promise.all([
+    readFile(join(root, ".agents/plugins/marketplace.json"), "utf8").then(
+      (content) => JSON.parse(content) as CodexMarketplace,
+    ),
+    readFile(join(root, "marketplace.json"), "utf8").then(
+      (content) => JSON.parse(content) as ZCodeMarketplace,
+    ),
+    readFile(join(root, ".cursor-plugin/marketplace.json"), "utf8").then(
+      (content) => JSON.parse(content) as CursorMarketplace,
+    ),
+    readFile(join(root, ".codebuddy-plugin/marketplace.json"), "utf8").then(
+      (content) => JSON.parse(content) as WorkbuddyMarketplace,
+    ),
+    readFile(join(root, ".claude-plugin/marketplace.json"), "utf8").then(
+      (content) => JSON.parse(content) as ClaudeMarketplace,
+    ),
+    readFile(join(root, ".omp-plugin/marketplace.json"), "utf8").then(
+      (content) => JSON.parse(content) as OmpMarketplace,
+    ),
+  ]);
 
   const declaredSources = [
     ...codexMarketplace.plugins.map((plugin) => plugin.source.path),
     ...zcodeMarketplace.plugins.map((plugin) => plugin.source),
     ...cursorMarketplace.plugins.map((plugin) => plugin.source),
     ...workbuddyMarketplace.plugins.map((plugin) => plugin.source),
+    ...claudeMarketplace.plugins.map((plugin) => plugin.source),
+    ...ompMarketplace.plugins.map((plugin) => plugin.source),
   ];
 
   expect(codexMarketplace.plugins.map((plugin) => plugin.source.path)).toEqual([
@@ -175,9 +257,68 @@ test("each host registration declares only its own host artifact", async () => {
   expect(workbuddyMarketplace.plugins.map((plugin) => plugin.source)).toEqual([
     "./plugins/workbuddy/lorelum",
   ]);
+  expect(claudeMarketplace.plugins.map((plugin) => plugin.source)).toEqual([
+    "./plugins/claude/lorelum",
+  ]);
+  expect(ompMarketplace.plugins.map((plugin) => plugin.source)).toEqual(["./plugins/omp/lorelum"]);
   for (const source of declaredSources) {
-    expect(source).toMatch(new RegExp(`^\\./plugins/(codex|zcode|cursor|workbuddy)/${productId}$`));
+    expect(source).toMatch(
+      new RegExp(`^\\./plugins/(codex|zcode|cursor|workbuddy|claude|omp)/${productId}$`),
+    );
   }
+});
+
+test("agy keeps its native root manifest, root hooks.json, and complete generated Skill without a marketplace mirror", async () => {
+  const root = join(import.meta.dir, "../..");
+  const manifest = JSON.parse(
+    await readFile(join(root, "plugins/agy/lorelum/plugin.json"), "utf8"),
+  ) as NativeManifest;
+
+  assertHostPluginIdentity({
+    hostKey: "agy",
+    manifestName: manifest.name,
+    source: "./plugins/agy/lorelum",
+  });
+  expect(manifest.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+  const installedFiles = await Promise.all(
+    [
+      "hooks.json",
+      "skills/lorelum/SKILL.md",
+      "skills/lorelum/references/semantic-query-recovery.md",
+    ].map((path) => Bun.file(join(root, "plugins/agy/lorelum", path)).exists()),
+  );
+  expect(installedFiles).toEqual([true, true, true]);
+  expect(await Bun.file(join(root, "plugins/agy/lorelum/hooks/hooks.json")).exists()).toBe(false);
+  expect(await Bun.file(join(root, "plugins/agy/lorelum/mcp_config.json")).exists()).toBe(false);
+});
+
+test("omp registration keeps its package identity, version and complete native Skill", async () => {
+  const root = join(import.meta.dir, "../..");
+  const [marketplace, manifest] = await Promise.all([
+    readFile(join(root, ".omp-plugin/marketplace.json"), "utf8").then(
+      (content) => JSON.parse(content) as OmpMarketplace,
+    ),
+    readFile(join(root, "plugins/omp/lorelum/package.json"), "utf8").then(
+      (content) => JSON.parse(content) as OmpPackage,
+    ),
+  ]);
+  expect(marketplace.name).toBe("lorelum-plugins");
+  expect(marketplace.owner.name).toBe("Lorelum");
+  expect(marketplace.plugins.map((plugin) => plugin.name)).toEqual([productId]);
+  assertHostPluginIdentity({
+    hostKey: "omp",
+    manifestName: manifest.name,
+    source: marketplace.plugins[0]?.source ?? "",
+  });
+  assertMarketplaceVersion(marketplace.plugins[0]?.version, manifest.version);
+  expect(manifest.files).toContain("skills");
+  expect(manifest.omp.extensions).toEqual(["./extensions/catalog.ts"]);
+  const installedFiles = await Promise.all(
+    ["SKILL.md", "references/semantic-query-recovery.md"].map((path) =>
+      Bun.file(join(root, "plugins/omp/lorelum/skills/lorelum", path)).exists(),
+    ),
+  );
+  expect(installedFiles).toEqual([true, true]);
 });
 
 test("layout validation rejects public host suffixes, cross-host sources, and version drift", () => {
