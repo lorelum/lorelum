@@ -17,6 +17,8 @@
     "db:generate": "bun scripts/db/generate.ts",
     "skills:generate": "bun scripts/skill-guidance/generate.ts --write",
     "skills:check": "bun scripts/skill-guidance/generate.ts --check",
+    "cli-reference:generate": "bun scripts/cli-reference/generate.ts --write",
+    "cli-reference:check": "bun scripts/cli-reference/generate.ts --check",
     "design:lint": "designmd lint DESIGN.md",
     "typecheck": "bun scripts/ci/typecheck.ts",
     "build:native": "bun scripts/native/build-embedding.ts",

@@ -17,6 +17,7 @@ lore query "A payment may commit before a timeout; clients retry. How should we 
 ```
 
 - **Read before applying:** Use default text output (`--verbose` for all fields, `--json` only for structured parsing or protocol checks). Run `lore get <practice-id>` to read the full Practice before applying it.
+- **Command syntax:** Run documented commands (`lore query`, `lore get`, `lore pack list`) directly without checking `--help` first. Only when a task needs an undocumented command or flag, run the narrowest `lore <command> --help` (use `lore --help` only if the command or group is unknown).
 
 {{todo}}
 

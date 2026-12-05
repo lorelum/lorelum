@@ -171,6 +171,7 @@ function command(
       ...indexOperationStoreErrorCodes,
     ],
     exitCodes: [0, 2],
+    ...(isOperation ? {} : { usesStoreRoot: true as const }),
     async handler(invocation) {
       try {
         const root = resolveInvocationStorageRoot(

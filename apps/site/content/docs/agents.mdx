@@ -45,6 +45,7 @@ lore get <practice-id>
 - **Known exact Practice ID:** If the Pack Catalog, a read hint, or the user supplies an applicable exact ID, run `lore get <practice-id>` directly (skip `lore query` and `lore pack list --details` for that read).
 - **Unknown ID:** Run a natural-language `lore query` describing the observed situation, decision/task, and constraints, then read relevant Practices in full with `lore get <practice-id>` before applying them.
 - **Output format:** Read default text directly (`--verbose` for all fields, `--json` only for structured parsing or protocol inspection). Never parse text layout.
+- **Command syntax:** Run documented commands directly without checking `--help` first. Only when a task needs an undocumented command or flag, run the narrowest `lore <command> --help`.
 - **`resource:` links:** Resolve relative to the matching Store source's `packRoot` returned by `lore get`. Copy `assets/` to the workspace before editing; run `scripts/` only when authorized.
 - **Preparation & errors:** Never preflight status before `lore query` and never silently fall back to `--mode keyword`.
 
@@ -55,4 +56,4 @@ lore get <practice-id>
 | Empty results (exit `0`) | Confirm relevant Packs are installed (`lore pack list --details`) or refine the query once if key context was missing. |
 | Blocking failure (exit `2`) | Inspect the original `diagnostics.traceId` with `lore logs --trace-id <id>`, then follow [Troubleshooting](./troubleshooting). |
 
-For exact command schemas in scripts, run `lore describe <command> --json` (see [CLI reference](./cli)).
+For exact command schemas in scripts, run `lore describe <command> --json` (raw Markdown docs: [CLI reference](./cli.md) · [All commands & options](./reference/commands.md)).

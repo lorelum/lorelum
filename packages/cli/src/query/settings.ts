@@ -40,6 +40,11 @@ export const DEFAULT_SEMANTIC_RETRIEVAL_SETTINGS: SemanticRetrievalSettings = Ob
 const maxWaitRule = { kind: "integer", minimum: 0, maximum: 120_000 } as const;
 const coverageRule = { kind: "integer", minimum: 0, maximum: 100 } as const;
 
+export const QUERY_SETTING_RANGES = Object.freeze({
+  maxWaitMs: Object.freeze({ min: maxWaitRule.minimum, max: maxWaitRule.maximum }),
+  minCoveragePercent: Object.freeze({ min: coverageRule.minimum, max: coverageRule.maximum }),
+} as const);
+
 function fileSource(options: LoadConfigOptions): ConfigSource {
   return {
     kind: "file",

@@ -4,7 +4,7 @@ export {
   KeywordIndexError,
   KeywordIndexUnavailableError,
 } from "./errors";
-export { parseQueryRequest } from "./request";
+export { parseQueryRequest, QUERY_REQUEST_LIMITS } from "./request";
 export type {
   QueryRequest,
   QueryHit,

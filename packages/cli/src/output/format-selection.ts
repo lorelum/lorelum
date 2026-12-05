@@ -1,11 +1,25 @@
-import { rootCommand, type CommandDefinition, type CommandOption } from "../registry.js";
+import { commandSegments } from "../command-path.js";
+import {
+  commandOptionFlags,
+  rootCommand,
+  type CommandDefinition,
+  type CommandOption,
+} from "../registry.js";
 import type { OutputFormat } from "./render.js";
+
+export type HelpTarget =
+  | Readonly<{ kind: "root" }>
+  | Readonly<{ kind: "group"; prefix: string }>
+  | Readonly<{ kind: "command"; definition: CommandDefinition }>;
 
 export interface OutputFormatSelection {
   readonly commandName: string | "unknown";
   readonly format: OutputFormat;
+  readonly logLevel?: string;
+  readonly helpTarget?: HelpTarget;
   readonly helpRequested: boolean;
-  readonly helpCanBypassArgumentValidation: boolean;
+  readonly canShortCircuitHelp: boolean;
+  readonly groupJsonRequested: boolean;
   readonly definition?: CommandDefinition;
   readonly response?: NonNullable<CommandOption["response"]>;
 }
@@ -13,167 +27,222 @@ export interface OutputFormatSelection {
 interface ParsedOption {
   readonly flag: string;
   readonly hasInlineValue: boolean;
+  readonly inlineValue: string;
 }
 
-/** Resolves the one explicit JSON override before Commander can emit a usage error. */
+interface PathResolution {
+  readonly definition?: CommandDefinition;
+  readonly groupPrefix?: string;
+  readonly consumedWords: number;
+  readonly hasAnyWord: boolean;
+}
+
+const rootOptionMap = buildOptionMap(rootCommand.options);
+const helpFlagSet = frameworkFlagSet("help");
+const versionOption = rootCommand.options.find((option) => option.behavior === "version");
+const versionFlagSet = frameworkFlagSet("version");
+
+/**
+ * Resolves output format, root response, and Help target before Commander parses argv.
+ * Uses one path-matching pass followed by one option scan so flag rules stay consistent.
+ */
 export function resolveOutputFormat(
   arguments_: readonly string[],
   definitions: readonly CommandDefinition[],
 ): OutputFormatSelection {
-  const childDefinition = findCommandDefinition(arguments_, definitions);
-  const definition = childDefinition ?? (hasCommandWord(arguments_) ? undefined : rootCommand);
-  const response = definition === rootCommand ? findRootResponse(arguments_) : undefined;
+  const path = resolvePath(arguments_, definitions);
+  const definition =
+    path.definition ??
+    (path.hasAnyWord || path.groupPrefix !== undefined ? undefined : rootCommand);
+  const optionMap =
+    definition === undefined || definition === rootCommand
+      ? rootOptionMap
+      : buildOptionMap([...rootCommand.options, ...definition.options]);
+
+  let jsonRequested = false;
+  let helpRequested = false;
+  let versionRequested = false;
+  let hasUnexpectedHelpArgs = false;
+  let logLevel: string | undefined;
+  let wordCount = 0;
+
+  for (let index = 0; index < arguments_.length; index += 1) {
+    const argument = arguments_[index]!;
+    if (argument === "--") {
+      if (index < arguments_.length - 1) hasUnexpectedHelpArgs = true;
+      break;
+    }
+    const parsed = parseOption(argument);
+    if (parsed !== undefined) {
+      if (parsed.flag === "--json" && !parsed.hasInlineValue) jsonRequested = true;
+      if (helpFlagSet.has(parsed.flag) && !parsed.hasInlineValue) helpRequested = true;
+      if (versionFlagSet.has(parsed.flag) && !parsed.hasInlineValue) versionRequested = true;
+
+      const matchedOption = optionMap.get(parsed.flag);
+      if (matchedOption === undefined) {
+        hasUnexpectedHelpArgs = true;
+        continue;
+      }
+      if (matchedOption.value !== undefined) {
+        let value: string | undefined;
+        if (parsed.hasInlineValue) {
+          if (parsed.inlineValue.length === 0) {
+            hasUnexpectedHelpArgs = true;
+          } else {
+            value = parsed.inlineValue;
+          }
+        } else if (index + 1 >= arguments_.length) {
+          hasUnexpectedHelpArgs = true;
+        } else {
+          index += 1;
+          value = arguments_[index]!;
+        }
+        if (value !== undefined) {
+          if (matchedOption.values !== undefined && !matchedOption.values.includes(value)) {
+            hasUnexpectedHelpArgs = true;
+          } else if (matchedOption.behavior === "log-level") {
+            logLevel = value;
+          }
+        }
+      } else if (parsed.hasInlineValue) {
+        hasUnexpectedHelpArgs = true;
+      }
+      continue;
+    }
+    wordCount += 1;
+  }
+
+  const response =
+    definition === rootCommand && versionRequested ? versionOption?.response : undefined;
+  const format: OutputFormat = jsonRequested ? "json" : "text";
+  const helpTarget = selectHelpTarget(definition, path.groupPrefix);
+  const expectedWords =
+    helpTarget?.kind === "command"
+      ? commandSegments(helpTarget.definition.name).length
+      : helpTarget?.kind === "group"
+        ? commandSegments(helpTarget.prefix).length
+        : 0;
+  const cleanHelpInvocation =
+    helpRequested && !versionRequested && !hasUnexpectedHelpArgs && wordCount === expectedWords;
+
   return {
     commandName: response?.command ?? definition?.name ?? "unknown",
-    format: hasJsonFlag(arguments_, definition) ? "json" : "text",
-    helpRequested: hasFrameworkFlag(arguments_, definition, "help"),
-    helpCanBypassArgumentValidation:
-      definition !== undefined && hasOnlyCommandWords(arguments_, definition),
+    format,
+    ...(logLevel === undefined ? {} : { logLevel }),
+    ...(helpTarget === undefined ? {} : { helpTarget }),
+    helpRequested,
+    canShortCircuitHelp:
+      cleanHelpInvocation &&
+      helpTarget !== undefined &&
+      (helpTarget.kind !== "group" || format === "text"),
+    groupJsonRequested: cleanHelpInvocation && helpTarget?.kind === "group" && format === "json",
     ...(definition === undefined ? {} : { definition }),
     ...(response === undefined ? {} : { response }),
   };
 }
 
-function findRootResponse(arguments_: readonly string[]): CommandOption["response"] | undefined {
-  const version = rootCommand.options.find((option) => option.behavior === "version");
-  if (version?.response === undefined) return undefined;
-  const versionFlags = new Set(commandOptionFlags(version));
-  const flags = optionFlags(rootCommand.options);
-  for (let index = 0; index < arguments_.length; index += 1) {
-    const argument = arguments_[index]!;
-    if (argument === "--") break;
-    if (versionFlags.has(argument)) return version.response;
-    const option = parseOption(argument);
-    if (option !== undefined) {
-      index = skipOptionValue(index, option, flags);
-      continue;
-    }
-    return undefined;
-  }
+function selectHelpTarget(
+  definition: CommandDefinition | undefined,
+  groupPrefix: string | undefined,
+): HelpTarget | undefined {
+  if (definition === rootCommand) return { kind: "root" };
+  if (definition !== undefined) return { kind: "command", definition };
+  if (groupPrefix !== undefined) return { kind: "group", prefix: groupPrefix };
   return undefined;
 }
 
-function hasJsonFlag(
-  arguments_: readonly string[],
-  definition: CommandDefinition | undefined,
-): boolean {
-  const flags = optionFlags([...rootCommand.options, ...(definition?.options ?? [])]);
-  for (let index = 0; index < arguments_.length; index += 1) {
-    const argument = arguments_[index]!;
-    if (argument === "--") break;
-    if (argument === "--json") return true;
-    const option = parseOption(argument);
-    if (option !== undefined) index = skipOptionValue(index, option, flags);
-  }
-  return false;
-}
-
-function hasFrameworkFlag(
-  arguments_: readonly string[],
-  definition: CommandDefinition | undefined,
-  behavior: NonNullable<CommandOption["behavior"]>,
-): boolean {
-  const option = rootCommand.options.find((candidate) => candidate.behavior === behavior);
-  if (option === undefined) return false;
-  const selectedFlags = new Set(commandOptionFlags(option));
-  const flags = optionFlags([...rootCommand.options, ...(definition?.options ?? [])]);
-  for (let index = 0; index < arguments_.length; index += 1) {
-    const argument = arguments_[index]!;
-    if (argument === "--") break;
-    if (selectedFlags.has(argument)) return true;
-    const parsed = parseOption(argument);
-    if (parsed !== undefined) index = skipOptionValue(index, parsed, flags);
-  }
-  return false;
-}
-
-function findCommandDefinition(
+function resolvePath(
   arguments_: readonly string[],
   definitions: readonly CommandDefinition[],
-): CommandDefinition | undefined {
+): PathResolution {
+  const indexed = definitions.map((definition) => ({
+    definition,
+    segments: commandSegments(definition.name),
+  }));
   const words: string[] = [];
-  let matched: CommandDefinition | undefined;
-  const globalFlags = optionFlags(rootCommand.options);
+  let matchedDefinition: CommandDefinition | undefined;
+  let matchedGroupPrefix: string | undefined;
+  let consumedWords = 0;
+
   for (let index = 0; index < arguments_.length; index += 1) {
     const argument = arguments_[index]!;
     if (argument === "--") break;
-    const option = parseOption(argument);
-    if (option !== undefined) {
-      index = skipOptionValue(index, option, globalFlags);
+    const parsed = parseOption(argument);
+    if (parsed !== undefined) {
+      if (!parsed.hasInlineValue && rootOptionMap.get(parsed.flag)?.value !== undefined) index += 1;
       continue;
     }
     words.push(argument);
-    const prefix = words.join(".");
-    const definition = definitions.find((candidate) => candidate.name === prefix);
-    const hasChildren = definitions.some((candidate) => candidate.name.startsWith(`${prefix}.`));
-    if (definition !== undefined) {
-      matched = definition;
-      if (!hasChildren) return definition;
+    const exact = indexed.find((entry) => segmentsEqual(entry.segments, words));
+    const hasChildren = indexed.some(
+      (entry) => entry.segments.length > words.length && segmentsPrefix(entry.segments, words),
+    );
+    if (exact !== undefined) {
+      matchedDefinition = exact.definition;
+      matchedGroupPrefix = undefined;
+      consumedWords = words.length;
+      if (!hasChildren) break;
       continue;
     }
-    if (!hasChildren) return matched;
-  }
-  return matched;
-}
-
-function hasCommandWord(arguments_: readonly string[]): boolean {
-  const flags = optionFlags(rootCommand.options);
-  for (let index = 0; index < arguments_.length; index += 1) {
-    const argument = arguments_[index]!;
-    if (argument === "--") break;
-    const option = parseOption(argument);
-    if (option !== undefined) {
-      index = skipOptionValue(index, option, flags);
+    if (hasChildren) {
+      matchedGroupPrefix = words.join(".");
+      consumedWords = words.length;
       continue;
     }
-    return true;
-  }
-  return false;
-}
-
-function hasOnlyCommandWords(
-  arguments_: readonly string[],
-  definition: CommandDefinition,
-): boolean {
-  const flags = optionFlags([...rootCommand.options, ...definition.options]);
-  let wordCount = 0;
-  for (let index = 0; index < arguments_.length; index += 1) {
-    const argument = arguments_[index]!;
-    if (argument === "--") break;
-    const option = parseOption(argument);
-    if (option !== undefined) {
-      index = skipOptionValue(index, option, flags);
-      continue;
+    // If we only matched a group prefix so far and the next word is not a valid child,
+    // clear the group match so `lore pack unknown --help` fails as an invalid command path.
+    if (matchedDefinition === undefined) {
+      matchedGroupPrefix = undefined;
+      consumedWords = 0;
     }
-    wordCount += 1;
+    break;
   }
-  return wordCount <= definition.name.split(".").length;
+
+  return {
+    ...(matchedDefinition === undefined ? {} : { definition: matchedDefinition }),
+    ...(matchedGroupPrefix === undefined ? {} : { groupPrefix: matchedGroupPrefix }),
+    consumedWords,
+    hasAnyWord: words.length > 0,
+  };
 }
 
-function optionFlags(options: readonly CommandOption[]): ReadonlyMap<string, boolean> {
-  const flags = new Map<string, boolean>();
+function segmentsEqual(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    if (left[index] !== right[index]) return false;
+  }
+  return true;
+}
+
+function segmentsPrefix(segments: readonly string[], prefix: readonly string[]): boolean {
+  if (segments.length < prefix.length) return false;
+  for (let index = 0; index < prefix.length; index += 1) {
+    if (segments[index] !== prefix[index]) return false;
+  }
+  return true;
+}
+
+function buildOptionMap(options: readonly CommandOption[]): ReadonlyMap<string, CommandOption> {
+  const map = new Map<string, CommandOption>();
   for (const option of options) {
-    for (const flag of commandOptionFlags(option)) flags.set(flag, option.value !== undefined);
+    for (const flag of commandOptionFlags(option)) map.set(flag, option);
   }
-  return flags;
+  return map;
 }
 
-function commandOptionFlags(option: CommandOption): readonly string[] {
-  return [option.longFlag, ...(option.shortFlag === undefined ? [] : [option.shortFlag])];
+function frameworkFlagSet(behavior: NonNullable<CommandOption["behavior"]>): ReadonlySet<string> {
+  const option = rootCommand.options.find((candidate) => candidate.behavior === behavior);
+  return new Set(option === undefined ? [] : commandOptionFlags(option));
 }
 
 function parseOption(argument: string): ParsedOption | undefined {
-  if (!argument.startsWith("-")) return undefined;
+  if (!argument.startsWith("-") || argument === "-") return undefined;
   const separator = argument.indexOf("=");
   return separator === -1
-    ? { flag: argument, hasInlineValue: false }
-    : { flag: argument.slice(0, separator), hasInlineValue: true };
-}
-
-function skipOptionValue(
-  index: number,
-  option: ParsedOption,
-  flags: ReadonlyMap<string, boolean>,
-): number {
-  return !option.hasInlineValue && flags.get(option.flag) === true ? index + 1 : index;
+    ? { flag: argument, hasInlineValue: false, inlineValue: "" }
+    : {
+        flag: argument.slice(0, separator),
+        hasInlineValue: true,
+        inlineValue: argument.slice(separator + 1),
+      };
 }

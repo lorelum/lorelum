@@ -29,17 +29,17 @@
 
 text MUST 从同一次成功 handler result 的公开 `data` 生成，并呈现其中每一个 object field、array item 和 scalar value。identity、status、source、ID、进度、diagnostics、metadata、`null`、空 object、空 array 与多行 string 均 MUST 可见；位于 `data` 的 protocol/tool version 同样 MUST 可见。text 可以不重复 JSON envelope 外壳的 `protocolVersion`、顶层 `toolVersion`、`command` 与 `ok`。
 
-默认 text SHALL 使用稳定的树形可读排版。单个 command MAY 使用内部 custom renderer 改善 Help、version 或其他天然面向人类的布局，但 custom renderer MUST 保留同一公开数据的完整信息、顺序和值；它 MUST NOT 读取 Store、连接 Backend、等待 operation、重新排序、过滤字段、推导状态或成为外部 custom-render plugin contract。Agent 与 Skill 可直接阅读 text 的完整信息，但 text 不是供任何调用方以格式化规则解析的协议；需要机器解析时使用 `--json`。
+默认 text SHALL 使用稳定的树形可读排版。单个 command MAY 使用内部 custom renderer 改善 version 或其他天然面向人类的布局，但普通命令的 custom renderer MUST 保留同一公开数据的完整信息、顺序和值；它 MUST NOT 读取 Store、连接 Backend、等待 operation、重新排序、过滤字段、推导状态或成为外部 custom-render plugin contract。默认 text Help 遵循独立能力 `cli-help` 的紧凑导航约定，完整机器发现继续由 `lore describe [command-id] --json`、root/leaf `--help --json` 与显式 `lore describe` text 提供。Agent 与 Skill 可直接阅读 text 的完整信息，但 text 不是供任何调用方以格式化规则解析的协议；需要机器解析时使用 `--json`。
 
 #### Scenario: Generic text retains nested, empty and multiline data
 
 - **WHEN** 任一普通 command 的 `data` 同时包含 nested object、array、空集合、`null` 和多行 string
 - **THEN** 默认 text SHALL 以可读层级显示全部字段和值，不得以摘要、省略号、隐藏 metadata 或第二次数据读取替代它们
 
-#### Scenario: Help uses a more comfortable layout without losing its capability data
+#### Scenario: Explicit describe text retains full capability data while Help stays compact
 
-- **WHEN** 用户运行 `lore --help` 或任一普通 command 的 `--help` 且未传 `--json`
-- **THEN** CLI MAY 使用面向终端浏览的 Help 排版，但 text SHALL 仍完整呈现 command usage、summary、positionals、options、result schema、error codes、exit codes 及 root invocation 包含的 command capabilities
+- **WHEN** 用户运行 `lore describe pack.list`（不传 `--json`）或运行 `lore pack list --help --json`
+- **THEN** 显式 `describe` text 与 JSON Help SHALL 仍完整呈现 command usage、summary、positionals、options、result schema、error codes 与 exit codes；默认 text `--help` 则遵循 `cli-help` 的紧凑导航约定
 
 #### Scenario: Public data is not silently hidden from text
 

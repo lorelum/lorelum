@@ -1,3 +1,6 @@
+import type { ResourceFailure } from "@lorelum/backend/protocol";
+import { commandHelpInvocation } from "../command-path.js";
+
 export const cliErrorCodes = Object.freeze({
   packInvalid: "pack.invalid",
   packNotInstalled: "pack.not-installed",
@@ -64,7 +67,7 @@ export function toVisibleCliError(
     cliError.message === "The command invocation is invalid."
   ) {
     return invalidInvocationError(
-      `Invalid invocation. Run ${helpCommand(command)} to see valid arguments.`,
+      `Invalid invocation. Run ${commandHelpInvocation(command)} to see valid arguments.`,
       { cause: cliError },
     );
   }
@@ -78,18 +81,12 @@ function toCliError(error: unknown, command: string): CliError {
 
   if (isCommanderError(error)) {
     return invalidInvocationError(
-      `${commanderFailureReason(error.code, command)} Run ${helpCommand(command)} to see valid arguments.`,
+      `${commanderFailureReason(error.code, command)} Run ${commandHelpInvocation(command)} to see valid arguments.`,
       { cause: error },
     );
   }
 
   return unexpectedRuntimeError(error);
-}
-
-function helpCommand(command: string): string {
-  return command === "unknown" || command === "lore"
-    ? "lore --help"
-    : `lore ${command.replaceAll(".", " ")} --help`;
 }
 
 function commanderFailureReason(code: string, command: string): string {
@@ -131,4 +128,3 @@ function isCommanderError(error: unknown): error is { code: string } {
     error.code.startsWith("commander.")
   );
 }
-import type { ResourceFailure } from "@lorelum/backend/protocol";

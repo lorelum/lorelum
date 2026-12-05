@@ -14,6 +14,7 @@ import {
   KeywordIndexError,
   KeywordIndexUnavailableError,
   parseQueryRequest,
+  QUERY_REQUEST_LIMITS,
   StoreBusyError,
   StoreRecoveryRequiredError,
   VECTOR_RETRIEVAL_METHOD_IDS,
@@ -46,6 +47,7 @@ import type { SemanticRuntimeClient, SemanticRuntimeResult } from "./runtime-cli
 import {
   DEFAULT_QUERY_SETTINGS,
   loadSemanticRetrievalSettings,
+  QUERY_SETTING_RANGES,
   type QuerySettings,
   type SemanticRetrievalSettings,
 } from "./settings.js";
@@ -295,6 +297,7 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
         longFlag: "--mode",
         description:
           "Use the configured semantic method (default), keyword for offline search, or single-vector / multi-view-vector for pure vector search. Complete semantic multi-view results combine vector and keyword rankings.",
+        helpHint: "keyword is offline; explicit vector methods bypass fusion",
         value: { name: "mode", required: true },
         optionRequired: false,
         defaultValue: "semantic",
@@ -303,12 +306,14 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
       {
         longFlag: "--top-k",
         description: "Return at most this many matching Practices.",
+        helpHint: `Maximum matches: ${QUERY_REQUEST_LIMITS.minLimit}–${QUERY_REQUEST_LIMITS.maxLimit} (default: ${QUERY_REQUEST_LIMITS.defaultLimit})`,
         value: { name: "n", required: true },
         optionRequired: false,
       },
       {
         longFlag: "--max-wait-ms",
         description: "Wait at most this many milliseconds for semantic index progress.",
+        helpHint: `${QUERY_SETTING_RANGES.maxWaitMs.min}–${QUERY_SETTING_RANGES.maxWaitMs.max}; uses query.maxWaitMs if omitted (built-in default: ${DEFAULT_QUERY_SETTINGS.maxWaitMs})`,
         value: { name: "milliseconds", required: true },
         optionRequired: false,
       },
@@ -316,12 +321,14 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
         longFlag: "--min-coverage-percent",
         description:
           "Require this percentage of current Practices before returning a partial result.",
+        helpHint: `${QUERY_SETTING_RANGES.minCoveragePercent.min}–${QUERY_SETTING_RANGES.minCoveragePercent.max}; uses query.minCoveragePercent if omitted (built-in default: ${DEFAULT_QUERY_SETTINGS.minCoveragePercent})`,
         value: { name: "percent", required: true },
         optionRequired: false,
       },
       {
         longFlag: "--require-complete",
         description: "Return only a complete semantic result for this invocation.",
+        helpHint: "Require complete coverage; cannot combine with --min-coverage-percent",
         optionRequired: false,
       },
       {
@@ -330,9 +337,21 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
         optionRequired: false,
       },
     ],
+    help: {
+      argumentNotes: {
+        text: `Non-empty after trim; max ${QUERY_REQUEST_LIMITS.maxCodePoints.toLocaleString("en-US")} Unicode code points.`,
+      },
+      examples: [
+        {
+          id: "root-query",
+          args: ["How should I report an engineering conclusion?"],
+        },
+      ],
+    },
     resultSchema: queryResultSchema,
     errorCodes: queryErrorCodes,
     exitCodes: [0, 1, 2],
+    usesStoreRoot: true,
     async handler(invocation) {
       try {
         if (invocation.options.verbose !== undefined && invocation.options.verbose !== true)
@@ -345,14 +364,14 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
         const maxWaitOverride = parseIntegerOption(
           invocation.options.maxWaitMs,
           "--max-wait-ms",
-          0,
-          120_000,
+          QUERY_SETTING_RANGES.maxWaitMs.min,
+          QUERY_SETTING_RANGES.maxWaitMs.max,
         );
         const minCoverageOverride = parseIntegerOption(
           invocation.options.minCoveragePercent,
           "--min-coverage-percent",
-          0,
-          100,
+          QUERY_SETTING_RANGES.minCoveragePercent.min,
+          QUERY_SETTING_RANGES.minCoveragePercent.max,
         );
         if (invocation.options.requireComplete === true && minCoverageOverride !== undefined) {
           throw invalidInvocationError(

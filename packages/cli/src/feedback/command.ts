@@ -118,6 +118,13 @@ export function createFeedbackCommand(
     resultSchema: feedbackDraftSchema,
     errorCodes: frameworkErrorCodes,
     exitCodes: [0, 2],
+    help: {
+      notes: [
+        "Provide exactly one of --trace-id or --input.",
+        "--trace-id requires --kind; --input cannot combine with --include-logs.",
+      ],
+      examples: [{ args: ["--trace-id", "<traceId>", "--kind", "bug"] }],
+    },
     async handler(invocation) {
       const traceValue = invocation.options.traceId;
       const inputValue = invocation.options.input;

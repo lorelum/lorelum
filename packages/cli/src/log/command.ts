@@ -71,6 +71,7 @@ export function createLogCommands(): readonly CommandDefinition[] {
         {
           longFlag: "--limit",
           description: "Return at most this many records (1-1000).",
+          helpHint: `1–1000 (default: ${DEFAULT_LOG_LIMIT})`,
           value: { name: "count", required: true },
           optionRequired: false,
         },
@@ -78,6 +79,10 @@ export function createLogCommands(): readonly CommandDefinition[] {
       resultSchema: { oneOf: [recordsSchema, pruneSchema] },
       errorCodes: frameworkErrorCodes,
       exitCodes: [0, 2],
+      help: {
+        notes: ["logs prune does not accept --source, --trace-id, --level, or --limit."],
+        examples: [{ args: ["--trace-id", "<traceId>"] }, { args: ["prune"] }],
+      },
       async handler(invocation) {
         const action = invocation.positionals[0];
         const source = invocation.options.source;

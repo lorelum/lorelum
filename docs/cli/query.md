@@ -1,6 +1,6 @@
 # Query installed Practices
 
-当前可观察合同见 [retrieval query OpenSpec](../../openspec/specs/retrieval-query/spec.md)；本页说明 CLI 参数、精简默认 text、完整 text、JSON machine output 与恢复操作。
+当前可观察合同见 [retrieval query OpenSpec](../../openspec/specs/retrieval-query/spec.md)，面向用户的公开参数与默认值以 `lore query --help` 及自动同步的 [全部命令与参数速查](../../apps/site/content/docs/reference/commands.zh.mdx#query) 为准；本页说明内部路由、精简/完整 text、JSON machine output、Backend 协议与恢复细节。
 
 `lore query <text>` 在当前 query context 中检索 Practice 并返回小型 summary。默认使用本地 semantic retrieval；`--mode keyword` 保留离线 FTS5 路径。有效项目目录或其父目录中的 `.lorelum/` 会按父到子合并为 ProjectContext；选中的 LocalStore 根目录不是项目 layer。没有有效项目 layer（包括整条路径没有 `.lorelum/`）或传入 `--no-project` 时，query 使用纯 LocalStore。
 

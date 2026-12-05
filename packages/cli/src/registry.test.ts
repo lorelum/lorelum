@@ -757,3 +757,52 @@ test("registers parent and nested commands from dotted command names", async () 
     data: { name: "config.path", usage: "config path" },
   });
 });
+
+test("reuses already-validated registry snapshots in O(1) without trusting unvalidated frozen arrays", () => {
+  expect(snapshotCommandDefinitions(commandRegistry)).toBe(commandRegistry);
+
+  const customSnapshot = snapshotCommandDefinitions([...commandRegistry, futureCommand]);
+  expect(snapshotCommandDefinitions(customSnapshot)).toBe(customSnapshot);
+
+  const externallyFrozenInvalid = Object.freeze([
+    Object.freeze({
+      ...futureCommand,
+      name: "Invalid Name",
+    }),
+  ]);
+  expect(() => snapshotCommandDefinitions(externallyFrozenInvalid)).toThrow(
+    'Command name "Invalid Name" must be a dotted kebab-case id.',
+  );
+});
+
+test("keeps Help metadata out of describe JSON and declares Store-root Help targets on commands", () => {
+  const queryDescription = describeCommand("query") as Record<string, unknown>;
+  expect(queryDescription.help).toBeUndefined();
+  expect(queryDescription.usesStoreRoot).toBeUndefined();
+  const options = queryDescription.options as Array<Record<string, unknown>>;
+  for (const option of options) {
+    expect(option.helpHint).toBeUndefined();
+  }
+
+  const storeCommands = new Set(
+    commandRegistry
+      .filter((definition) => definition.usesStoreRoot === true)
+      .map((definition) => definition.name),
+  );
+  expect(storeCommands).toEqual(
+    new Set([
+      "pack.install",
+      "pack.list",
+      "pack.outdated",
+      "pack.update",
+      "pack.remove",
+      "pack.migrate",
+      "query",
+      "get",
+      "index.status",
+      "index.build",
+      "index.rebuild",
+      "context.status",
+    ]),
+  );
+});
