@@ -201,6 +201,10 @@ export function createSyncCommand(): CommandDefinition {
     resultSchema: syncResultSchema,
     errorCodes: syncErrors,
     exitCodes: [0, 2],
+    help: {
+      notes: ["Provide either --practice <id> or --all."],
+      examples: [{ args: ["./my-pack", "--locale", "zh-CN", "--all"] }],
+    },
     async handler({ options, positionals }) {
       try {
         return {

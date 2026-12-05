@@ -1,0 +1,838 @@
+---
+title: 全部命令与参数速查
+description: 从 CLI 命令定义自动生成的完整命令语法、选项、默认值与约束速查表。
+---
+
+> 本页由 `bun run cli-reference:generate` 直接从 CLI 命令定义生成，按与 `lore --help` 相同的任务分组与命令族组织。工作流说明、结果状态与故障恢复见 [CLI 参考](../cli) 与各专题页；本机已安装版本请以 `lore <command> --help` 或 `lore describe <id> --json` 为准（纯 Markdown 版本见 [`commands.md`](./commands.md)）。
+
+## 全局选项
+
+| 选项 | 说明 |
+| --- | --- |
+| `-h, --help` | Show command help (add --json for machine metadata). |
+| `--json` | Return the complete JSON protocol envelope. |
+| `-V, --version` | Return build info and CLI/Backend protocol versions. |
+| `--debug` | Record debug-level local logs for this invocation without changing configuration. |
+| `--log-level <level>` | Set stderr log verbosity. Values: error \| warn \| info \| debug. Default: error. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+## 首次使用
+
+### pack
+
+Manage installed Knowledge Packs（本机查看子命令：`lore pack --help`）
+
+#### install
+
+Install a Knowledge Pack into the selected local Store.
+
+```sh
+lore pack install [pack[@version]] [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `[pack[@version]]` | 可选。 |
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--registry <source>` | Use a saved Registry alias or a supported remote Git repository. |
+| `--path <directory>` | Use one local Pack directory instead of a Pack name or --registry. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+**约束说明**
+
+- Provide either &lt;pack[@version]&gt; (optionally with --registry) or --path &lt;directory&gt;, not both.
+
+**示例**
+
+```sh
+lore pack install agentic-coding
+lore pack install --path ./my-pack
+```
+
+机读契约：`lore describe pack.install --json`
+
+#### list
+
+List installed Packs and their Practice catalogs from the LocalStore.
+
+```sh
+lore pack list [pack] [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `[pack]` | Pack name to browse its Practice catalog and current packRoot. |
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--details` | Include rich metadata for every installed Pack. |
+| `--verbose` | Show every result field in text output; JSON is always complete. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+**约束说明**
+
+- Provide either a Pack name or --details, not both.
+
+**示例**
+
+```sh
+lore pack list
+lore pack list --details
+lore pack list agentic-coding
+```
+
+机读契约：`lore describe pack.list --json`
+
+#### outdated
+
+Check installed Packs for higher stable releases without downloading. Use --registry only with named Packs.
+
+```sh
+lore pack outdated [pack...] [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `[pack...]` | 可选。 |
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--registry <source>` | Use a saved Registry alias or a supported remote Git repository. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+机读契约：`lore describe pack.outdated --json`
+
+#### update
+
+Update one named Pack, several targets, or all installed Packs. Only named targets accept --registry. Batch updates without exact versions only upgrade.
+
+```sh
+lore pack update [pack[@version]...] [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `[pack[@version]...]` | 可选。 |
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--registry <source>` | Use a saved Registry alias or a supported remote Git repository. |
+| `--path <directory>` | Use one local Pack directory instead of a Pack name or --registry. |
+| `-i, --interactive` | Select updates in a terminal; cannot combine with names, --path, --registry, or --json. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+**约束说明**
+
+- Only named targets accept --registry; --path and -i cannot combine with names or --registry.
+
+**示例**
+
+```sh
+lore pack update
+lore pack update agentic-coding
+lore pack update -i
+```
+
+机读契约：`lore describe pack.update --json`
+
+#### remove
+
+Remove an installed Knowledge Pack from the selected local Store.
+
+```sh
+lore pack remove <pack> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<pack>` | 必填。 |
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+机读契约：`lore describe pack.remove --json`
+
+#### migrate
+
+Migrate an existing alpha Pack Store in place. Refresh saved Pack roots afterward.
+
+```sh
+lore pack migrate [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+机读契约：`lore describe pack.migrate --json`
+
+### init
+
+Create an editable .lorelum/config.yaml in the current directory once.
+
+```sh
+lore init [options]
+```
+
+机读契约：`lore describe init --json`
+
+## 知识检索
+
+### query
+
+Find current Practices by semantic or keyword relevance.
+
+```sh
+lore query <text> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<text>` | Non-empty after trim; max 4,096 Unicode code points. |
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--mode <mode>` | semantic (default), keyword, single-vector, multi-view-vector; keyword is offline; explicit vector methods bypass fusion |
+| `--top-k <n>` | Maximum matches: 1–50 (default: 5) |
+| `--max-wait-ms <milliseconds>` | 0–120000; uses query.maxWaitMs if omitted (built-in default: 3000) |
+| `--min-coverage-percent <percent>` | 0–100; uses query.minCoveragePercent if omitted (built-in default: 0) |
+| `--require-complete` | Require complete coverage; cannot combine with --min-coverage-percent |
+| `--verbose` | Show every result field in text output; JSON is always complete. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+**示例**
+
+```sh
+lore query "How should I report an engineering conclusion?"
+```
+
+机读契约：`lore describe query --json`
+
+### get
+
+Read one current Practice by its exact ID from the selected query context.
+
+```sh
+lore get <practice-id> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<practice-id>` | 必填。 |
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--verbose` | Show every result field in text output; JSON is always complete. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+
+**示例**
+
+```sh
+lore get agentic-coding.delivery.lead-with-engineering-conclusion
+```
+
+机读契约：`lore describe get --json`
+
+### registry
+
+Manage Registry sources and browse remote Packs（本机查看子命令：`lore registry --help`）
+
+#### list
+
+List the built-in and saved Registry sources without accessing remotes.
+
+```sh
+lore registry list [options]
+```
+
+机读契约：`lore describe registry.list --json`
+
+#### packs
+
+Browse a Registry, showing the newest release of each Pack (including prereleases).
+
+```sh
+lore registry packs [source] [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `[source]` | 可选。 |
+
+机读契约：`lore describe registry.packs --json`
+
+#### add
+
+Save one validated Registry source under a local alias.
+
+```sh
+lore registry add <alias> [locator] [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<alias>` | 必填。 |
+| `[locator]` | 可选。 |
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--path <repository>` | Use a local Git worktree containing .lorelum/registry.yaml. |
+
+**约束说明**
+
+- Provide either [locator] or --path &lt;repository&gt;, not both.
+
+**示例**
+
+```sh
+lore registry add team https://github.com/org/lorelum-packs.git
+lore registry add local --path ./my-registry
+```
+
+机读契约：`lore describe registry.add --json`
+
+#### set-default
+
+Choose the default Registry for browsing, new installs, and Packs without a recorded update source.
+
+```sh
+lore registry set-default <alias|official> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<alias\|official>` | 必填。 |
+
+机读契约：`lore describe registry.set-default --json`
+
+#### remove
+
+Remove one saved Registry source.
+
+```sh
+lore registry remove <alias> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<alias>` | 必填。 |
+
+机读契约：`lore describe registry.remove --json`
+
+## 诊断排障
+
+### logs
+
+View managed local logs or prune retained files.
+
+```sh
+lore logs [action] [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `[action]` | Allowed values: prune. |
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--source <source>` | Limit records to one stable logger source. |
+| `--trace-id <trace-id>` | Limit records to one invocation trace. |
+| `--level <level>` | Limit records to one local log level. Values: error \| warn \| info \| debug. |
+| `--limit <count>` | 1–1000 (default: 100) |
+
+**约束说明**
+
+- logs prune does not accept --source, --trace-id, --level, or --limit.
+
+**示例**
+
+```sh
+lore logs --trace-id <traceId>
+lore logs prune
+```
+
+机读契约：`lore describe logs --json`
+
+### context status
+
+Show the active ProjectContext without exposing source paths or Practice bodies.
+
+```sh
+lore context status [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+
+机读契约：`lore describe context.status --json`
+
+### cache
+
+Inspect or clear derived query cache（本机查看子命令：`lore cache --help`）
+
+#### status
+
+Report user-level derived query cache state without reading project sources.
+
+```sh
+lore cache status [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+机读契约：`lore describe cache.status --json`
+
+#### prune
+
+Remove unused user-level derived query artifacts while preserving active operations.
+
+```sh
+lore cache prune [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+机读契约：`lore describe cache.prune --json`
+
+### feedback draft
+
+Create a local, reviewable feedback draft from one trace or an advanced input file.
+
+```sh
+lore feedback draft [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--trace-id <trace-id>` | Use one normal CLI diagnostics trace as the local evidence root. |
+| `--kind <kind>` | Choose whether this local draft describes a bug or an improvement. Values: bug \| improvement. |
+| `--include-logs <level>` | Keep the default info logs explicit, or add already-recorded same-trace debug logs. Values: info \| debug. |
+| `--output <directory>` | Write a unique draft directory below this local directory. |
+| `--input <file>` | Advanced: load a versioned manual observation from a file or stdin (-). |
+
+**约束说明**
+
+- Provide exactly one of --trace-id or --input.
+- --trace-id requires --kind; --input cannot combine with --include-logs.
+
+**示例**
+
+```sh
+lore feedback draft --trace-id <traceId> --kind bug
+```
+
+机读契约：`lore describe feedback.draft --json`
+
+## 进阶管理
+
+### backend
+
+Manage the local Backend daemon（本机查看子命令：`lore backend --help`）
+
+#### start
+
+Start or reuse the local backend; optionally require this exact build.
+
+```sh
+lore backend start [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--current-build` | Ensure this exact build is running; switch another build only when the backend is idle. |
+
+机读契约：`lore describe backend.start --json`
+
+#### status
+
+Report the current local backend status without starting it.
+
+```sh
+lore backend status [options]
+```
+
+机读契约：`lore describe backend.status --json`
+
+#### stop
+
+Stop the local backend, or safely hand it off only when it is idle.
+
+```sh
+lore backend stop [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--if-idle` | Stop only a verified idle Backend; active or unknown work is left running. |
+
+机读契约：`lore describe backend.stop --json`
+
+#### lease acquire
+
+Acquire a machine-managed Backend task lease.
+
+```sh
+lore backend lease acquire [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--ttl-ms <milliseconds>` | 1000–300000 (default: 60000) |
+
+机读契约：`lore describe backend.lease.acquire --json`
+
+#### lease renew
+
+Renew a machine-managed Backend task lease.
+
+```sh
+lore backend lease renew <lease-id> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<lease-id>` | 必填。 |
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--ttl-ms <milliseconds>` | 1000–300000 (default: 60000) |
+
+机读契约：`lore describe backend.lease.renew --json`
+
+#### lease release
+
+Release a machine-managed Backend task lease.
+
+```sh
+lore backend lease release <lease-id> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<lease-id>` | 必填。 |
+
+机读契约：`lore describe backend.lease.release --json`
+
+### model
+
+Manage the embedding model（本机查看子命令：`lore model --help`）
+
+#### status
+
+Report embedding model status without loading it.
+
+```sh
+lore model status [options]
+```
+
+机读契约：`lore describe model.status --json`
+
+#### load
+
+Load the configured embedding model.
+
+```sh
+lore model load [options]
+```
+
+机读契约：`lore describe model.load --json`
+
+#### unload
+
+Unload the embedding model.
+
+```sh
+lore model unload [options]
+```
+
+机读契约：`lore describe model.unload --json`
+
+### index
+
+Inspect or rebuild the semantic index（本机查看子命令：`lore index --help`）
+
+#### status
+
+Report the selected query context's semantic index status.
+
+```sh
+lore index status [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+机读契约：`lore describe index.status --json`
+
+#### build
+
+Build a semantic index for the selected query context.
+
+```sh
+lore index build [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+机读契约：`lore describe index.build --json`
+
+#### rebuild
+
+Replace the selected query context's semantic index.
+
+```sh
+lore index rebuild [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+机读契约：`lore describe index.rebuild --json`
+
+#### operation
+
+Report a semantic index operation.
+
+```sh
+lore index operation <operation-id> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<operation-id>` | 必填。 |
+
+机读契约：`lore describe index.operation --json`
+
+### validate
+
+Validate a Pack and report localization state.
+
+```sh
+lore validate <pack-root> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<pack-root>` | 必填。 |
+
+机读契约：`lore describe validate --json`
+
+### format
+
+Format canonical and localized Pack source files.
+
+```sh
+lore format <pack-root> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<pack-root>` | 必填。 |
+
+机读契约：`lore describe format --json`
+
+### i18n sync
+
+Synchronize selected localized Practices with canonical sources.
+
+```sh
+lore i18n sync <pack-root> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<pack-root>` | 必填。 |
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--locale <locale>` | Required. BCP 47 locale to synchronize. |
+| `--source-locale <locale>` | Canonical source BCP 47 locale (required for a new manifest). |
+| `--practice <id>` | Synchronize one Practice by id. |
+| `--all` | Synchronize all existing localized Practices. |
+
+**约束说明**
+
+- Provide either --practice &lt;id&gt; or --all.
+
+**示例**
+
+```sh
+lore i18n sync ./my-pack --locale zh-CN --all
+```
+
+机读契约：`lore describe i18n.sync --json`
+
+### update
+
+Check for a newer Lorelum release; apply only for default installer installations.
+
+```sh
+lore update [options]
+```
+
+**选项与适用上下文参数**
+
+| 选项 | 说明 |
+| --- | --- |
+| `--channel <channel>` | Select stable or prerelease releases for this check. Values: stable \| prerelease. |
+| `--apply` | Install an available release if this CLI is managed by the default installer. |
+
+机读契约：`lore describe update --json`
+
+### describe
+
+Return machine-readable command capabilities.
+
+```sh
+lore describe [command] [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `[command]` | Dotted capability ID such as pack.list; omit to inspect every public command contract. |
+
+**约束说明**
+
+- Pass --json for machine discovery; run lore describe --json to list all command IDs.
+
+**示例**
+
+```sh
+lore describe pack.list --json
+lore describe --json
+```
+
+机读契约：`lore describe describe --json`
+
+## 宿主内部命令
+
+以下命令仅供对应宿主的运行时作用域调用，不列在默认 `lore --help` 根菜单中：
+
+### reminder dismiss
+
+Dismiss one pending lookup in the active agent reminder scope without running it.
+
+```sh
+lore reminder dismiss <id> [options]
+```
+
+**位置参数**
+
+| 参数 | 说明 |
+| --- | --- |
+| `<id>` | 必填。 |
+
+机读契约：`lore describe reminder.dismiss --json`

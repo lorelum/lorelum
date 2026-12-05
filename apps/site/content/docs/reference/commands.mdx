@@ -1,0 +1,838 @@
+---
+title: All commands & options
+description: Auto-generated reference of every public Lorelum CLI command, option, default, and constraint.
+---
+
+> Generated directly from the CLI command definitions via `bun run cli-reference:generate` and organized in the same task groups and command families as `lore --help`. For workflows, result states, and recovery steps, see [CLI reference](../cli) and the topic guides. Always verify your installed binary with `lore <command> --help` or `lore describe <id> --json` (raw Markdown: [`commands.md`](./commands.md)).
+
+## Global options
+
+| Option | Details |
+| --- | --- |
+| `-h, --help` | Show command help (add --json for machine metadata). |
+| `--json` | Return the complete JSON protocol envelope. |
+| `-V, --version` | Return build info and CLI/Backend protocol versions. |
+| `--debug` | Record debug-level local logs for this invocation without changing configuration. |
+| `--log-level <level>` | Set stderr log verbosity. Values: error \| warn \| info \| debug. Default: error. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+## Start here
+
+### pack
+
+Manage installed Knowledge Packs (list subcommands locally: `lore pack --help`)
+
+#### install
+
+Install a Knowledge Pack into the selected local Store.
+
+```sh
+lore pack install [pack[@version]] [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `[pack[@version]]` | Optional. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--registry <source>` | Use a saved Registry alias or a supported remote Git repository. |
+| `--path <directory>` | Use one local Pack directory instead of a Pack name or --registry. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+**Notes**
+
+- Provide either &lt;pack[@version]&gt; (optionally with --registry) or --path &lt;directory&gt;, not both.
+
+**Examples**
+
+```sh
+lore pack install agentic-coding
+lore pack install --path ./my-pack
+```
+
+Machine contract: `lore describe pack.install --json`
+
+#### list
+
+List installed Packs and their Practice catalogs from the LocalStore.
+
+```sh
+lore pack list [pack] [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `[pack]` | Pack name to browse its Practice catalog and current packRoot. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--details` | Include rich metadata for every installed Pack. |
+| `--verbose` | Show every result field in text output; JSON is always complete. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+**Notes**
+
+- Provide either a Pack name or --details, not both.
+
+**Examples**
+
+```sh
+lore pack list
+lore pack list --details
+lore pack list agentic-coding
+```
+
+Machine contract: `lore describe pack.list --json`
+
+#### outdated
+
+Check installed Packs for higher stable releases without downloading. Use --registry only with named Packs.
+
+```sh
+lore pack outdated [pack...] [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `[pack...]` | Optional. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--registry <source>` | Use a saved Registry alias or a supported remote Git repository. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+Machine contract: `lore describe pack.outdated --json`
+
+#### update
+
+Update one named Pack, several targets, or all installed Packs. Only named targets accept --registry. Batch updates without exact versions only upgrade.
+
+```sh
+lore pack update [pack[@version]...] [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `[pack[@version]...]` | Optional. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--registry <source>` | Use a saved Registry alias or a supported remote Git repository. |
+| `--path <directory>` | Use one local Pack directory instead of a Pack name or --registry. |
+| `-i, --interactive` | Select updates in a terminal; cannot combine with names, --path, --registry, or --json. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+**Notes**
+
+- Only named targets accept --registry; --path and -i cannot combine with names or --registry.
+
+**Examples**
+
+```sh
+lore pack update
+lore pack update agentic-coding
+lore pack update -i
+```
+
+Machine contract: `lore describe pack.update --json`
+
+#### remove
+
+Remove an installed Knowledge Pack from the selected local Store.
+
+```sh
+lore pack remove <pack> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<pack>` | Required. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+Machine contract: `lore describe pack.remove --json`
+
+#### migrate
+
+Migrate an existing alpha Pack Store in place. Refresh saved Pack roots afterward.
+
+```sh
+lore pack migrate [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+
+Machine contract: `lore describe pack.migrate --json`
+
+### init
+
+Create an editable .lorelum/config.yaml in the current directory once.
+
+```sh
+lore init [options]
+```
+
+Machine contract: `lore describe init --json`
+
+## Knowledge
+
+### query
+
+Find current Practices by semantic or keyword relevance.
+
+```sh
+lore query <text> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<text>` | Non-empty after trim; max 4,096 Unicode code points. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--mode <mode>` | semantic (default), keyword, single-vector, multi-view-vector; keyword is offline; explicit vector methods bypass fusion |
+| `--top-k <n>` | Maximum matches: 1–50 (default: 5) |
+| `--max-wait-ms <milliseconds>` | 0–120000; uses query.maxWaitMs if omitted (built-in default: 3000) |
+| `--min-coverage-percent <percent>` | 0–100; uses query.minCoveragePercent if omitted (built-in default: 0) |
+| `--require-complete` | Require complete coverage; cannot combine with --min-coverage-percent |
+| `--verbose` | Show every result field in text output; JSON is always complete. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+**Examples**
+
+```sh
+lore query "How should I report an engineering conclusion?"
+```
+
+Machine contract: `lore describe query --json`
+
+### get
+
+Read one current Practice by its exact ID from the selected query context.
+
+```sh
+lore get <practice-id> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<practice-id>` | Required. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--verbose` | Show every result field in text output; JSON is always complete. |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+
+**Examples**
+
+```sh
+lore get agentic-coding.delivery.lead-with-engineering-conclusion
+```
+
+Machine contract: `lore describe get --json`
+
+### registry
+
+Manage Registry sources and browse remote Packs (list subcommands locally: `lore registry --help`)
+
+#### list
+
+List the built-in and saved Registry sources without accessing remotes.
+
+```sh
+lore registry list [options]
+```
+
+Machine contract: `lore describe registry.list --json`
+
+#### packs
+
+Browse a Registry, showing the newest release of each Pack (including prereleases).
+
+```sh
+lore registry packs [source] [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `[source]` | Optional. |
+
+Machine contract: `lore describe registry.packs --json`
+
+#### add
+
+Save one validated Registry source under a local alias.
+
+```sh
+lore registry add <alias> [locator] [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<alias>` | Required. |
+| `[locator]` | Optional. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--path <repository>` | Use a local Git worktree containing .lorelum/registry.yaml. |
+
+**Notes**
+
+- Provide either [locator] or --path &lt;repository&gt;, not both.
+
+**Examples**
+
+```sh
+lore registry add team https://github.com/org/lorelum-packs.git
+lore registry add local --path ./my-registry
+```
+
+Machine contract: `lore describe registry.add --json`
+
+#### set-default
+
+Choose the default Registry for browsing, new installs, and Packs without a recorded update source.
+
+```sh
+lore registry set-default <alias|official> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<alias\|official>` | Required. |
+
+Machine contract: `lore describe registry.set-default --json`
+
+#### remove
+
+Remove one saved Registry source.
+
+```sh
+lore registry remove <alias> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<alias>` | Required. |
+
+Machine contract: `lore describe registry.remove --json`
+
+## Diagnose
+
+### logs
+
+View managed local logs or prune retained files.
+
+```sh
+lore logs [action] [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `[action]` | Allowed values: prune. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--source <source>` | Limit records to one stable logger source. |
+| `--trace-id <trace-id>` | Limit records to one invocation trace. |
+| `--level <level>` | Limit records to one local log level. Values: error \| warn \| info \| debug. |
+| `--limit <count>` | 1–1000 (default: 100) |
+
+**Notes**
+
+- logs prune does not accept --source, --trace-id, --level, or --limit.
+
+**Examples**
+
+```sh
+lore logs --trace-id <traceId>
+lore logs prune
+```
+
+Machine contract: `lore describe logs --json`
+
+### context status
+
+Show the active ProjectContext without exposing source paths or Practice bodies.
+
+```sh
+lore context status [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+
+Machine contract: `lore describe context.status --json`
+
+### cache
+
+Inspect or clear derived query cache (list subcommands locally: `lore cache --help`)
+
+#### status
+
+Report user-level derived query cache state without reading project sources.
+
+```sh
+lore cache status [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+Machine contract: `lore describe cache.status --json`
+
+#### prune
+
+Remove unused user-level derived query artifacts while preserving active operations.
+
+```sh
+lore cache prune [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+Machine contract: `lore describe cache.prune --json`
+
+### feedback draft
+
+Create a local, reviewable feedback draft from one trace or an advanced input file.
+
+```sh
+lore feedback draft [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--trace-id <trace-id>` | Use one normal CLI diagnostics trace as the local evidence root. |
+| `--kind <kind>` | Choose whether this local draft describes a bug or an improvement. Values: bug \| improvement. |
+| `--include-logs <level>` | Keep the default info logs explicit, or add already-recorded same-trace debug logs. Values: info \| debug. |
+| `--output <directory>` | Write a unique draft directory below this local directory. |
+| `--input <file>` | Advanced: load a versioned manual observation from a file or stdin (-). |
+
+**Notes**
+
+- Provide exactly one of --trace-id or --input.
+- --trace-id requires --kind; --input cannot combine with --include-logs.
+
+**Examples**
+
+```sh
+lore feedback draft --trace-id <traceId> --kind bug
+```
+
+Machine contract: `lore describe feedback.draft --json`
+
+## Advanced
+
+### backend
+
+Manage the local Backend daemon (list subcommands locally: `lore backend --help`)
+
+#### start
+
+Start or reuse the local backend; optionally require this exact build.
+
+```sh
+lore backend start [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--current-build` | Ensure this exact build is running; switch another build only when the backend is idle. |
+
+Machine contract: `lore describe backend.start --json`
+
+#### status
+
+Report the current local backend status without starting it.
+
+```sh
+lore backend status [options]
+```
+
+Machine contract: `lore describe backend.status --json`
+
+#### stop
+
+Stop the local backend, or safely hand it off only when it is idle.
+
+```sh
+lore backend stop [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--if-idle` | Stop only a verified idle Backend; active or unknown work is left running. |
+
+Machine contract: `lore describe backend.stop --json`
+
+#### lease acquire
+
+Acquire a machine-managed Backend task lease.
+
+```sh
+lore backend lease acquire [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--ttl-ms <milliseconds>` | 1000–300000 (default: 60000) |
+
+Machine contract: `lore describe backend.lease.acquire --json`
+
+#### lease renew
+
+Renew a machine-managed Backend task lease.
+
+```sh
+lore backend lease renew <lease-id> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<lease-id>` | Required. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--ttl-ms <milliseconds>` | 1000–300000 (default: 60000) |
+
+Machine contract: `lore describe backend.lease.renew --json`
+
+#### lease release
+
+Release a machine-managed Backend task lease.
+
+```sh
+lore backend lease release <lease-id> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<lease-id>` | Required. |
+
+Machine contract: `lore describe backend.lease.release --json`
+
+### model
+
+Manage the embedding model (list subcommands locally: `lore model --help`)
+
+#### status
+
+Report embedding model status without loading it.
+
+```sh
+lore model status [options]
+```
+
+Machine contract: `lore describe model.status --json`
+
+#### load
+
+Load the configured embedding model.
+
+```sh
+lore model load [options]
+```
+
+Machine contract: `lore describe model.load --json`
+
+#### unload
+
+Unload the embedding model.
+
+```sh
+lore model unload [options]
+```
+
+Machine contract: `lore describe model.unload --json`
+
+### index
+
+Inspect or rebuild the semantic index (list subcommands locally: `lore index --help`)
+
+#### status
+
+Report the selected query context's semantic index status.
+
+```sh
+lore index status [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+Machine contract: `lore describe index.status --json`
+
+#### build
+
+Build a semantic index for the selected query context.
+
+```sh
+lore index build [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+Machine contract: `lore describe index.build --json`
+
+#### rebuild
+
+Replace the selected query context's semantic index.
+
+```sh
+lore index rebuild [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+| `--cache-root <path>` | Use an explicit user-level directory for derived query artifacts. |
+
+Machine contract: `lore describe index.rebuild --json`
+
+#### operation
+
+Report a semantic index operation.
+
+```sh
+lore index operation <operation-id> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<operation-id>` | Required. |
+
+Machine contract: `lore describe index.operation --json`
+
+### validate
+
+Validate a Pack and report localization state.
+
+```sh
+lore validate <pack-root> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<pack-root>` | Required. |
+
+Machine contract: `lore describe validate --json`
+
+### format
+
+Format canonical and localized Pack source files.
+
+```sh
+lore format <pack-root> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<pack-root>` | Required. |
+
+Machine contract: `lore describe format --json`
+
+### i18n sync
+
+Synchronize selected localized Practices with canonical sources.
+
+```sh
+lore i18n sync <pack-root> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<pack-root>` | Required. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--locale <locale>` | Required. BCP 47 locale to synchronize. |
+| `--source-locale <locale>` | Canonical source BCP 47 locale (required for a new manifest). |
+| `--practice <id>` | Synchronize one Practice by id. |
+| `--all` | Synchronize all existing localized Practices. |
+
+**Notes**
+
+- Provide either --practice &lt;id&gt; or --all.
+
+**Examples**
+
+```sh
+lore i18n sync ./my-pack --locale zh-CN --all
+```
+
+Machine contract: `lore describe i18n.sync --json`
+
+### update
+
+Check for a newer Lorelum release; apply only for default installer installations.
+
+```sh
+lore update [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--channel <channel>` | Select stable or prerelease releases for this check. Values: stable \| prerelease. |
+| `--apply` | Install an available release if this CLI is managed by the default installer. |
+
+Machine contract: `lore describe update --json`
+
+### describe
+
+Return machine-readable command capabilities.
+
+```sh
+lore describe [command] [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `[command]` | Dotted capability ID such as pack.list; omit to inspect every public command contract. |
+
+**Notes**
+
+- Pass --json for machine discovery; run lore describe --json to list all command IDs.
+
+**Examples**
+
+```sh
+lore describe pack.list --json
+lore describe --json
+```
+
+Machine contract: `lore describe describe --json`
+
+## Host-internal commands
+
+These commands run only inside their host's active runtime scope and are omitted from the default `lore --help` root menu:
+
+### reminder dismiss
+
+Dismiss one pending lookup in the active agent reminder scope without running it.
+
+```sh
+lore reminder dismiss <id> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<id>` | Required. |
+
+Machine contract: `lore describe reminder.dismiss --json`

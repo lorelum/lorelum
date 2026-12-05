@@ -76,6 +76,7 @@ export function createRemoveCommand(services: RemoveCommandServices): CommandDef
     resultSchema,
     errorCodes: uninstallErrorCodes,
     exitCodes: [0, 2],
+    usesStoreRoot: true,
     async handler(invocation) {
       const packName = invocation.positionals[0]!;
       if (!PACK_NAME_REGEX.test(packName))

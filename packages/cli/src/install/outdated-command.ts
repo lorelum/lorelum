@@ -24,6 +24,7 @@ export function createOutdatedCommand(services: InstallCommandServices): Command
     errorCodes: updateErrorCodes,
     resultSchema: reportSchema("outdated"),
     exitCodes: [0, 1, 2],
+    usesStoreRoot: true,
     async handler({ options, positionals, log }) {
       try {
         const selector = optionString(options, "registry");

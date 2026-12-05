@@ -6,21 +6,14 @@ description: 按任务和场景检索已安装 Practice 的完整选项、返回
 `lore query` 在当前查询上下文中检索 Practice（包含所选 Store，以及从父目录继承到 `--project-root`/当前目录的有效项目 `.lorelum/`；传 `--no-project` 可强制仅查 Store）。
 
 ```sh
-lore query <text> [--mode semantic|keyword|single-vector|multi-view-vector] [--top-k <n>] [--store-root <path>] [--project-root <path>] [--no-project] [--cache-root <path>] [--max-wait-ms <n>] [--min-coverage-percent <n>] [--require-complete] [--verbose] [--json]
+lore query <text> [options]
 ```
 
-## 常用选项
+本机精确选项、默认值与取值范围请运行 `lore query --help`（或查阅自动同步的[全部命令与参数速查](./commands#query)）。核心控制项说明：
 
-| 选项 | 默认值 | 说明 |
-| --- | --- | --- |
-| `<text>` | 必填 | 非空自然语言描述（最多 4,096 个 Unicode 码点）。 |
-| `--mode` | `semantic` | `semantic`（遵循 `query.retrievalMethod`，默认 `multi-view-vector` + `rrf60` 融合）、`keyword`（离线词匹配，无需 Backend/模型），或单次指定 `multi-view-vector` / `single-vector`（纯向量排序）。 |
-| `--top-k <n>` | `5` | 返回摘要条数（`1–50`）。 |
-| `--store-root <path>` | 默认 Store | 指定基础 Store 语料。 |
-| `--project-root <path>` / `--no-project` | 当前目录 | 指定项目 `.lorelum/` 根目录或禁用项目层。 |
-| `--cache-root <path>` | `~/.lorelum/cache` | 覆盖派生查询缓存目录。 |
-| `--max-wait-ms` / `--min-coverage-percent` | 配置默认值 | 覆盖本次等待时间与部分结果阈值；`--require-complete` 仅接受完整结果。 |
-| `--verbose` / `--json` | 精简文本 | `--verbose` 输出完整文本字段；`--json` 输出完整单行 JSON envelope。 |
+- **`--mode`**：`semantic`（默认，遵循 `query.retrievalMethod`，默认 `multi-view-vector` + `rrf60` 融合）、`keyword`（离线词匹配，无需 Backend/模型），或单次指定 `multi-view-vector` / `single-vector`（纯向量排序）。
+- **条数与等待控制**：`--top-k <n>` 控制返回条数；`--max-wait-ms`、`--min-coverage-percent` 与 `--require-complete` 覆盖单次调用的等待时间与部分结果阈值。
+- **上下文与输出**：`--store-root`、`--project-root`、`--no-project`、`--cache-root` 控制本次查询上下文；`--verbose` 输出全部文本字段，`--json` 输出完整单行 JSON envelope。
 
 ## 示例
 
@@ -53,4 +46,4 @@ lore query "token session cookie" --mode keyword
 | `store.busy` / `store.recovery-required` | 等待并发 Store 操作结束或恢复 Store 后重试。 |
 | `usage.invalid` | 修正查询文本或选项值。 |
 
-运行 `lore describe query --json` 查看当前安装版本的完整 schema。
+运行 `lore query --help` 查看本机选项，见[全部命令与参数速查](./commands#query)或运行 `lore describe query --json` 查看完整机读 schema。

@@ -245,6 +245,13 @@ function createAddCommand(services: ResolvedRegistryCommandServices): CommandDef
     resultSchema: addResultSchema,
     errorCodes: catalogErrorCodes,
     exitCodes: [0, 2],
+    help: {
+      notes: ["Provide either [locator] or --path <repository>, not both."],
+      examples: [
+        { args: ["team", "https://github.com/org/lorelum-packs.git"] },
+        { args: ["local", "--path", "./my-registry"] },
+      ],
+    },
     async handler(invocation) {
       try {
         const alias = invocation.positionals[0]!;

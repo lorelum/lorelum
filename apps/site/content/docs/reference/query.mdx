@@ -6,21 +6,14 @@ description: Search installed Practices by task and situation, with options, out
 `lore query` searches the active query context (the selected Store plus any valid project `.lorelum/` layers from parent directories down to `--project-root`/cwd; pass `--no-project` for Store-only).
 
 ```sh
-lore query <text> [--mode semantic|keyword|single-vector|multi-view-vector] [--top-k <n>] [--store-root <path>] [--project-root <path>] [--no-project] [--cache-root <path>] [--max-wait-ms <n>] [--min-coverage-percent <n>] [--require-complete] [--verbose] [--json]
+lore query <text> [options]
 ```
 
-## Key options
+Run `lore query --help` for the exact flags, defaults, and ranges of your installed CLI (or see [All commands & options](./commands#query)). Key modes and controls:
 
-| Option | Default | Purpose |
-| --- | --- | --- |
-| `<text>` | Required | Non-empty natural-language description (max 4,096 code points). |
-| `--mode` | `semantic` | `semantic` (follows `query.retrievalMethod`, default `multi-view-vector` + `rrf60` fusion), `keyword` (offline lexical, no Backend/model), or explicit one-shot `multi-view-vector` / `single-vector` (pure vector ranking). |
-| `--top-k <n>` | `5` | Number of Practice summaries (`1–50`). |
-| `--store-root <path>` | Default Store | Base Store corpus. |
-| `--project-root <path>` / `--no-project` | cwd | Override project `.lorelum/` discovery or disable project layers. |
-| `--cache-root <path>` | `~/.lorelum/cache` | Override derived query cache directory. |
-| `--max-wait-ms` / `--min-coverage-percent` | Config defaults | Per-call wait and partial-result thresholds; `--require-complete` accepts only complete results. |
-| `--verbose` / `--json` | Decision text | `--verbose` prints full text fields; `--json` prints the full single-line JSON envelope. |
+- **`--mode`:** `semantic` (default; follows `query.retrievalMethod`, default `multi-view-vector` + `rrf60` fusion), `keyword` (offline lexical, no Backend/model), or one-shot `multi-view-vector` / `single-vector` (pure vector ranking).
+- **Result size & wait behavior:** Use `--top-k <n>` to adjust match count; `--max-wait-ms`, `--min-coverage-percent`, and `--require-complete` override wait and partial-result thresholds for a single call.
+- **Context & output:** `--store-root`, `--project-root`, `--no-project`, and `--cache-root` scope the query context; `--verbose` prints all text fields and `--json` prints the full single-line JSON envelope.
 
 ## Examples
 
@@ -53,4 +46,4 @@ lore query "token session cookie" --mode keyword
 | `store.busy` / `store.recovery-required` | Wait for concurrent Store work or recover the Store, then retry. |
 | `usage.invalid` | Fix the query text or flag values. |
 
-Run `lore describe query --json` for the complete schema of your installed CLI.
+Run `lore query --help` for flags on your installed CLI, [All commands & options](./commands#query) for the auto-synced command sheet, or `lore describe query --json` for the complete machine schema.

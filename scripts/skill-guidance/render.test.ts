@@ -31,6 +31,10 @@ test("shared retrieval, resource, and recovery contracts are present for every p
     );
     expect(rendered.skill).toContain("lore query ");
     expect(rendered.skill).toContain("lore pack list <pack-name>");
+    expect(rendered.skill).toContain(
+      "Run documented commands (`lore query`, `lore get`, `lore pack list`) directly without checking `--help` first.",
+    );
+    expect(rendered.skill).toContain("the narrowest `lore <command> --help`");
     expect(rendered.skill).toContain("`packRoot`");
     expect(rendered.skill).toContain(
       "Read [recovery reference](references/semantic-query-recovery.md) only when",

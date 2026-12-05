@@ -31,6 +31,7 @@ export function createPackMigrateCommand(services: {
       cliErrorCodes.storeRecoveryRequired,
     ],
     exitCodes: [0, 2],
+    usesStoreRoot: true,
     async handler({ options }) {
       const root = resolveInvocationStorageRoot(options.storeRoot, services.storageRoot);
       try {

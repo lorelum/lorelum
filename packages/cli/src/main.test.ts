@@ -348,11 +348,10 @@ test("uses readable Help and version by default while preserving explicit JSON",
   const jsonVersion = new MemoryWriter();
 
   expect(await run(["describe", "--help"], { stdout: help })).toBe(0);
-  expect(help.value).toContain("Usage: describe [command]");
-  expect(help.value).toContain("Complete command contract:");
-  expect(help.value).toContain("resultSchema:");
-  expect(help.value).toContain("errorCodes:");
-  expect(help.value).toContain("exitCodes:");
+  expect(help.value).toContain("Usage: lore describe [command] [options]");
+  expect(help.value).toContain("lore describe --json");
+  expect(help.value).not.toContain("Complete command contract:");
+  expect(help.value).not.toContain("resultSchema:");
 
   expect(await run(["describe", "--help", "--json"], { stdout: jsonHelp })).toBe(0);
   expect(JSON.parse(jsonHelp.value)).toMatchObject({
@@ -361,6 +360,12 @@ test("uses readable Help and version by default while preserving explicit JSON",
     data: { name: "describe" },
   });
   expect(validateProtocolSchema(JSON.parse(jsonHelp.value), protocolResponseSchema)).toEqual([]);
+
+  const describeText = new MemoryWriter();
+  expect(await run(["describe", "describe"], { stdout: describeText })).toBe(0);
+  expect(describeText.value).toContain("resultSchema:");
+  expect(describeText.value).toContain("errorCodes:");
+  expect(describeText.value).toContain("exitCodes:");
 
   expect(await run(["--version"], { stdout: version })).toBe(0);
   expect(version.value).toContain(`Lorelum ${toolVersion}`);
@@ -509,7 +514,7 @@ test("long dynamic command choices identify the positional without echoing input
   const response = JSON.parse(stdout.value);
   expect(response.error).toEqual({
     code: "usage.invalid",
-    message: "<command> must be an allowed value. Run lore describe --help to see valid choices.",
+    message: "<command> must be an allowed value. Run lore describe --json to see valid choices.",
   });
   expect(stdout.value).not.toContain("private-token");
 });

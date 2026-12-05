@@ -202,6 +202,14 @@ export function createListCommand(services: ListCommandServices): CommandDefinit
     resultSchema,
     errorCodes: listErrorCodes,
     exitCodes: [0, 2],
+    usesStoreRoot: true,
+    help: {
+      argumentNotes: {
+        pack: "Pack name to browse its Practice catalog and current packRoot.",
+      },
+      notes: ["Provide either a Pack name or --details, not both."],
+      examples: [{ args: [] }, { args: ["--details"] }, { args: ["agentic-coding"] }],
+    },
     async handler(invocation) {
       const packName = invocation.positionals[0];
       const details = invocation.options.details;

@@ -30,4 +30,4 @@ description: 安装、列出、检查更新、升级、移除、迁移与校验 
 - **批次结构与退出码**：单包或 `--path` 更新返回 `data.pack.version`；`outdated` 返回 `data.items`（逐项状态：`available`、`current`、`manual`、`failed`）；全量或多包更新返回 `data.items`（逐项状态：`updated`、`unchanged`、`skipped`、`failed`、`not-attempted`）。全部成功/正常跳过退出 `0`，存在失败或未尝试项退出 `1`，调用或起始 Store 失败退出 `2`。
 - **常见错误**：`pack.update-required`（同名已装不同内容，请改用 `pack update`）、`source.unavailable`（目录不可读）、`pack.invalid`（校验未通过）、`registry.unavailable`（所选 Registry 不可达，不会静默切回其他源）。
 
-运行 `lore describe pack.install --json`（或对应子命令）查看当前安装版本的精确 schema。
+运行 `lore pack --help` 或 `lore pack <subcommand> --help` 查看本机参数，完整自动同步速查见[全部命令与参数速查](./commands)，精确机读 schema 请运行 `lore describe pack.install --json`（或对应子命令）。

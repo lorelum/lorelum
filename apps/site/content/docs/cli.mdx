@@ -6,22 +6,31 @@ icon: Terminal
 
 `lore` prints readable text to stdout by default (`pack list`, `query`, and `get` return concise decision views). Pass `--verbose` for full text fields, or `--json` for a single-line machine-readable envelope. In default text mode, diagnostics, progress, and errors (including `diagnostics.traceId`) go to stderr; in `--json` mode, failure envelopes and their `diagnostics.traceId` are printed to **stdout**.
 
+> **For Agents / plain Markdown:** Every page here is also served as raw Markdown by appending `.md`—for example [`cli.md`](./cli.md) and [`reference/commands.md`](./reference/commands.md). When your local CLI version differs from the website, trust your installed CLI's `--help` and `describe --json`.
+
+## Check commands on your installed CLI
+
+Default `--help` is offline and scoped to what you need next:
+
+```sh
+lore --help                # Task-grouped command menu and starter examples
+lore pack --help           # Direct subcommands in a command group
+lore query --help          # Arguments, options, defaults, and constraints for one command
+lore describe query --json # Complete machine schema, error codes, and exit codes
+```
+
+For the full auto-synced flag sheet of every command in this codebase, see [All commands & options](./reference/commands).
+
 ## Command overview
 
-| Command | Purpose |
-| --- | --- |
-| [`query`](./reference/query) | Search installed Practices by task/situation. |
-| [`get`](./reference/get) | Read a Practice's full body and source `packRoot`s. |
-| [`pack`](./reference/packs) | List, install, check outdated, update, remove, or migrate Packs. |
-| [`registry`](./packs#team-and-custom-registry-sources) | Manage Registry aliases and browse remote Pack lists. |
-| [`init`, `context status`](./packs#project-packs-in-a-repository) | Initialize `.lorelum/config.yaml` or inspect active ProjectContext layers and sources. |
-| [`index`](./reference/indexing) | Check, build, rebuild, and track semantic indexes. |
-| [`model`](./reference/model) | Check, load, and unload the local embedding model. |
-| [`backend`](./reference/backend) | Start, check, lease, and stop the local Backend daemon. |
-| `logs` | Inspect managed local logs (`--trace-id`, `--source`, `--level`) or clean old logs (`logs prune`). |
-| `feedback draft` | Create a local reviewable bug/improvement draft from a trace. |
-| [`validate`, `format`, `i18n sync`](./reference/authoring) | Validate, format, and localize Pack sources. |
-| `describe` | Inspect the exact JSON schema, options, and error codes of your installed CLI. |
+| Group | Commands | Purpose |
+| --- | --- | --- |
+| **Start here** | [`pack`](./reference/packs), [`init`](./packs#project-packs-in-a-repository) | Install, list, update, remove, or migrate Packs; initialize `.lorelum/config.yaml`. |
+| **Knowledge** | [`query`](./reference/query), [`get`](./reference/get), [`registry`](./packs#team-and-custom-registry-sources) | Search installed Practices, read full bodies + `packRoot`s, and manage Registry sources. |
+| **Diagnose** | `logs`, [`context status`](./packs#project-packs-in-a-repository), `cache`, `feedback draft` | Inspect/prune local logs, check active ProjectContext layers, prune query cache, or build local feedback drafts. |
+| **Advanced** | [`backend`](./reference/backend), [`model`](./reference/model), [`index`](./reference/indexing), [`validate`, `format`, `i18n sync`](./reference/authoring), `update`, `describe` | Manage the local Backend, embedding model, semantic index, Pack authoring, CLI updates, and machine discovery. |
+
+See [All commands & options](./reference/commands) for every command's exact syntax and flags.
 
 ## Inspect the installed schema
 

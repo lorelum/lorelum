@@ -22,7 +22,7 @@ logger 会自动排除明确的 credential key 和 Bearer-like 值：Authorizati
 
 日志入口创建并限制 `LogRecord`；受控 sink 的 `write` 与 `serializeLogRecord` 消费规范记录，不再重新脱敏、规范化或做完整 schema 检查。直接向 sink 写事件的调用者先使用 `createLogRecord(input)`；普通业务优先使用上面的 logger。保留入口的 transport byte bound 与 sink 的私有路径、编码、I/O 责任，不为减少编码增加持久标记或另一套事件类型。
 
-普通 CLI 只保留一套 `cli.command.started/completed` 生命周期证据；失败的 error/stack 是独立证据，不用完成摘要取代。`collectTraceLogs` 单次扫描受管文件，分别保存 direct 与全局 relation 有界窗口，沿匿名原子关系收集 shared lifecycle；不得先截断全局窗口再寻找 direct，或穿越另一 trace 的 context。
+普通 CLI 只保留一套 `cli.command.started/completed` 生命周期证据；失败的 error/stack 是独立证据，不用完成摘要取代。`serializeError` 会沿 `.cause` 链有界序列化根因，Backend `PrivateJsonlSink` 也会对超大单条记录做有界截断；因此 Engine、Backend、CLI 在跨层转译错误（含 `CliError`、`invalidInvocationError`、`BackendError`、`StoreRecoveryRequiredError` 等）时必须传递 `{ cause }`，不得吞掉底层异常，对非致命降级（如批量更新单项失败、项目 Pack 加载跳过、Hook 配置回退）及子进程（如 omp extension subprocess）失败也应保留根因或有界 stderr 以便排查，同时保持面向用户的 `error.message` 简短安全。`collectTraceLogs` 单次扫描受管文件，分别保存 direct 与全局 relation 有界窗口，沿匿名原子关系收集 shared lifecycle；不得先截断全局窗口再寻找 direct，或穿越另一 trace 的 context。
 
 ## 文件、等级与查看
 

@@ -6,22 +6,31 @@ icon: Terminal
 
 `lore` 默认向 stdout 输出可读文本（`pack list`、`query`、`get` 输出精简视图）。加 `--verbose` 可看完整文本字段，加 `--json` 返回单行机读 JSON envelope。默认文本模式下，诊断、进度与报错（含 `diagnostics.traceId`）输出到 stderr；传入 `--json` 时，失败 envelope 及 `diagnostics.traceId` 输出在 **stdout**。
 
+> **面向 Agent / 纯 Markdown 直读：** 每个文档页都可通过追加 `.md` 获取纯 Markdown 原文，例如 [`cli.md`](./cli.md) 与 [`reference/commands.md`](./reference/commands.md)。站点内容跟随源码构建，本机已安装版本请始终以本机 `--help` 和 `describe --json` 为准。
+
+## 优先在本机查 Help
+
+默认 `--help` 完全离线，并按需展开：
+
+```sh
+lore --help                # 按任务分组的命令入口与上手示例
+lore pack --help           # 查看命令组内的直属子命令
+lore query --help          # 查看单条命令的参数、默认值与约束
+lore describe query --json # 获取完整机读 schema、错误码与退出码
+```
+
+完整的自动同步命令与参数速查表见[全部命令与参数速查](./reference/commands)。
+
 ## 命令一览
 
-| 命令 | 用途 |
-| --- | --- |
-| [`query`](./reference/query) | 按任务和场景检索已安装 Practice。 |
-| [`get`](./reference/get) | 读取 Practice 完整正文及各来源 `packRoot`。 |
-| [`pack`](./reference/packs) | 列出、安装、检查更新、升级、移除或迁移 Pack。 |
-| [`registry`](./packs#团队与自定义-registry-来源) | 管理 Registry alias 与查看远端 Pack 列表。 |
-| [`init`、`context status`](./packs#仓库内自动加载的-pack) | 初始化项目 `.lorelum/config.yaml` 或查看当前生效的 ProjectContext 层级与来源。 |
-| [`index`](./reference/indexing) | 查看、构建、重建和跟踪语义索引任务。 |
-| [`model`](./reference/model) | 查看、加载和卸载本地 embedding 模型。 |
-| [`backend`](./reference/backend) | 启动、检查、lease 和停止本地 Backend。 |
-| `logs` | 查看本机受管日志（`--trace-id`、`--source`、`--level`）或清理过期日志（`logs prune`）。 |
-| `feedback draft` | 基于 trace 生成本地可审阅的 bug/improvement 草稿。 |
-| [`validate`、`format`、`i18n sync`](./reference/authoring) | 校验、格式化与同步 Pack 本地化。 |
-| `describe` | 查看当前已安装 CLI 的精确参数、返回 schema 与错误码。 |
+| 分组 | 命令 | 用途 |
+| --- | --- | --- |
+| **首次使用** | [`pack`](./reference/packs)、[`init`](./packs#仓库内自动加载的-pack) | 安装、列出、检查更新、升级、移除或迁移 Pack；初始化 `.lorelum/config.yaml`。 |
+| **知识检索** | [`query`](./reference/query)、[`get`](./reference/get)、[`registry`](./packs#团队与自定义-registry-来源) | 按任务检索 Practice、读取全文与 `packRoot`、管理 Registry 源。 |
+| **诊断排障** | `logs`、[`context status`](./packs#仓库内自动加载的-pack)、`cache`、`feedback draft` | 查看/清理本机日志、检查生效项目层、清理查询缓存或生成本地反馈草稿。 |
+| **进阶管理** | [`backend`](./reference/backend)、[`model`](./reference/model)、[`index`](./reference/indexing)、[`validate`、`format`、`i18n sync`](./reference/authoring)、`update`、`describe` | 管理本地 Backend、embedding 模型、语义索引、Pack 编写工具、CLI 自更新与机读发现。 |
+
+所有命令的精确语法、选项与上下文参数见[全部命令与参数速查](./reference/commands)。
 
 ## 查看已安装版本的精确契约
 

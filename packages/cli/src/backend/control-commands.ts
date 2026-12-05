@@ -27,6 +27,8 @@ export interface BackendCommandServices {
 }
 
 const DEFAULT_LEASE_TTL_MS = 60_000;
+const MIN_LEASE_TTL_MS = 1_000;
+const MAX_LEASE_TTL_MS = 300_000;
 
 // Translate the Zod status contract into the smaller JSON schema dialect used
 // by CLI discovery. The adapter stays local because CLI output is not an HTTP
@@ -185,10 +187,14 @@ function toLeaseResult(
 function parseLeaseTtl(value: unknown): number {
   if (value === undefined) return DEFAULT_LEASE_TTL_MS;
   if (typeof value !== "string" || !/^[0-9]+$/.test(value))
-    throw invalidInvocationError("--ttl-ms must be an integer from 1000 through 300000.");
+    throw invalidInvocationError(
+      `--ttl-ms must be an integer from ${MIN_LEASE_TTL_MS} through ${MAX_LEASE_TTL_MS}.`,
+    );
   const ttlMs = Number(value);
-  if (!Number.isSafeInteger(ttlMs) || ttlMs < 1_000 || ttlMs > 300_000)
-    throw invalidInvocationError("--ttl-ms must be an integer from 1000 through 300000.");
+  if (!Number.isSafeInteger(ttlMs) || ttlMs < MIN_LEASE_TTL_MS || ttlMs > MAX_LEASE_TTL_MS)
+    throw invalidInvocationError(
+      `--ttl-ms must be an integer from ${MIN_LEASE_TTL_MS} through ${MAX_LEASE_TTL_MS}.`,
+    );
   return ttlMs;
 }
 
@@ -231,6 +237,7 @@ function buildLabel(build: Readonly<Record<string, JsonValue>>): string {
 const leaseTtlOption = {
   longFlag: "--ttl-ms",
   description: "Keep the machine-managed task lease active for this many milliseconds.",
+  helpHint: `${MIN_LEASE_TTL_MS}–${MAX_LEASE_TTL_MS}`,
   value: { name: "milliseconds", required: true },
   optionRequired: false,
   defaultValue: String(DEFAULT_LEASE_TTL_MS),

@@ -2,7 +2,7 @@
 
 Lorelum CLI 的普通命令默认在 stdout 输出可读 text。`lore pack list`、`query`、`get` 的默认 text 是按当前决策用途精简后的视图，不保证逐字段呈现公开 `data`；这三个命令可用 `--verbose` 查看完整 data 的 text。传入 `--json` 时，stdout 输出完整 JSON envelope；成功包含 `command`、`ok: true` 和完整 `data`，失败包含 `command`、`ok: false` 和 `error: { code, message, resource? }`。`--json` 的内容不受 `--verbose` 影响。默认 text 失败写 stderr，并在同一结构化响应中显示 `diagnostics.traceId`；诊断和模型下载进度也写 stderr。[宿主 Hook 与 omp extension bridge](hook.md) 是集成 ABI 例外：它们分别输出宿主 Hook envelope 或 extension bridge 响应，不参与普通 format 协商。compatibility recovery policy 已移除；独立的 resource 资源故障详情与 diagnostics 仍保留。
 
-普通命令正常成功退出码为 `0`，可见命令错误为 `2`。机器调用方必须传 `--json` 并按稳定的 `error.code` 处理结果，不解析 message 或 text；`error.message` 面向人解释原因及修正方向，text 与 JSON 使用同一消息。`lore describe --json` 返回当前 protocol 命令和每个 `resultSchema`，可用于动态发现未来新增的普通命令；宿主 Hook ABI 使用各自的专门文档定义的输出。
+普通命令正常成功退出码为 `0`，可见命令错误为 `2`。机器调用方必须传 `--json` 并按稳定的 `error.code` 处理结果，不解析 message 或 text；`error.message` 面向人解释原因及修正方向，text 与 JSON 使用同一消息。默认 `--help`（根、命令组与单命令）直接从 `CommandDefinition` 投影紧凑的可执行 shell 语法与选项，不构造完整 capability 协议树；`lore describe [command-id] --json` 与 root/leaf `--help --json` 保留完整机器发现和 `resultSchema`（分组无机器合同，`lore <group> --help --json` 返回 `usage.invalid`）；宿主 Hook ABI 使用各自的专门文档定义的输出。面向用户的完整命令速查由 `bun run cli-reference:generate` 自动同步到 [站点全部命令与参数速查](../../apps/site/content/docs/reference/commands.zh.mdx)。
 
 命令按职责分组：
 

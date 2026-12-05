@@ -1,7 +1,8 @@
 import type { ConfigReader } from "@lorelum/config";
 import { Argument, Command, Option } from "commander";
 
-import { renderHelpText } from "./output/presentation.js";
+import { commandHelpInvocation, commandSegments, commandShellPath } from "./command-path.js";
+import { writeHelpResponse } from "./help/render.js";
 import { renderResult, type OutputFormat, type TextRenderer } from "./output/render.js";
 import type { OutputWriter } from "./output/protocol.js";
 import {
@@ -13,7 +14,6 @@ import {
   discoveryCommandName,
   positionalDeclaration,
   positionalValues,
-  requireCommandDescription,
   type CommandOption,
   type CommandDefinition,
   type DescribeCommand,
@@ -82,6 +82,7 @@ export function createProgram(
         [],
         output,
         lifecycle,
+        registry,
         describeFromRegistry,
         discoveryCommandName,
         outputFormat,
@@ -140,6 +141,7 @@ export function createProgram(
           ),
         output,
         lifecycle,
+        registry,
         describeFromRegistry,
         definition.name,
         outputFormat,
@@ -161,6 +163,7 @@ async function executeCommand(
   positionals: string[],
   output: OutputWriter,
   lifecycle: ProgramLifecycle,
+  definitions: readonly CommandDefinition[],
   describeFromRegistry: DescribeCommand,
   responseCommand: string,
   outputFormat: OutputFormat,
@@ -191,20 +194,24 @@ async function executeCommand(
     return;
   }
   if (helpOption !== undefined) {
-    renderResult(output, outputFormat, {
-      kind: "success",
-      command: discoveryCommandName,
-      data: requireCommandDescription(describeFromRegistry, definition.name),
-      textRenderer: renderHelpText,
-      diagnostics: { traceId },
-    });
+    writeHelpResponse(
+      output,
+      outputFormat,
+      definition === rootCommand ? { kind: "root" } : { kind: "command", definition },
+      definitions,
+      traceId,
+    );
     return;
   }
   assertApplicableFrameworkOptions(command, definition);
+  if (definition === rootCommand && outputFormat === "text") {
+    writeHelpResponse(output, "text", { kind: "root" }, definitions, traceId);
+    return;
+  }
   for (const option of definition.options) {
     if (option.optionRequired && !hasParsedOption(command, option)) {
       throw invalidInvocationError(
-        `${option.longFlag} is required for lore ${definition.name.replaceAll(".", " ")}.`,
+        `${option.longFlag} is required for lore ${commandShellPath(definition.name)}.`,
       );
     }
   }
@@ -253,7 +260,7 @@ function assertApplicableFrameworkOptions(command: Command, definition: CommandD
     }
     if (!commandOptionAppliesTo(option, definition))
       throw invalidInvocationError(
-        `${option.longFlag} is not available for lore ${definition.name.replaceAll(".", " ")}.`,
+        `${option.longFlag} is not available for lore ${commandShellPath(definition.name)}.`,
       );
   }
 }
@@ -263,10 +270,7 @@ function commandForDefinition(
   commands: Map<string, Command>,
   definition: CommandDefinition,
 ): Command {
-  const segments = definition.name.split(".");
-  if (segments.some((segment) => segment.length === 0)) {
-    throw new Error(`Invalid command name: ${definition.name}`);
-  }
+  const segments = commandSegments(definition.name);
 
   let parent = program;
   for (let index = 0; index < segments.length; index += 1) {
@@ -303,10 +307,10 @@ function invalidChoiceError(subject: string, values: readonly string[], command:
   const choices = values.join(", ");
   if (choices.length <= 180)
     return invalidInvocationError(`${subject} must be one of: ${choices}.`);
-  const help =
-    command === rootCommand.name ? "lore --help" : `lore ${command.replaceAll(".", " ")} --help`;
+  const guidance =
+    command === discoveryCommandName ? "lore describe --json" : commandHelpInvocation(command);
   return invalidInvocationError(
-    `${subject} must be an allowed value. Run ${help} to see valid choices.`,
+    `${subject} must be an allowed value. Run ${guidance} to see valid choices.`,
   );
 }
 
@@ -325,7 +329,7 @@ function enabledFrameworkOption(
   if (command.optsWithGlobals()[commandOptionKey(option)] !== true) return undefined;
   if (!commandOptionAppliesTo(option, definition))
     throw invalidInvocationError(
-      `${option.longFlag} is not available for lore ${definition.name.replaceAll(".", " ")}.`,
+      `${option.longFlag} is not available for lore ${commandShellPath(definition.name)}.`,
     );
   return option;
 }
