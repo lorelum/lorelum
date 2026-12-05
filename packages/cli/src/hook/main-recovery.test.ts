@@ -230,3 +230,38 @@ test("hosts without a post-compact entry do not recover candidates through fabri
   }
   expect(readRecentHints).not.toHaveBeenCalled();
 });
+
+test("agy Main PreInvocation recovers bounded Catalog and read hints within 4000 characters", async () => {
+  const readRecentHints = mock(async (_host: string, session: string) =>
+    session === "current-session" ? [hint] : [],
+  );
+  const { response, stderr } = await invoke(
+    "agy",
+    {
+      hookEventName: "PreInvocation",
+      conversationId: "current-session",
+      rootConversationId: "current-session",
+      transcriptPath: "/tmp/transcript_full.jsonl",
+    },
+    {
+      practiceHints: { readRecentHints },
+      agyCompactTracker: {
+        check: async () => ({
+          needsRecovery: true,
+          nextCursor: { offset: 128, lastCheckpointStep: 4 },
+        }),
+        commit: async () => {},
+      },
+    },
+  );
+  expect(stderr).toBe("");
+  const context = (
+    response as { injectSteps?: readonly { systemMessage?: { systemMessage?: string } }[] }
+  ).injectSteps?.[0]?.systemMessage?.systemMessage;
+  expect(context).toBeDefined();
+  expect(context!.length).toBeLessThanOrEqual(4000);
+  expect(context).toContain(hint.id);
+  expect(context).toContain(hint.title);
+  expect(context).not.toContain(hint.digest);
+  expect(readRecentHints.mock.calls).toEqual([["agy", "current-session"]]);
+});

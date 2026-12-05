@@ -27,13 +27,13 @@ agy plugin list
 在开始设计或评审前，先用 Lorelum 查找相关 Practice。
 ```
 
-- 主会话启动时通过 `SessionStart` 自动注入 Pack Catalog。
+- 主会话启动时自动注入 Pack Catalog。直接运行 `/compact` 后，会在下一轮自动恢复 Pack Catalog 与已读候选；带后续指令（`/compact <指令>`）时在下一步生效（本地 Backend 未运行时仍会恢复 Pack Catalog，仅不含已读候选）。
 - 通过 `invoke_subagent` 派发的子 Agent 默认接收源头主会话已读候选；如需同时注入 Pack 目录元数据，在[配置](./configuration#子-agent-pack-目录)中设 `agent.subagentPackCatalog: true`。
 
 ## 功能支持情况
 
-- **支持**：Lorelum Skill（`/lorelum`）、CLI `get`/`query`、主会话 Pack Catalog、`run_command` 会话关联（macOS/Linux；改写命令前注入会话环境变量时 Antigravity 会显示一行 `CommandLine` 透明提示，Windows 跳过改写）、`invoke_subagent` 子 Agent 源头主会话已读候选，以及可选的子 Agent Pack Catalog。
-- **限制**：Antigravity `hooks.json` 目前未暴露 compact 事件（`/compact` 后不会自动刷新主会话候选）；`/swarm` worker 不触发用户插件 Hook/Skill（worker 仍可直接运行 `lore` 或由 coordinator 传入 Practice ID）。
+- **支持**：Lorelum Skill（`/lorelum`）、CLI `get`/`query`、主会话 Pack Catalog、`run_command` 会话关联（macOS/Linux；改写命令前注入会话环境变量时 Antigravity 会显示一行 `CommandLine` 透明提示，Windows 跳过改写）、`invoke_subagent` 子 Agent 源头主会话已读候选、可选的子 Agent Pack Catalog，以及主会话 `/compact` 后的 Pack Catalog 与已读候选自动恢复。
+- **限制**：`/swarm` worker 不触发用户插件 Hook/Skill（worker 仍可直接运行 `lore` 或由 coordinator 传入 Practice ID）。
 - 命令前环境变量赋值说明见[接入 Agent](./agent-setup#为什么命令前会出现环境变量赋值)；全宿主对比见[宿主功能对比](./agent-setup#宿主功能对比)。
 
 ## 更新

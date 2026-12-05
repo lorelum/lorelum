@@ -27,13 +27,13 @@ Start a new conversation and work normally, or invoke `/lorelum` explicitly:
 Use Lorelum to check relevant Practices before we design or review this change.
 ```
 
-- Main conversations receive the Pack Catalog via `SessionStart`.
+- Main conversations receive the Pack Catalog on startup. After bare `/compact`, Main refreshes the Pack Catalog and read candidates on the next turn; with `/compact <instruction>`, they refresh on the following step (if the local Backend is stopped, the Pack Catalog still recovers without read candidates).
 - Subagents spawned with `invoke_subagent` receive originating-Main read hints by default; set `agent.subagentPackCatalog: true` in [Configuration](./configuration#subagent-pack-catalog) to also inject Pack routing metadata.
 
 ## Supported features
 
-- **Included:** Lorelum Skill (`/lorelum`), CLI `get`/`query`, Main Pack Catalog, `run_command` session recording (macOS/Linux; Antigravity shows a one-line `CommandLine` transparency notice when prepending session env vars, and Windows skips rewriting), originating-Main read hints for `invoke_subagent` subagents, and opt-in subagent Pack Catalog.
-- **Limits:** Antigravity `hooks.json` does not currently expose a compaction event (so `/compact` does not auto-refresh Main read candidates), and `/swarm` workers do not run user plugin Hooks/Skills (workers can still call `lore` directly or receive Practice IDs from the coordinator).
+- **Included:** Lorelum Skill (`/lorelum`), CLI `get`/`query`, Main Pack Catalog, `run_command` session recording (macOS/Linux; Antigravity shows a one-line `CommandLine` transparency notice when prepending session env vars, and Windows skips rewriting), originating-Main read hints for `invoke_subagent` subagents, opt-in subagent Pack Catalog, and Main post-compaction refresh (Pack Catalog and read candidates).
+- **Limits:** `/swarm` workers do not run user plugin Hooks/Skills (workers can still call `lore` directly or receive Practice IDs from the coordinator).
 - Shared command env-var prepending behavior is documented in [Agent integration](./agent-setup#why-environment-assignments-appear-before-commands). Compare all hosts in the [capability matrix](./agent-setup#host-capabilities).
 
 ## Update

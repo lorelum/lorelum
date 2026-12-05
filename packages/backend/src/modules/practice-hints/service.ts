@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 
 import { MAX_RESPONSE_BYTES } from "../../protocol/constants";
 import { BackendError } from "../../protocol/errors";
-import { assertPrivateFile, hasCode } from "../../runtime/runtime-state";
+import { hasCode } from "../../runtime/runtime-state";
 import {
   createSessionService,
   ensureSessionDirectory,
@@ -61,7 +61,6 @@ export function createPracticeHintService(
     try {
       const sessionDirectory = await ensureSessionDirectory(sessions, session);
       const path = join(sessionDirectory, "practice-reads.jsonl");
-      await assertPrivateFile(path);
       const file = await open(
         path,
         constants.O_APPEND | constants.O_CREAT | constants.O_RDWR | (constants.O_NOFOLLOW ?? 0),
@@ -90,6 +89,9 @@ export function createPracticeHintService(
       }
     } catch (error) {
       if (error instanceof BackendError) throw error;
+      if (hasCode(error, "ELOOP") || hasCode(error, "EMLINK") || hasCode(error, "EISDIR")) {
+        throw new BackendError("backend.state-invalid", { cause: error });
+      }
       throw new BackendError("backend.failed", { cause: error });
     }
   }
@@ -99,8 +101,10 @@ export function createPracticeHintService(
       const sessionDirectory = await existingSessionDirectory(sessions, session);
       if (sessionDirectory === undefined) return undefined;
       const path = join(sessionDirectory, "practice-reads.jsonl");
-      if (!(await assertPrivateFile(path))) return undefined;
-      const file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+      const file = await open(
+        path,
+        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
+      );
       try {
         const details = await file.stat();
         if (
@@ -118,6 +122,9 @@ export function createPracticeHintService(
     } catch (error) {
       if (isMissing(error)) return undefined;
       if (error instanceof BackendError) throw error;
+      if (hasCode(error, "ELOOP") || hasCode(error, "EMLINK") || hasCode(error, "EISDIR")) {
+        throw new BackendError("backend.state-invalid", { cause: error });
+      }
       throw new BackendError("backend.failed", { cause: error });
     }
   }
@@ -139,12 +146,12 @@ export function createPracticeHintService(
       const associated = sessions.resolve(workingDirectory, parsed.data.session);
       if (associated === undefined) return;
 
-      const record = persistedReadHintSchema.parse({
+      const record: PersistedReadHint = {
         ...associated,
         cwd: workingDirectory,
         readAt: new Date(reportTime).toISOString(),
         hint: parsed.data.hint,
-      });
+      };
       await append(record);
     },
 
@@ -156,6 +163,7 @@ export function createPracticeHintService(
 
       const seen = new Set<string>();
       const hints: ReadHint[] = [];
+      let responseBytes = 2; // "[]"
       for (const line of contents.split("\n").reverse()) {
         if (line.length === 0) continue;
         try {
@@ -177,12 +185,14 @@ export function createPracticeHintService(
               ? {}
               : { appliesWhen: result.data.hint.appliesWhen.slice(0, 120) }),
           };
-          if (
-            hints.length >= maxRecentHints ||
-            Buffer.byteLength(JSON.stringify([...hints, hint]), "utf8") > MAX_RESPONSE_BYTES
-          ) {
+          const nextBytes =
+            responseBytes +
+            (hints.length > 0 ? 1 : 0) +
+            Buffer.byteLength(JSON.stringify(hint), "utf8");
+          if (hints.length >= maxRecentHints || nextBytes > MAX_RESPONSE_BYTES) {
             break;
           }
+          responseBytes = nextBytes;
           hints.push(hint);
         } catch {
           // A damaged or incomplete JSONL line does not hide prior complete records.

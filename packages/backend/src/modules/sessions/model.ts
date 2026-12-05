@@ -12,13 +12,17 @@ export const hostKeySchema = z.enum([
 ]);
 export type HostKey = z.infer<typeof hostKeySchema>;
 
+// Reject lone UTF-16 surrogates without allocating a round-trip Buffer.
+const loneSurrogatePattern =
+  /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
 const sessionIdSchema = z
   .string()
   .min(1)
   .refine(
     (value) =>
       Buffer.byteLength(value, "utf8") <= 120 &&
-      Buffer.from(value, "utf8").toString("utf8") === value &&
+      !loneSurrogatePattern.test(value) &&
       value !== "." &&
       value !== ".." &&
       !/[\\/]/.test(value) &&

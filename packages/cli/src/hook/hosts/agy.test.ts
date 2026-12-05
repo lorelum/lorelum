@@ -630,4 +630,217 @@ describe("lore hook agy", () => {
     expect(malformedStdout.value).toBe('{"decision":"allow"}\n');
     expect(malformedStderr.value).toContain("lore hook agy degraded:");
   });
+
+  test("PreInvocation recovers Main Catalog and read hints on a new CHECKPOINT and commits cursor first", async () => {
+    const callOrder: string[] = [];
+    const committed: unknown[] = [];
+    const stdout = new MemoryWriter();
+    const stderr = new MemoryWriter();
+
+    await invokeHook("agy", {
+      stdin: input({
+        hookEventName: "PreInvocation",
+        conversationId: "main-conv-1",
+        rootConversationId: "main-conv-1",
+        transcriptPath: "/tmp/transcript_full.jsonl",
+      }),
+      stdout,
+      stderr,
+      services: createServices({
+        practiceHints: {
+          async readRecentHints(hostKey, sessionId) {
+            callOrder.push(`hints:${hostKey}:${sessionId}`);
+            return [
+              {
+                id: "engineering.idempotency",
+                digest: "d1",
+                title: "Keep retries idempotent",
+                appliesWhen: "When handling retried writes",
+              },
+            ];
+          },
+        },
+        agyCompactTracker: {
+          async check(session, transcriptPath) {
+            callOrder.push(`check:${session.sessionId}:${transcriptPath}`);
+            return {
+              needsRecovery: true,
+              nextCursor: { offset: 512, lastCheckpointStep: 18 },
+            };
+          },
+          async commit(session, cursor) {
+            callOrder.push(`commit:${session.sessionId}:${cursor.lastCheckpointStep}`);
+            committed.push(cursor);
+          },
+        },
+      }),
+    });
+
+    expect(stderr.value).toBe("");
+    const response = JSON.parse(stdout.value) as {
+      injectSteps: [{ systemMessage: { systemMessage: string } }];
+    };
+    expect(response.injectSteps).toHaveLength(1);
+    const message = response.injectSteps[0].systemMessage.systemMessage;
+    expect(message).toContain("Lorelum Installed Pack Catalog");
+    expect(message).toContain("engineering.idempotency");
+    expect(message.length).toBeLessThanOrEqual(4000);
+    expect(committed).toEqual([{ offset: 512, lastCheckpointStep: 18 }]);
+    expect(callOrder).toEqual([
+      "check:main-conv-1:/tmp/transcript_full.jsonl",
+      "hints:agy:main-conv-1",
+      "commit:main-conv-1:18",
+    ]);
+  });
+
+  test("PreInvocation skips subagents, missing transcriptPath, invalid sessionId, and no-checkpoint turns", async () => {
+    let checked = false;
+    const tracker = {
+      async check() {
+        checked = true;
+        return { needsRecovery: false };
+      },
+      async commit() {
+        throw new Error("should not commit");
+      },
+    };
+    const skipCases = [
+      {
+        hookEventName: "PreInvocation",
+        conversationId: "sub-conv-1",
+        rootConversationId: "main-conv-1",
+        transcriptPath: "/tmp/transcript_full.jsonl",
+      },
+      {
+        hookEventName: "PreInvocation",
+        conversationId: "main-conv-1",
+        rootConversationId: "main-conv-1",
+      },
+      {
+        hookEventName: "PreInvocation",
+        conversationId: "../escape",
+        rootConversationId: "../escape",
+        transcriptPath: "/tmp/transcript_full.jsonl",
+      },
+    ];
+    for (const payload of skipCases) {
+      const stdout = new MemoryWriter();
+      const stderr = new MemoryWriter();
+      // eslint-disable-next-line no-await-in-loop -- Each PreInvocation payload is independent.
+      await invokeHook("agy", {
+        stdin: input(payload),
+        stdout,
+        stderr,
+        services: createServices({ agyCompactTracker: tracker }),
+      });
+      expect(stderr.value).toBe("");
+      expect(stdout.value).toBe("{}\n");
+    }
+    expect(checked).toBe(false);
+
+    const noCheckpointStdout = new MemoryWriter();
+    const noCheckpointStderr = new MemoryWriter();
+    await invokeHook("agy", {
+      stdin: input({
+        hookEventName: "PreInvocation",
+        conversationId: "main-conv-1",
+        rootConversationId: "main-conv-1",
+        transcriptPath: "/tmp/transcript_full.jsonl",
+      }),
+      stdout: noCheckpointStdout,
+      stderr: noCheckpointStderr,
+      services: createServices({ agyCompactTracker: tracker }),
+    });
+    expect(checked).toBe(true);
+    expect(noCheckpointStderr.value).toBe("");
+    expect(noCheckpointStdout.value).toBe("{}\n");
+  });
+
+  test("PreInvocation preserves Catalog when Backend fails, does not commit on Catalog failure, and degrades to {} on commit failure", async () => {
+    const committed: unknown[] = [];
+    const backendFailStdout = new MemoryWriter();
+    const backendFailStderr = new MemoryWriter();
+    await invokeHook("agy", {
+      stdin: input({
+        hookEventName: "PreInvocation",
+        conversationId: "main-conv-1",
+        transcriptPath: "/tmp/transcript_full.jsonl",
+      }),
+      stdout: backendFailStdout,
+      stderr: backendFailStderr,
+      services: createServices({
+        practiceHints: {
+          async readRecentHints() {
+            throw new Error("Backend offline");
+          },
+        },
+        agyCompactTracker: {
+          async check() {
+            return { needsRecovery: true, nextCursor: { offset: 200, lastCheckpointStep: 9 } };
+          },
+          async commit(_session, cursor) {
+            committed.push(cursor);
+          },
+        },
+      }),
+    });
+    expect(backendFailStderr.value).toBe("");
+    expect(backendFailStdout.value).toContain("Lorelum Installed Pack Catalog");
+    expect(committed).toEqual([{ offset: 200, lastCheckpointStep: 9 }]);
+
+    let commitCalledOnCatalogError = false;
+    const catalogFailStdout = new MemoryWriter();
+    const catalogFailStderr = new MemoryWriter();
+    await invokeHook("agy", {
+      stdin: input({
+        hookEventName: "PreInvocation",
+        conversationId: "main-conv-1",
+        transcriptPath: "/tmp/transcript_full.jsonl",
+      }),
+      stdout: catalogFailStdout,
+      stderr: catalogFailStderr,
+      services: createServices({
+        list: {
+          async listPackDetails() {
+            throw new Error("Store unreadable");
+          },
+        },
+        agyCompactTracker: {
+          async check() {
+            return { needsRecovery: true, nextCursor: { offset: 300, lastCheckpointStep: 10 } };
+          },
+          async commit() {
+            commitCalledOnCatalogError = true;
+          },
+        },
+      }),
+    });
+    expect(commitCalledOnCatalogError).toBe(false);
+    expect(catalogFailStdout.value).toBe("{}\n");
+    expect(catalogFailStderr.value).toContain("lore hook agy degraded:");
+
+    const commitFailStdout = new MemoryWriter();
+    const commitFailStderr = new MemoryWriter();
+    await invokeHook("agy", {
+      stdin: input({
+        hookEventName: "PreInvocation",
+        conversationId: "main-conv-1",
+        transcriptPath: "/tmp/transcript_full.jsonl",
+      }),
+      stdout: commitFailStdout,
+      stderr: commitFailStderr,
+      services: createServices({
+        agyCompactTracker: {
+          async check() {
+            return { needsRecovery: true, nextCursor: { offset: 400, lastCheckpointStep: 11 } };
+          },
+          async commit() {
+            throw new Error("EACCES: read-only session directory");
+          },
+        },
+      }),
+    });
+    expect(commitFailStdout.value).toBe("{}\n");
+    expect(commitFailStderr.value).toContain("lore hook agy degraded:");
+  });
 });
