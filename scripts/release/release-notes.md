@@ -1,81 +1,98 @@
 ## Lorelum __RELEASE_TAG__
 
-This release adds background update notices for Agent sessions, explains successful empty queries, and restores read-candidate hints after compaction in supported hosts. It also fixes a Windows AVX2 embedding crash and separates Backend protocol compatibility from exact build selection.
+This release switches default semantic retrieval to multi-view with RRF60 fusion, adds official Antigravity (`agy`) host support with post-compaction recovery, introduces source-aware Pack browsing, batch updates, and opt-in offline Store migration, and adds Oh-My-Pi Practice todo reminders. It also reclaims idle native embedding memory after 60 seconds and fixes Windows Oh-My-Pi shell syntax selection and crashed-Backend process detection.
 
 ## New capabilities
 
-### Update notices without waiting for a network check
+### Default multi-view retrieval with RRF60 fusion
 
-Supported session startup/resume Hooks and successful session-associated semantic `query`, `get`, `list`, and `pack list` calls can schedule a detached release check. A later eligible text response or session Hook can suggest a newer version; the original command does not wait for that network request. Each running-version/target-version pair is suggested at most once per local user. The Agent is instructed to finish the task before mentioning the notice, not to check or install an update automatically. [#298](https://github.com/lorelum/lorelum/pull/298)
+Default semantic queries, indexing, and post-install index sync now use `multi-view-vector` instead of `single-vector`. On a complete effective snapshot, default `multi-view-vector` queries fuse the top-50 multi-view vector and persisted BM25 candidates with equal-weight RRF60 before applying `topK`, reporting `ranking: rrf60`. Explicit vector requests (`--mode multi-view-vector`, `--mode single-vector`, or `query.retrievalMethod: single-vector`) and partial-index results return `ranking: vector`; `--mode keyword` remains offline. [#306](https://github.com/lorelum/lorelum/pull/306), [#311](https://github.com/lorelum/lorelum/pull/311)
 
-Explicit `query --mode keyword` stays offline. Ordinary terminal/CI calls without a supported session identity do not participate. JSON retains its existing envelope and does not consume or append notice text. Successful checks have a one-hour rolling interval; failed checks wait at least fifteen minutes for another eligible call, with no periodic polling.
+In an evaluation on 1,000 frozen public engineering Issues, top-5 candidate sets with at least one directly applicable Practice increased from 343 to 544 (+261 gained, −60 lost) under blind model judging; the dataset has licensing limits, a 36-question blind answer evaluation had 33 ties, and 115 of the 1,000 items exceed `main`'s 4,096-codepoint query limit (refs [#310](https://github.com/lorelum/lorelum/issues/310), [#126](https://github.com/lorelum/lorelum/issues/126)). See the [query reference](https://lorelum.com/en/docs/reference/query) and [semantic retrieval configuration](https://lorelum.com/en/docs/configuration#semantic-retrieval-method).
 
-Set `updates.autoCheck: false` to disable automatic checks and notices. Explicit `lore update` and `lore update --apply` remain available. See [installation and updates](https://lorelum.com/en/docs/installation#automatic-update-notices-in-agent-sessions).
+### Official Antigravity (`agy`) Plugin and post-compaction recovery
 
-### Successful empty queries explain what happened
+Lorelum now ships a first-class Antigravity host Plugin (`plugins/agy/lorelum`, installable via `agy plugin install https://github.com/lorelum/lorelum/tree/main/plugins/agy/lorelum`) backed by `lore hook agy`. Main conversations receive a bounded Installed Pack Catalog and optional async CLI update notices on `SessionStart`, macOS/Linux `run_command` tool calls associate `lore get` reads with the active session via `PreToolUse` without auto-approving commands, and `invoke_subagent` subagents receive originating-Main read-Practice candidates (`agent.subagentPackCatalog` defaults to `false`). [#317](https://github.com/lorelum/lorelum/pull/317)
 
-A ready `lore query` with no matches now explains that the lookup succeeded and gives an evidence-bounded next step, rather than returning an unexplained empty list. JSON adds `data.empty` with `reason`, `nextAction`, and `message`. A proven empty selected corpus is distinguished from a no-match result; a candidate subset alone is not treated as proof that the corpus is empty. [#294](https://github.com/lorelum/lorelum/pull/294), closes [#228](https://github.com/lorelum/lorelum/issues/228)
+After `/compact` or automatic compaction in an Antigravity Main conversation, `PreInvocation` detects the new checkpoint in the host transcript and re-injects the Installed Pack Catalog and bounded read-Practice candidates once per checkpoint using a lazy cursor under `~/.lorelum/sessions/agy/<conversationId>/compact-cursor.json`. If `lore` is missing or predates `lore hook agy`, `hooks.json` fails open so turns and commands continue without errors. [#323](https://github.com/lorelum/lorelum/pull/323), closes [#316](https://github.com/lorelum/lorelum/issues/316)
 
-The guidance ends only this lookup, not future Lorelum use for another topic or decision. If important context was missing, it permits at most one substantive rewrite for this lookup; an already-specific query or another empty result ends it. Nonempty, preparing, indexing, partial-coverage and error behavior remain intact. See the [query reference](https://lorelum.com/en/docs/reference/query).
+See the [Antigravity setup guide](https://lorelum.com/en/docs/agy) and [host capabilities](https://lorelum.com/en/docs/agent-setup#host-capabilities).
 
-### Read-candidate recovery after compaction
+### Source-aware Pack browsing, batch updates, and offline Store migration
 
-Codex, Claude Code and WorkBuddy restore the current session's bounded read-candidate metadata through their existing compact SessionStart Hook. omp restores Main candidates on the next model request after foreground or background compaction has committed, without writing persistent Catalog/hint messages or accumulating copies. Startup/resume does not add a second Main recovery channel. [#300](https://github.com/lorelum/lorelum/pull/300)
+Users can now browse Packs in a Registry, check for updates, and update multiple Packs without remembering which Registry supplied each install:
 
-Hints contain historical candidate IDs, titles and applicability metadata, not Practice bodies or adopted conclusions. Agents must read the current Practice before using it. Missing candidates or an unavailable Backend do not block continuation or start Backend just for hints.
+- `lore registry packs [source]` lists each Pack in one Registry once at its highest SemVer (including prereleases), while unversioned installs still select the highest stable release.
+- `lore pack outdated [names...]` checks Registry descriptors without downloading archives; directory snapshots (`--path`) report manual updates.
+- `lore pack update`, `lore pack update <names...>`, and `lore pack update -i` update all, named, or interactively selected Packs. Unversioned batch updates only move forward; a failed Pack does not roll back successful ones, and scripts receive ordered `data.items` results with a nonzero exit on partial failure. Known failing sources never silently fall back to another Registry.
+- `lore --store-root <path> pack migrate` converts an existing v1 Store offline to the name-based v2 layout (`packs/<name>/current`).
 
-Cursor and ZCode do not have a supported post-compact candidate-refresh entrypoint; their existing Skill/query/get workflow remains available. The [host capability comparison](https://lorelum.com/en/docs/agent-setup#host-capabilities) and individual host guides explain the differences. Real-host compaction acceptance covered Codex and omp on macOS; Claude Code and WorkBuddy were covered by contract and behavior tests, not the same real-host run.
+Single-Pack commands (including `--path`) preserve `data.pack.version`. [#313](https://github.com/lorelum/lorelum/pull/313)
+
+See [managing Packs](https://lorelum.com/en/docs/packs) and the [Pack command reference](https://lorelum.com/en/docs/reference/packs).
+
+### Streamlined host Skills, direct known-ID reads, and Oh-My-Pi Practice todo reminders
+
+The shared Skill template, on-demand recovery reference (`references/semantic-query-recovery.md`), and host `/lore` commands (`cursor`, `workbuddy`, `zcode`) across all seven host Plugins were streamlined so Agents read known applicable Practice IDs directly with `lore get <practice-id>` before falling back to `lore query`, trigger broadly across non-trivial work (review, design, implementation, debugging, writing) rather than only planning, and keep Backend lease and trace-bounded recovery guidance on demand. [#318](https://github.com/lorelum/lorelum/pull/318)
+
+In Oh-My-Pi, the Plugin registers `[query: ...]` and `[get: ...]` markers from committed todo tasks, carries pending reminders across todo rebuilds on the active session branch, consumes a bound lookup in one standalone foreground Bash call (`lore query "..." --todo P1` / `lore get <id> --todo P2`), and supports explicit cancellation via `lore reminder dismiss <id>` under native Bash approval. Update both the CLI and the Oh-My-Pi Plugin to use bound lookups and dismissal. [#309](https://github.com/lorelum/lorelum/pull/309), refs [#307](https://github.com/lorelum/lorelum/issues/307)
+
+See the [Oh-My-Pi setup guide](https://lorelum.com/en/docs/omp) and [Oh-My-Pi todo reminders CLI note](https://lorelum.com/en/docs/agent-setup#cli-for-oh-my-pi-todo-reminders).
 
 ## Bug fixes and behavior changes
 
-### Windows embedding no longer crashes on the validated AVX2 path
+### Native embedding runtime reclaims idle memory
 
-The alpha.6 Windows x64 native runtime could load its model and become healthy, then crash on its first embedding request with access violation `0xC0000005`. The fix removes a misaligned 256-bit stack argument spill generated by the pinned MinGW toolchain while preserving AVX2, configured thread counts and quantization arithmetic. It does not fall back to scalar execution, single-threading or keyword retrieval. [#301](https://github.com/lorelum/lorelum/pull/301)
+Long supported embedding requests could leave the native CPU runtime holding ~1.5 GiB across subsequent short requests and idle periods. The runtime now releases its loaded model and compute context after 60 seconds of continuous inactivity (`--sleep-idle-seconds 60`) while keeping the managed process alive, automatically reloading on the next encode. `model status` and repeated `model load` while ready do not wake the model; explicit `model unload` still stops the owned process. [#306](https://github.com/lorelum/lorelum/pull/306), closes [#305](https://github.com/lorelum/lorelum/issues/305)
 
-The regression failed against the official alpha.6 executable and passed with the rebuilt fix on an Intel Core i7-13620H Windows x64 host: Q4_0 direct inference at 2/4/8 threads, Backend embedding/lifecycle tests, isolated CLI indexing/default semantic query, and an unpacked local ZIP. This is single-host/model evidence, not certification of all CPUs, quantization formats or final release bytes. Install the complete rebuilt release to receive the fix; no Store migration is needed.
+On Apple M4 / macOS 15.7.1 arm64 with the fixed Q4_0 model and identical native settings, footprint dropped from ~1,553 MiB before idle to 29.74 MiB after the first idle window and 32.77 MiB after the second (~98.1% reduction), waking and completing a 2,012-token mixed batch in 1,002.35 ms (detailed method in [#306](https://github.com/lorelum/lorelum/pull/306)). This does not reduce active peak memory during a long request and is single-host/model evidence, not a cross-platform guarantee. See the [model reference](https://lorelum.com/en/docs/reference/model).
 
-### Compatible Backends can be reused across builds
+### Oh-My-Pi selects session identity syntax from the active shell
 
-An ordinary query or status operation no longer rejects a Backend solely because its build identity differs. Reuse depends on Backend protocol compatibility; no automatic restart or model reload is caused by an exact-build difference. Status exposes CLI/daemon provenance and their relationship. `lore --version` reports CLI envelope protocol, Backend internal protocol, short build ID, source/compiled kind and available revision/dirty state without opening Store or contacting Backend. [#296](https://github.com/lorelum/lorelum/pull/296), closes [#262](https://github.com/lorelum/lorelum/issues/262)
+On Windows, Oh-My-Pi's ordinary embedded Bash tool runs POSIX commands, but the shell bridge previously chose PowerShell assignment syntax solely from the operating system, breaking session read association. Ordinary embedded Bash now uses POSIX syntax automatically, while external shells (`bash`/POSIX, PowerShell/`pwsh`, CMD, `fish`) are resolved from Oh-My-Pi's shell settings with an optional `agent.omp.shell` override. Unsafe CMD commands/session IDs and unknown shells fail open without rewriting. Update both the CLI and Oh-My-Pi Plugin for automatic selection. [#308](https://github.com/lorelum/lorelum/pull/308)
 
-Developers who need a particular worktree build can explicitly run `lore backend start --current-build`. It replaces a verified different build only when idle; active work yields a deferred result and remains running. The packaged CLI and native runtime must stay together. See the [Backend reference](https://lorelum.com/en/docs/reference/backend).
+See [Oh-My-Pi external shell override](https://lorelum.com/en/docs/configuration#oh-my-pi-external-shell-override).
 
-### Configuration failures and logging fallback are clearer
+### Windows Backend recovery detects terminated processes
 
-Invalid required query/Backend/embedding settings now retain safe source, field and constraint information in their error messages. Existing error codes and exit behavior remain. Invalid logging settings explicitly report the fallback to `info` on stderr; an invocation with `--debug` still uses `debug` and explains that the persistent setting was not adopted. A `logging.level-fallback` warning records the actual fallback when the sink is available. [#302](https://github.com/lorelum/lorelum/pull/302), closes [#229](https://github.com/lorelum/lorelum/issues/229) and [#230](https://github.com/lorelum/lorelum/issues/230)
+On Windows, a crashed Backend with a lingering open handle could still return a creation time from `OpenProcess` / `GetProcessTimes` and block crash recovery from starting a replacement daemon. `windowsProcessStartTime` now checks `WaitForSingleObject(handle, 0)` before reading creation time so exited processes are recognized immediately while keeping PID-reuse protection for live processes. [#314](https://github.com/lorelum/lorelum/pull/314)
 
-No public `error.details` or `diagnostics.notices` field is introduced. JSON stdout, Hook envelopes and canonical Pack commit/derived-index failure semantics are preserved. Configuration files are not rewritten. See [configuration](https://lorelum.com/en/docs/configuration) and [troubleshooting](https://lorelum.com/en/docs/troubleshooting).
+## Documentation, site, and distribution updates
 
-Other fixes:
-
-- Registry catalog reads and mutations rely on actual filesystem access instead of rejecting accessible files or directories merely for group/other POSIX permission bits. Existing permissions are not changed automatically; new catalog files and directories retain private creation defaults. [#293](https://github.com/lorelum/lorelum/pull/293), closes [#291](https://github.com/lorelum/lorelum/issues/291)
-- Backend private-file snapshots tolerate zero-link old inodes observed during atomic replacement, while still rejecting extra hard links, symlinks, wrong ownership and overly broad permissions. [#293](https://github.com/lorelum/lorelum/pull/293)
-- `--debug` retains Backend model/index preparation evidence, and trace log collection retains older direct records within its own budget rather than letting unrelated shared lifecycle traffic displace them. Diagnostics remain local and bounded; no credentials or automatic log upload are added. [#292](https://github.com/lorelum/lorelum/pull/292)
-
-## Contributor and distribution changes
-
-Host Skills and their semantic-recovery references are generated from one shared source with explicit host profiles. Installed artifacts remain self-contained, and end users do not need the generator or source checkout. All six host Plugins carry refreshed guidance; omp also includes its updated extension. Update the Plugin through its host-native mechanism and start a new session. CLI, Plugin, Pack and model installation remain separate. [#295](https://github.com/lorelum/lorelum/pull/295)
-
-Maintainers can prepare independent CLI/host versions, check registered manifest/marketplace/lockfile relationships offline, and prepare the public CLI installation recommendation in the same release PR. This release selects CLI and all six host Plugins as `0.1.0-alpha.7` because each artifact changed; equal versions are not a permanent coupling requirement. [#297](https://github.com/lorelum/lorelum/pull/297), addresses [#253](https://github.com/lorelum/lorelum/issues/253)
+- Bilingual user documentation and READMEs were restructured around clear user journeys, documented repo-local Project Packs (`.lorelum/packs/`), standardized full Agent names, and replaced duplicated Pack catalog tables with links to the [official Knowledge Pack catalog](https://github.com/lorelum/lorelum-packs). The bilingual landing page was redesigned with Light and Dark modes and synced with `public-release.json`. [#312](https://github.com/lorelum/lorelum/pull/312), [#320](https://github.com/lorelum/lorelum/pull/320), [#321](https://github.com/lorelum/lorelum/pull/321), [#322](https://github.com/lorelum/lorelum/pull/322)
+- CLI and all seven host Plugins (`agy`, `claude`, `codex`, `cursor`, `omp`, `workbuddy`, `zcode`) are prepared as `0.1.0-alpha.8` because every artifact changed in this release; independent versioning remains supported. Update each host Plugin through its host-native mechanism and start a new session.
 
 ## Upgrade and compatibility
 
-From an alpha.5 or later CLI managed by the official default-location installer, run `lore update` to review the available release, then `lore update --apply` to install explicitly. Older versions or custom/manual installations can use the exact-version installer below or their original installation method.
+From an `alpha.5` or later CLI managed by the official default-location installer, run `lore update` to inspect the release, then `lore update --apply` to upgrade explicitly. Older versions or custom/manual installations can use the exact-version installer below or their original install method.
 
-CLI envelope protocol remains **2**; Backend internal protocol is **4**. Strict JSON consumers should accept the additive empty-result and build-provenance fields and use `describe` for the installed schema. Branch on stable codes/fields, not human message prose. An older incompatible daemon is not silently replaced during retrieval. Follow the error's guarded recovery:
+**Backend protocol 5:** CLI envelope protocol remains **2**; Backend internal protocol is now **5** (up from **4**). An older incompatible daemon is not silently replaced during retrieval. Follow the guarded handoff:
 
 ```sh
 lore backend stop --if-idle
 ```
 
-Only if it reports `stopped`, run `lore backend start`, then retry the original command. If deferred, finish or resolve active work first; do not substitute an unconditional stop. No Pack-format or canonical Store migration is introduced by this release.
+Only if it reports `stopped`, run `lore backend start`, then retry your command. If deferred, let active work finish first rather than forcing an unconditional stop.
+
+**Default retrieval method:** Users without an explicit `query.retrievalMethod` now use `multi-view-vector` (with `rrf60` fusion on complete snapshots). Existing `single-vector` artifacts and canonical Packs remain untouched; the first query under the new default may report `preparing` or `indexing` while the multi-view index builds. To keep `single-vector`, set `query.retrievalMethod: single-vector` in config or pass `--mode single-vector` per call.
+
+**Pack Store v1 → v2 transition alpha:** Existing v1 Stores created by `0.1.0-alpha.7` or earlier continue to work for ordinary Pack installs and updates without migration (`packs/p-<name>/current`). Running `pack migrate` is **optional until the first beta**, which plans to remove v1 Store layout support and `pack migrate`. To convert an existing Store offline now:
+
+```sh
+lore pack migrate
+# Or for a non-default Store:
+lore --store-root <path> pack migrate
+```
+
+Migration moves Pack roots to `packs/<name>/current`, which **changes saved `packRoot` paths**—reacquire them with `lore pack list <name>` or `lore get` (if both `foo` and `p-foo` exist, an old saved path can point to the other Pack). Do not use a v1-only CLI on a migrated Store. New Pack admissions reject reserved Windows device names such as `con`; previously installed v1 entries remain readable and removable. See [Migrate an existing Store to the new layout](https://lorelum.com/en/docs/packs#migrate-an-existing-store-to-the-new-layout).
 
 ## Known limitations
 
-- Automatic-notice real-host evidence covered omp and Claude Code startup on macOS; Claude's model request failed with provider 503, so its final-model handling was not verified. Codex, Cursor, WorkBuddy and ZCode notice visibility, Windows host paths and real compact notice behavior were not verified in that experiment. Notifications are delivery hints, not proof that a person saw them.
-- Compaction recovery does not add support to Cursor or ZCode, merge child reads into Main history, or guarantee that a candidate was adopted.
-- The Windows fix has the single-host/model limits above. Release CI verifies archive integrity and basic lifecycle, not model inference; this release does not add an automated real-model inference gate to that workflow.
-- Experimental multi-view retrieval still has task-ranking, recall and applicability limitations ([#236](https://github.com/lorelum/lorelum/issues/236)); native batching/readiness deadline problems are not all resolved ([#243](https://github.com/lorelum/lorelum/issues/243)). No retrieval-quality or performance gain is claimed here.
+- Antigravity (`agy`) real-host validation covered the `agy 1.5.23` CLI on macOS arm64; Antigravity App GUI/IDE surfaces and Windows hosts were not exercised. Windows `run_command` shell rewriting is intentionally a fail-open no-op, and `/swarm` workers on `agy 1.5.23` do not trigger user plugin hooks or load user plugin skills.
+- Native Windows junction recovery after an interrupted `lore pack migrate` remains unverified (POSIX symlink recovery was verified).
+- Oh-My-Pi todo reminders preserve explicitly registered lookups; whether the model registers a lookup, reads a Practice, or applies it remains model behavior.
+- Idle embedding memory reclamation measurements are single-host/model (Apple M4 / macOS arm64 / Q4_0) and do not reduce active long-request peak memory; Linux and Windows idle reclamation was not measured.
+- Release CI verifies archive integrity and basic Backend lifecycle on macOS, Linux, and Windows, not real-model inference or cross-platform retrieval quality.
 
 ## Install __RELEASE_TAG__
 
@@ -107,7 +124,7 @@ macOS on Apple Silicon is the priority and most thoroughly validated platform. L
 
 ## Full changelog
 
-[Compare v0.1.0-alpha.6 to __RELEASE_TAG__](https://github.com/lorelum/lorelum/compare/v0.1.0-alpha.6...__RELEASE_TAG__)
+[Compare v0.1.0-alpha.7 to __RELEASE_TAG__](https://github.com/lorelum/lorelum/compare/v0.1.0-alpha.7...__RELEASE_TAG__)
 
 ## Verification boundary
 
