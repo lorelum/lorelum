@@ -13,37 +13,47 @@
 - **THEN** 集成 MUST 通过 `lore` CLI 的公开 text 或 JSON 合同完成发现、query 或 get，而不得绕过 CLI 访问内部包；自动解析结果的调用方 MUST 使用 JSON
 
 ### Requirement: Catalog-aware targeted retrieval
-CLI-first 集成的 Skill SHALL 将已提供的 Installed Pack Catalog 仅作为 routing metadata，而不得将其当成完整 Practice 内容或不存在相关 guidance 的证明。generic Skill 在任务上下文没有可用 Catalog 时 MUST 执行一次 `lore pack list --details` 并在当前任务复用结果；通过宿主 SessionStart Hook 注入 Catalog 的 Skill MUST 复用它而不得重复 list。Hook MUST 保持 metadata-only，且不得自动执行 `lore query` 或 `lore get`。当 Skill 判定 material task、decision、verification、recovery 或 completion moment 值得检索时，MUST 先执行一次 targeted natural-language semantic query；准备使用某个 Practice 前 MUST 读取其完整内容。
+CLI-first 集成的 Skill SHALL 将已提供的 Installed Pack Catalog 仅作为 routing metadata，而不得将其当成完整 Practice 内容或不存在相关 guidance 的证明。需要发现已安装 Pack 且任务上下文没有可用 Catalog 时，generic Skill MUST 执行一次 `lore pack list --details` 并在当前任务复用结果；通过宿主 SessionStart Hook 注入 Catalog 的 Skill MUST 复用它而不得重复 list。Hook MUST 保持 metadata-only，且不得自动执行 `lore query` 或 `lore get`。
 
-Cursor 的 `sessionStart` Hook 是 fire-and-forget，宿主不保证注入的 Catalog 在首个 turn 前可见。因此 Cursor 集成的 Skill SHALL 把「Hook 已注入可用 Catalog」作为条件而不是前提：仅当当前任务上下文实际含有可用 Catalog 时才进入复用路径；Catalog 缺失或不可见时，该 Skill MUST 按 generic Skill 规则为当前任务执行一次 `lore pack list --details`，且该行为 MUST NOT 被视为违反复用纪律。
+当 Catalog 描述（如某项任务的入口 Practice）、已读候选或任务输入已经给出适用于当前任务的确切 Practice ID 时，Skill MUST 直接执行 `lore get <practice-id>`，不得先运行语义 query 或仅为该次读取建立 Catalog；若该入口不可用，Skill SHALL 继续依据任务证据推进，并仅对仍待解决的具体问题发起检索。当任务值得检索且 Practice ID 未知时，Skill MUST 执行针对当前问题的自然语言语义查询；准备使用任何 Practice 前 MUST 通过 `lore get <practice-id>` 读取其完整内容。
+
+Cursor 的 `sessionStart` Hook 是 fire-and-forget，宿主不保证注入的 Catalog 在首个 turn 前可见。因此 Cursor 集成的 Skill SHALL 把「Hook 已注入可用 Catalog」作为条件而不是前提：仅当当前任务上下文实际含有可用 Catalog 时才进入复用路径；需要发现 Pack 而 Catalog 缺失或不可见时，该 Skill MUST 按 generic Skill 规则为当前任务执行一次 `lore pack list --details`，且该行为 MUST NOT 被视为违反复用纪律。
 
 #### Scenario: Generic Skill establishes a missing Catalog once
-- **WHEN** generic Skill 的当前任务上下文没有可用的 Installed Pack Catalog，且需要检索 guidance
-- **THEN** Skill MUST 只执行一次 `lore pack list --details` 建立 Catalog，并在后续普通编辑、命令或回复前复用它
+- **WHEN** generic Skill 的当前任务上下文没有可用的 Installed Pack Catalog，且需要发现相关 Pack
+- **THEN** Skill MUST 只执行一次 `lore pack list --details` 建立 Catalog，并在后续检索中复用它
+
+#### Scenario: Known Practice ID is read directly
+- **WHEN** Catalog 描述、已读候选或任务输入已给出适用于当前任务的确切 Practice ID
+- **THEN** Skill MUST 直接运行 `lore get <practice-id>`，不得先运行语义 query 或仅为该次读取执行 `lore pack list --details`；若该 ID 不可用，则继续基于任务证据推进，并仅对具体未决问题发起查询
+
+#### Scenario: An unrelated Catalog entry is not loaded
+- **WHEN** Catalog 中声明的入口 Practice 与当前任务不匹配
+- **THEN** Skill MUST 按当前任务选择检索路径，不得仅因入口已安装而读取它
 
 #### Scenario: Codex reuses Hook-injected Catalog
 - **WHEN** Codex Hook 已向当前任务注入 Installed Pack Catalog，且 Skill 到达值得检索的 material moment
-- **THEN** Skill MUST 使用该 Catalog 执行 targeted semantic query，且不得重新执行 `lore pack list --details`
+- **THEN** Skill MUST 复用该 Catalog，按确切 Practice ID 是否已知选择直接 `lore get` 或定向语义查询，且不得重新执行 `lore pack list --details`
 
 #### Scenario: ZCode reuses Hook-injected Catalog
 - **WHEN** ZCode 的 SessionStart Hook 已向当前任务注入 Installed Pack Catalog，且 Skill 到达值得检索的 material moment
-- **THEN** Skill MUST 使用该 Catalog 执行 targeted semantic query，且不得重新执行 `lore pack list --details`
+- **THEN** Skill MUST 复用该 Catalog，按确切 Practice ID 是否已知选择直接 `lore get` 或定向语义查询，且不得重新执行 `lore pack list --details`
 
 #### Scenario: Cursor reuses a visible Hook-injected Catalog
 - **WHEN** Cursor 的 `sessionStart` Hook 注入的 Installed Pack Catalog 实际出现在当前任务上下文中，且 Skill 到达值得检索的 material moment
-- **THEN** Skill MUST 使用该 Catalog 执行 targeted semantic query，且不得重新执行 `lore pack list --details`
+- **THEN** Skill MUST 复用该 Catalog，按确切 Practice ID 是否已知选择直接 `lore get` 或定向语义查询，且不得重新执行 `lore pack list --details`
 
 #### Scenario: Cursor establishes the Catalog when injection is absent
-- **WHEN** Cursor 会话的任务上下文中没有可见的 Installed Pack Catalog（Hook 未注入、注入延迟或被截断），且 Skill 需要检索 guidance
+- **WHEN** Cursor 会话的任务上下文中没有可见的 Installed Pack Catalog（Hook 未注入、注入延迟或被截断），且 Skill 需要发现相关 Pack
 - **THEN** Skill MUST 为当前任务执行一次 `lore pack list --details` 并复用结果，且该行为 MUST NOT 被判定为违反复用纪律
 
 #### Scenario: WorkBuddy reuses Hook-injected Catalog
 - **WHEN** WorkBuddy 的 SessionStart Hook 已向当前任务注入 Installed Pack Catalog，且 Skill 到达值得检索的 material moment
-- **THEN** Skill MUST 使用该 Catalog 执行 targeted semantic query，且不得重新执行 `lore pack list --details`
+- **THEN** Skill MUST 复用该 Catalog，按确切 Practice ID 是否已知选择直接 `lore get` 或定向语义查询，且不得重新执行 `lore pack list --details`
 
 #### Scenario: Claude Code reuses Hook-injected Catalog
 - **WHEN** Claude Code 的 SessionStart Hook 已向当前任务注入 Installed Pack Catalog，且 Skill 到达值得检索的 material moment
-- **THEN** Skill MUST 使用该 Catalog 执行 targeted semantic query，且不得重新执行 `lore pack list --details`
+- **THEN** Skill MUST 复用该 Catalog，按确切 Practice ID 是否已知选择直接 `lore get` 或定向语义查询，且不得重新执行 `lore pack list --details`
 
 ### Requirement: Host Hook ABI preserves a shared Catalog boundary
 当受支持的宿主提供原生 stdin/stdout SessionStart Hook 时，Lorelum SHALL 为该宿主提供命名为 `lore hook <hostKey>` 的 raw Hook ABI。该 ABI MUST 从 stdin 读取宿主 payload，仅为受支持事件输出该宿主的 Hook envelope；它 MUST 复用同一 Pack Catalog 检索和渲染语义，stdout MUST 只输出协议响应，诊断 MUST 写入 stderr，任何不可恢复的输入、CLI 或 Store 故障 MUST 以不阻塞宿主会话的输出和退出码 0 降级。当前受支持宿主为 `claude`、`codex`、`cursor`、`workbuddy` 与 `zcode`。
@@ -130,7 +140,7 @@ generic Skill 以及 Codex、ZCode、Cursor、WorkBuddy 的宿主 Skill SHALL �
 
 #### Scenario: A non-blocking candidate is deferred
 - **WHEN** Agent 发现清晰的 Lorelum bug、retrieval/guidance gap 或用户请求的缺失能力，但主任务可以继续且用户未要求诊断
-- **THEN** Agent MUST 完成主任务，在最终总结或用户可见里程碑最多一次说明候选事实并询问是否需要本地反馈草稿，且不得自动读取额外日志或写 artifact
+- **THEN** Agent MUST 完成主任务，在最终总结或用户可见里程碑最多一次说明候选事实，仅在存在可用原始 trace 时询问是否需要本地反馈草稿，且不得自动读取额外日志或写 artifact
 
 #### Scenario: A Lorelum failure blocks the task
 - **WHEN** 当前 Lorelum failure 阻塞 Agent 完成已授权任务，且该 failure 提供当前调用的 trace
