@@ -1,47 +1,24 @@
 {
   "schemaVersion": 1,
   "buildIdentity": "6471dc7759ffa6580244d7b6f573180e43d8e40ded72291a3bfd5ebcad53ae6f",
-  "recipeIdentity": "3a2f64bbf931464c103b7d666e9edfca9b7389affcdea671061142e38e8fcdf2",
+  "recipeIdentity": "88356b21bb2e97bcca325f68c2405a007bdf9880ea1cc074394b5f2896f674dd",
   "platform": "linux",
   "arch": "x64",
   "executable": "lore-model",
   "source": {
-    "tag": "b10901",
-    "commit": "28ff0958291ce3465fabd7bd679d4b0edd742bd9",
-    "archiveSha256": "b4220cefe053c18fb2d5c27a859c0aaab3106a5644bcbbbb2bdd67699dfe4b79"
+    "tag": "lore-embed-0.1.0",
+    "commit": "4dd936b709a342039170357cc1c4cd87d27117f2",
+    "archiveSha256": "4dd936b709a342039170357cc1c4cd87d27117f2b6b610f6491893ebc49d0f2d"
   },
-  "patchSha256": "8dd0697d5eb557a510b4a7d42e2e816e79b1b2bbce66f03ac58e142ac49aa8b3",
+  "patchSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "toolchain": {
     "cmake": "cmake version 3.28.3",
     "compiler": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
   },
   "cmakeFlags": [
     "-DCMAKE_BUILD_TYPE=Release",
-    "-DLLAMA_BUILD_NUMBER=10901",
-    "-DLLAMA_BUILD_COMMIT=28ff0958-lorelum.8dd0697d",
-    "-DBUILD_SHARED_LIBS=OFF",
-    "-DLLAMA_BUILD_TESTS=OFF",
-    "-DLLAMA_BUILD_EXAMPLES=OFF",
-    "-DLLAMA_BUILD_TOOLS=ON",
-    "-DLLAMA_BUILD_SERVER=ON",
-    "-DLLAMA_BUILD_APP=OFF",
-    "-DLLAMA_BUILD_UI=OFF",
-    "-DLLAMA_USE_PREBUILT_UI=OFF",
-    "-DLLAMA_OPENSSL=OFF",
-    "-DLLAMA_SUBPROCESS=OFF",
-    "-DGGML_METAL=OFF",
-    "-DGGML_CUDA=OFF",
-    "-DGGML_VULKAN=OFF",
-    "-DGGML_OPENCL=OFF",
-    "-DGGML_RPC=OFF",
-    "-DGGML_NATIVE=OFF",
-    "-DGGML_SSE42=ON",
-    "-DGGML_AVX=ON",
-    "-DGGML_AVX2=ON",
-    "-DGGML_BMI2=ON",
-    "-DGGML_FMA=ON",
-    "-DGGML_F16C=ON",
-    "-DGGML_OPENMP=OFF"
+    "-DLORE_EMBED_VERSION=0.1.0",
+    "-DLORE_EMBED_BUILD_COMMIT=4dd936b709a3"
   ],
   "model": {
     "fileName": "granite-q4_0.gguf",

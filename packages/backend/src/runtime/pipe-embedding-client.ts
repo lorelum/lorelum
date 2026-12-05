@@ -233,7 +233,8 @@ export function createPipeEmbeddingClient(
         if (response.payload.length >= 8) {
           const errReqId = response.payload.readUInt32LE(0);
           const errCode = response.payload.readUInt32LE(4);
-          if (errReqId === reqId && (errCode === 1 || errCode === 5)) {
+          // 1=INVALID_ARG, 5=TOKENIZE, 6=CONTEXT (lore_embed_status in lore_embed.h)
+          if (errReqId === reqId && (errCode === 1 || errCode === 5 || errCode === 6)) {
             throw new EmbeddingError("embedding.input-invalid");
           }
         }

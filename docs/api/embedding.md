@@ -104,7 +104,7 @@ HTTP 客户端断开、CLI 停止等待不会取消共享加载任务；显式�
 
 向量必须与输入数量一致、维度 384、有限且 L2 范数接近 1。模型未 ready 返回 `embedding.not-loaded`；已有编码请求时返回 `embedding.busy`。
 
-Backend 将整组 inputs 交给一次 native array request，而不是逐条调用。native 在同一计算批次内合并可容纳的独立序列；2048-token 的 aggregate batch 放不下时分轮调度，不拼接原文、不跨输入共享 attention，也不静默截断。返回行按 native `index` 恢复输入顺序；数量不符、重复或越界 index、错误模型 alias、非法向量都会使整次请求失败，不返回部分结果。两个 native slot 不增加外部并发准入，仍只有一个编码请求可以在途。
+Backend 通过二进制 framed `stdin/stdout` 管道（`lore-model --stdio`）将整组 inputs 交给一次 native 批量编码请求，而不是逐条调用。native 在同一请求内独立编码每条序列（不拼接原文、不跨输入共享 attention，也不静默截断）；返回向量数量不符或出现非法向量（维度异常、非有限值、非单位长度）时整次请求失败，不返回部分结果。外部并发准入保持单请求在途。
 
 量化 CPU kernel 的结果可能随 batch 形状出现小幅数值差异；相同 `encodingId` 不承诺跨 batch 或线程配置逐位相同。验证必须区分输入关联、独立语义、数值偏差和实际检索质量，不能只凭维度与归一化正确就宣称检索结果无损。
 

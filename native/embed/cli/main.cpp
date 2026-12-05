@@ -12,6 +12,12 @@
 #include <thread>
 #include <vector>
 
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
 #ifndef LORE_EMBED_VERSION
 #define LORE_EMBED_VERSION "0.1.0"
 #endif
@@ -62,6 +68,7 @@ int run_stdio_server(
     int32_t             threads,
     lore_embed_device   device,
     int32_t             idle_sleep_s) {
+    init_binary_stdio();
     lore_embed_options opts{};
     opts.model_path  = model_path.c_str();
     opts.threads     = threads;
@@ -78,14 +85,14 @@ int run_stdio_server(
     std::thread reader([&]() {
         while (true) {
             uint8_t hdr[8];
-            if (!read_exact(STDIN_FILENO, hdr, sizeof(hdr))) _Exit(0);
+            if (!read_exact(kStdinFd, hdr, sizeof(hdr))) _Exit(0);
             if (hdr[0] != kMagic0 || hdr[1] != kMagic1) _Exit(2);
             uint8_t op = hdr[2];
             uint32_t len = 0;
             std::memcpy(&len, hdr + 4, 4);
             if (len > kMaxFrameBytes) _Exit(2);
             std::vector<uint8_t> payload(len);
-            if (len > 0 && !read_exact(STDIN_FILENO, payload.data(), len)) _Exit(0);
+            if (len > 0 && !read_exact(kStdinFd, payload.data(), len)) _Exit(0);
             {
                 std::lock_guard<std::mutex> lk(req_mu);
                 if (req_queue.size() >= kMaxQueuedReqs) _Exit(2);
@@ -193,9 +200,37 @@ int run_stdio_server(
     }
 }
 
+std::vector<std::string> get_utf8_args(int argc, char ** argv) {
+#if defined(_WIN32)
+    int wargc = 0;
+    LPWSTR * wargv = CommandLineToArgvW(GetCommandLineW(), &wargc);
+    if (wargv) {
+        std::vector<std::string> out;
+        out.reserve(static_cast<size_t>(wargc));
+        for (int i = 0; i < wargc; ++i) {
+            int n = WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, nullptr, 0, nullptr, nullptr);
+            if (n > 1) {
+                std::string s(static_cast<size_t>(n - 1), '\0');
+                WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, s.data(), n, nullptr, nullptr);
+                out.push_back(std::move(s));
+            } else {
+                out.emplace_back();
+            }
+        }
+        LocalFree(wargv);
+        return out;
+    }
+#endif
+    std::vector<std::string> out;
+    out.reserve(static_cast<size_t>(argc));
+    for (int i = 0; i < argc; ++i) out.emplace_back(argv[i]);
+    return out;
+}
+
 } // namespace
 
 int main(int argc, char ** argv) {
+    const std::vector<std::string> args = get_utf8_args(argc, argv);
     bool stdio_mode = false;
     bool version_mode = false;
     std::string model_path;
@@ -203,20 +238,20 @@ int main(int argc, char ** argv) {
     int32_t idle_sleep_s = 60;
     lore_embed_device device = LORE_EMBED_DEVICE_AUTO;
 
-    for (int i = 1; i < argc; ++i) {
-        std::string arg = argv[i];
+    for (size_t i = 1; i < args.size(); ++i) {
+        const std::string & arg = args[i];
         if (arg == "--version" || arg == "-v") {
             version_mode = true;
         } else if (arg == "--stdio") {
             stdio_mode = true;
-        } else if ((arg == "--model" || arg == "-m") && i + 1 < argc) {
-            model_path = argv[++i];
-        } else if ((arg == "--threads" || arg == "-t") && i + 1 < argc) {
-            threads = std::atoi(argv[++i]);
-        } else if (arg == "--idle-sleep-s" && i + 1 < argc) {
-            idle_sleep_s = std::atoi(argv[++i]);
-        } else if (arg == "--device" && i + 1 < argc) {
-            std::string dv = argv[++i];
+        } else if ((arg == "--model" || arg == "-m") && i + 1 < args.size()) {
+            model_path = args[++i];
+        } else if ((arg == "--threads" || arg == "-t") && i + 1 < args.size()) {
+            threads = std::atoi(args[++i].c_str());
+        } else if (arg == "--idle-sleep-s" && i + 1 < args.size()) {
+            idle_sleep_s = std::atoi(args[++i].c_str());
+        } else if (arg == "--device" && i + 1 < args.size()) {
+            const std::string & dv = args[++i];
             if (dv == "cpu") device = LORE_EMBED_DEVICE_CPU;
             else if (dv == "metal") device = LORE_EMBED_DEVICE_METAL;
             else if (dv == "auto") device = LORE_EMBED_DEVICE_AUTO;

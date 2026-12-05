@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "buildIdentity": "792d09efafa6091a5f5d27b167dd8c1e212fb3a472ad48f97630355139c8b1ad",
-  "recipeIdentity": "7376a25757a93f1bd961279d8957718aa47812a629c025d496e15ca7112223f6",
+  "buildIdentity": "1da0dc9e5dbdee59a4be2d2e5c093b395c8bc40204cdaea0a1f4ec33bcdba98e",
+  "recipeIdentity": "f7066035d27c94fdb96cd5c4cde82c6b8616800ed47e876380657594cd458a11",
   "platform": "darwin",
   "arch": "arm64",
   "executable": "lore-model",
   "source": {
     "tag": "lore-embed-0.1.0",
-    "commit": "88d0a1a535d1d5e6846dda7bdd3f9cd6f12d9103",
-    "archiveSha256": "88d0a1a535d1d5e6846dda7bdd3f9cd6f12d910397a50c40d0376cc8841b3238"
+    "commit": "4dd936b709a342039170357cc1c4cd87d27117f2",
+    "archiveSha256": "4dd936b709a342039170357cc1c4cd87d27117f2b6b610f6491893ebc49d0f2d"
   },
   "patchSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "toolchain": {
@@ -20,7 +20,7 @@
     "-DCMAKE_OSX_ARCHITECTURES=arm64",
     "-DCMAKE_OSX_DEPLOYMENT_TARGET=13.3",
     "-DLORE_EMBED_VERSION=0.1.0",
-    "-DLORE_EMBED_BUILD_COMMIT=88d0a1a535d1"
+    "-DLORE_EMBED_BUILD_COMMIT=4dd936b709a3"
   ],
   "model": {
     "fileName": "granite-q4_0.gguf",
@@ -30,8 +30,8 @@
   "files": [
     {
       "path": "lore-model",
-      "bytes": 272168,
-      "sha256": "34f189a0c9a69732662ae479c947445b880449ac968760702b5b07ba08a08284"
+      "bytes": 272632,
+      "sha256": "94e3f937d8a1a1ff6e5b85cbe9aa8c152e24a549faa89059d3ad0a7adb9526ba"
     },
     {
       "path": "THIRD_PARTY_NOTICES.txt",

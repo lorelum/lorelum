@@ -10,6 +10,8 @@ option(LORE_EMBED_BUILD_TESTS "Build standalone C++ unit tests for native/embed 
 set(LORE_EMBED_VERSION "0.1.0" CACHE STRING "lore-model version string")
 set(LORE_EMBED_BUILD_COMMIT "dev" CACHE STRING "lore-model build identity")
 
+find_package(Threads REQUIRED)
+
 # Portable C++20 core (compiles on macOS, Linux, Windows without platform GPU deps)
 set(CORE_SOURCES
     core/gguf.cpp
@@ -19,6 +21,10 @@ set(CORE_SOURCES
 )
 
 set(BACKEND_SOURCES)
+set(LORE_IS_X64 FALSE)
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$" AND NOT APPLE)
+    set(LORE_IS_X64 TRUE)
+endif()
 
 if(APPLE)
     enable_language(OBJCXX)
@@ -80,6 +86,41 @@ if(APPLE)
         backends/metal/metal_backend.mm
         "${METAL_HDR}"
     )
+elseif(LORE_IS_X64)
+    # Multi-ISA x86-64 CPU backend: core & dispatch stay baseline x86-64 (SSE2 only);
+    # each SIMD tier is isolated in its own translation unit to prevent SIGILL on older CPUs.
+    list(APPEND BACKEND_SOURCES
+        backends/cpu_x64/dispatch.cpp
+        backends/cpu_x64/kernels_scalar.cpp
+        backends/cpu_x64/kernels_sse42.cpp
+        backends/cpu_x64/kernels_avx2.cpp
+        backends/cpu_x64/kernels_avx2_vnni.cpp
+        backends/cpu_x64/kernels_avx512.cpp
+        backends/cpu_x64/kernels_avx512_vnni.cpp
+        backends/cpu_x64/x64_backend.cpp
+    )
+    if(NOT MSVC)
+        set_source_files_properties(
+            backends/cpu_x64/kernels_sse42.cpp
+            PROPERTIES COMPILE_OPTIONS "-msse4.2"
+        )
+        set_source_files_properties(
+            backends/cpu_x64/kernels_avx2.cpp
+            PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c"
+        )
+        set_source_files_properties(
+            backends/cpu_x64/kernels_avx2_vnni.cpp
+            PROPERTIES COMPILE_OPTIONS "-mavx2;-mfma;-mf16c;-mavxvnni"
+        )
+        set_source_files_properties(
+            backends/cpu_x64/kernels_avx512.cpp
+            PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mavx512bw;-mavx512vl;-mfma;-mf16c;-Wno-maybe-uninitialized"
+        )
+        set_source_files_properties(
+            backends/cpu_x64/kernels_avx512_vnni.cpp
+            PROPERTIES COMPILE_OPTIONS "-mavx512f;-mavx512dq;-mavx512bw;-mavx512vl;-mavx512vnni;-mfma;-mf16c;-Wno-maybe-uninitialized"
+        )
+    endif()
 endif()
 
 add_library(lore_embed STATIC ${CORE_SOURCES} ${BACKEND_SOURCES})
@@ -87,6 +128,7 @@ target_include_directories(lore_embed PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/include"
     "${CMAKE_CURRENT_BINARY_DIR}"
 )
+target_link_libraries(lore_embed PUBLIC Threads::Threads)
 
 if(APPLE)
     # Compatible across M1/M2/M3/M4 (Apple Silicon ARMv8.4 + dotprod + fp16 + fp16fml)
@@ -107,18 +149,27 @@ if(APPLE)
         ${MPS_FRAMEWORK}
         ${FOUNDATION_FRAMEWORK}
     )
+elseif(LORE_IS_X64 AND NOT MSVC)
+    target_compile_options(lore_embed PRIVATE -O3 -Wall -Wextra -march=x86-64)
 elseif(NOT MSVC)
     target_compile_options(lore_embed PRIVATE -O3 -Wall -Wextra)
 endif()
 
+add_executable(lore-model cli/main.cpp)
+target_link_libraries(lore-model PRIVATE lore_embed)
+if(WIN32)
+    target_link_libraries(lore-model PRIVATE shell32)
+endif()
+target_compile_definitions(lore-model PRIVATE
+    LORE_EMBED_VERSION="${LORE_EMBED_VERSION}"
+    LORE_EMBED_BUILD_COMMIT="${LORE_EMBED_BUILD_COMMIT}"
+)
 if(APPLE)
-    add_executable(lore-model cli/main.cpp)
-    target_link_libraries(lore-model PRIVATE lore_embed)
-    target_compile_definitions(lore-model PRIVATE
-        LORE_EMBED_VERSION="${LORE_EMBED_VERSION}"
-        LORE_EMBED_BUILD_COMMIT="${LORE_EMBED_BUILD_COMMIT}"
-    )
     target_compile_options(lore-model PRIVATE -O3 -Wall -Wextra -march=armv8.4-a+dotprod+fp16)
+elseif(LORE_IS_X64 AND NOT MSVC)
+    target_compile_options(lore-model PRIVATE -O3 -Wall -Wextra -march=x86-64)
+elseif(NOT MSVC)
+    target_compile_options(lore-model PRIVATE -O3 -Wall -Wextra)
 endif()
 
 if(LORE_EMBED_BUILD_TESTS)

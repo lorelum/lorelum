@@ -10,6 +10,7 @@ on:
       - "packages/backend/src/runtime/native/**"
       - "packages/backend/src/runtime/pipe-embedding-client*.ts"
       - "packages/backend/src/runtime/embedding-process*.ts"
+      - "packages/backend/src/runtime/embedding-resources*.ts"
       - ".github/workflows/native-embed.yml"
   pull_request:
     branches: [main]
@@ -20,6 +21,7 @@ on:
       - "packages/backend/src/runtime/native/**"
       - "packages/backend/src/runtime/pipe-embedding-client*.ts"
       - "packages/backend/src/runtime/embedding-process*.ts"
+      - "packages/backend/src/runtime/embedding-resources*.ts"
       - ".github/workflows/native-embed.yml"
   workflow_dispatch:
 
@@ -54,6 +56,8 @@ jobs:
           scripts/native
           packages/backend/src/runtime/pipe-embedding-client.test.ts
           packages/backend/src/runtime/embedding-process.test.ts
+          packages/backend/src/runtime/embedding-process.liveness.test.ts
+          packages/backend/src/runtime/embedding-resources.test.ts
           packages/backend/src/runtime/native
 
       - name: Build native lore-model runtime
@@ -72,10 +76,10 @@ jobs:
       - name: Verify direct version invocation
         run: bun scripts/native/test-parent-liveness.ts --mode direct-version
 
-  core-linux:
-    name: native core · linux-x64
+  linux-x64:
+    name: native · linux-x64
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout
@@ -89,11 +93,84 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Test cross-platform native build recipes
-        run: bun test scripts/native/build-config.test.ts
+      - name: Test native recipes and pipe runtime
+        run: >
+          bun test
+          scripts/native
+          packages/backend/src/runtime/pipe-embedding-client.test.ts
+          packages/backend/src/runtime/embedding-process.test.ts
+          packages/backend/src/runtime/embedding-process.liveness.test.ts
+          packages/backend/src/runtime/embedding-resources.test.ts
+          packages/backend/src/runtime/native
 
-      - name: Build and run portable C++ core tests
+      - name: Build native lore-model runtime
+        run: bun run build:native
+
+      - name: Build and run C++ core & x64 ISA parity tests
         run: |
           cmake -S native/embed -B .cache/native-build/test-linux-x64 -DCMAKE_BUILD_TYPE=Release -DLORE_EMBED_BUILD_TESTS=ON
           cmake --build .cache/native-build/test-linux-x64 --target lore_embed_tests --parallel 4
           ctest --test-dir .cache/native-build/test-linux-x64 --output-on-failure
+
+      - name: Verify direct version invocation
+        run: bun scripts/native/test-parent-liveness.ts --mode direct-version
+
+      - name: Upload built linux-x64 manifest
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: native-manifest-linux-x64
+          path: packages/backend/.artifacts/native/embedding/linux-x64/manifest.json
+          if-no-files-found: error
+
+  win32-x64:
+    name: native · win32-x64
+    runs-on: windows-2025
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7.0.1
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Test native recipes and pipe runtime
+        run: >
+          bun test
+          scripts/native
+          packages/backend/src/runtime/pipe-embedding-client.test.ts
+          packages/backend/src/runtime/embedding-process.test.ts
+          packages/backend/src/runtime/embedding-process.liveness.test.ts
+          packages/backend/src/runtime/embedding-resources.test.ts
+          packages/backend/src/runtime/native
+
+      - name: Build native lore-model.exe runtime
+        run: bun run build:native
+
+      - name: Build and run C++ core & x64 ISA parity tests
+        run: |
+          cmake_dir="$(ls -d .cache/native-build/tools/cmake-*-windows-x86_64/bin | head -n 1)"
+          mingw_dir=".cache/native-build/tools/winlibs/mingw64/bin"
+          export PATH="$PWD/$mingw_dir:$PWD/$cmake_dir:/c/Windows/System32:/c/Windows"
+          cmake -S native/embed -B .cache/native-build/test-win32-x64 -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_CXX_FLAGS="-D_WIN32_WINNT=0x0A00" -DCMAKE_EXE_LINKER_FLAGS="-static" -DLORE_EMBED_BUILD_TESTS=ON
+          cmake --build .cache/native-build/test-win32-x64 --target lore_embed_tests --parallel 4
+          ctest --test-dir .cache/native-build/test-win32-x64 --output-on-failure
+
+      - name: Verify direct version invocation
+        run: bun scripts/native/test-parent-liveness.ts --mode direct-version
+
+      - name: Upload built win32-x64 manifest
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: native-manifest-win32-x64
+          path: packages/backend/.artifacts/native/embedding/win32-x64/manifest.json
+          if-no-files-found: error

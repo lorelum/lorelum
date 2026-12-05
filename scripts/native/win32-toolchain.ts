@@ -2,7 +2,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { basename, join } from "node:path";
 import config from "../../native/embedding/build-config.json";
 import { ensurePinnedDownload } from "./download";
-import { nativeBuildWorktreeDirectory } from "./source-tree";
+import { nativeBuildWorktreeDirectory } from "./embed-source";
 
 /** Windows builder state for the pinned CMake + MinGW-w64 toolchain. */
 export interface Win32NativeToolchain {

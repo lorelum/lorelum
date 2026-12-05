@@ -93,7 +93,7 @@ test("pipe client maps context-exceeded OP_ERROR to embedding.input-invalid and 
     const reqId = raw.readUInt32LE(8);
     const errPayload = Buffer.alloc(12);
     errPayload.writeUInt32LE(reqId, 0);
-    errPayload.writeUInt32LE(5, 4); // LORE_EMBED_ERR_CONTEXT_EXCEEDED
+    errPayload.writeUInt32LE(6, 4); // LORE_EMBED_ERR_CONTEXT
     errPayload.writeUInt32LE(0, 8);
     fromChild.write(frame(4, errPayload));
   });

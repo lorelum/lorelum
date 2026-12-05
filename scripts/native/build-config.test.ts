@@ -6,43 +6,20 @@ import linuxTrusted from "../../packages/backend/src/runtime/native/embedding/li
 import win32Trusted from "../../packages/backend/src/runtime/native/embedding/win32-x64.json";
 import { stableSha256 } from "./cache-paths";
 import { EMPTY_SHA256, resolveEmbedSourceIdentity } from "./embed-source";
-import { VerifiedNativePatch } from "./source-tree";
 
 const repositoryRoot = resolve(import.meta.dir, "../..");
 
 type Target = "darwin-arm64" | "linux-x64" | "win32-x64";
 
 function targetSource(target: Target) {
-  const cfg = buildConfig.targets[target] as { engine?: string; version?: string };
-  if (cfg.engine === "lore-embed") {
-    return resolveEmbedSourceIdentity(repositoryRoot, cfg.version ?? "0.1.0");
-  }
-  return buildConfig.source;
-}
-
-function targetPatchSha256(target: Target): string {
-  const cfg = buildConfig.targets[target] as { engine?: string };
-  return cfg.engine === "lore-embed" ? EMPTY_SHA256 : buildConfig.patch.sha256;
+  return resolveEmbedSourceIdentity(repositoryRoot, buildConfig.targets[target].version);
 }
 
 function expandedCmakeFlags(target: Target): readonly string[] {
-  const cfg = buildConfig.targets[target] as {
-    engine?: string;
-    version?: string;
-    cmakeFlags: readonly string[];
-  };
-  const isEmbed = cfg.engine === "lore-embed";
+  const cfg = buildConfig.targets[target];
   const src = targetSource(target);
   return cfg.cmakeFlags.map((flag) =>
-    flag
-      .replace("@BUILD_NUMBER@", buildConfig.source.tag.slice(1))
-      .replace("@EMBED_VERSION@", cfg.version ?? "0.1.0")
-      .replace(
-        "@BUILD_COMMIT@",
-        isEmbed
-          ? src.commit.slice(0, 12)
-          : `${buildConfig.source.commit.slice(0, 8)}-lorelum.${buildConfig.patch.sha256.slice(0, 8)}`,
-      ),
+    flag.replace("@EMBED_VERSION@", cfg.version).replace("@BUILD_COMMIT@", src.commit.slice(0, 12)),
   );
 }
 
@@ -51,7 +28,7 @@ function recipeIdentity(target: Target): string {
   return stableSha256({
     schemaVersion: buildConfig.schemaVersion,
     source: targetSource(target),
-    patchSha256: targetPatchSha256(target),
+    patchSha256: EMPTY_SHA256,
     cmakeFlags: expandedCmakeFlags(target),
     model: buildConfig.model,
   });
@@ -69,20 +46,14 @@ test("trusted manifests record exactly the expanded recipe flags", () => {
   expect(win32Trusted.cmakeFlags).toEqual(expandedCmakeFlags("win32-x64"));
 });
 
-test("x64 recipes keep the AVX2 baseline", () => {
-  for (const target of ["linux-x64", "win32-x64"] as const) {
-    const flags = buildConfig.targets[target].cmakeFlags;
-    expect(flags).toContain("-DGGML_NATIVE=OFF");
-    for (const cap of ["GGML_SSE42", "GGML_AVX", "GGML_AVX2", "GGML_BMI2", "GGML_FMA", "GGML_F16C"])
-      expect(flags).toContain(`-D${cap}=ON`);
-    // VNNI and AVX-512 stay off so the baseline remains Haswell-era (2013+) x86-64 CPUs.
-    expect(flags.join(" ")).not.toMatch(/GGML_AVX_VNNI|GGML_AVX512/);
+test("all targets use lore-embed and x64 recipes stay portable baseline x86-64", () => {
+  for (const target of ["darwin-arm64", "linux-x64", "win32-x64"] as const) {
+    expect(buildConfig.targets[target].engine).toBe("lore-embed");
   }
-  // The darwin-only architecture and deployment flags must not leak into Linux builds.
-  for (const flag of buildConfig.targets["linux-x64"].cmakeFlags)
-    expect(flag).not.toMatch(/^-DCMAKE_OSX_|^-DGGML_CPU_ARM_ARCH/);
-});
-
-test("reviewed patch file matches its pinned digest", () => {
-  expect(() => VerifiedNativePatch.read(repositoryRoot)).not.toThrow();
+  for (const target of ["linux-x64", "win32-x64"] as const) {
+    const joined = buildConfig.targets[target].cmakeFlags.join(" ");
+    // Multi-ISA x64 SIMD flags are isolated per translation unit inside native/embed/CMakeLists.txt;
+    // global flags must never force host-specific ISA instructions into baseline core/dispatch TUs.
+    expect(joined).not.toMatch(/-march=native|-mavx2|-mavx512|-DCMAKE_OSX_/);
+  }
 });
