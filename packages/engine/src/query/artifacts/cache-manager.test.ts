@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { createVectorExecution, resolveVectorRetrievalMethod } from "../semantic";
-import { withContentArtifactLease } from "./artifact-lease";
+import { acquireMutationLock } from "../../local-store/storage/mutation-lock";
 import {
   contentArtifactCachePaths,
   contentKeywordIndexPaths,
@@ -106,7 +106,7 @@ Keep source data outside the cache.
   }
 });
 
-test("prune preserves a leased partial-query artifact and its shared vectors", async () => {
+test("prune preserves an artifact held by an active writer lock and its shared vectors", async () => {
   const [root, cache] = await Promise.all([
     createIsolatedProjectSandbox("lorelum-project-cache-lease-"),
     mkdtemp(join(tmpdir(), "lorelum-project-cache-lease-root-")),
@@ -159,21 +159,9 @@ Keep derived vectors while a reader holds a lease.
     const leasedExecution = executions[0];
     if (leasedExecution === undefined) throw new Error("Expected leased method");
 
-    let release!: () => void;
-    let markLeaseHeld!: () => void;
-    const leaseHeld = new Promise<void>((resolve) => {
-      markLeaseHeld = resolve;
-    });
-    const lease = withContentArtifactLease(
-      contentSemanticIndexPaths(cache, snapshot, leasedExecution.profile.profileId).directory,
-      async () => {
-        markLeaseHeld();
-        await new Promise<void>((resolve) => {
-          release = resolve;
-        });
-      },
+    const writerLock = await acquireMutationLock(
+      contentSemanticIndexPaths(cache, snapshot, leasedExecution.profile.profileId).writer,
     );
-    await leaseHeld;
 
     await expect(pruneContentArtifactCache(cache)).resolves.toMatchObject({
       removedArtifactCount: 2,
@@ -193,8 +181,7 @@ Keep derived vectors while a reader holds a lease.
       results: [{ practiceId: "platform.cache" }],
     });
     await expect(access(contentKeywordIndexPaths(cache, snapshot).active)).rejects.toThrow();
-    release();
-    await lease;
+    await writerLock.release();
     await expect(pruneContentArtifactCache(cache)).resolves.toMatchObject({
       removedArtifactCount: 1,
       skippedArtifactCount: 0,

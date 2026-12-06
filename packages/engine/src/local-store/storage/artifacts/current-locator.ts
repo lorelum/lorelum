@@ -1,25 +1,14 @@
-import { lstat, mkdir, realpath, symlink, unlink } from "node:fs/promises";
+import { lstat, mkdir, readlink, realpath, symlink, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import { isPortablePackName } from "@lorelum/format";
 
 import { StoreRecoveryRequiredError } from "../errors";
-import type {
-  InstalledPackManifestEntry,
-  InstalledPacksManifest,
-} from "../manifest/manifest-store";
+import type { InstalledPackManifestEntry } from "../manifest/manifest-store";
 
 import { artifactPath } from "./artifact-store";
 
-/** An otherwise healthy Store needs its derived public locator reconciled. */
-export class CurrentPackLocatorRepairNeededError extends Error {
-  constructor(readonly storageKey: string) {
-    super(`current Pack locator needs repair for ${storageKey}`);
-    this.name = "CurrentPackLocatorRepairNeededError";
-  }
-}
-
-/** The only public filesystem root returned for an active Pack. */
+/** The public filesystem root returned for an active Pack (`packs/<packName>/current`). */
 export function currentPackRoot(rootPath: string, storageKey: string): string {
   if (!isPortablePackName(storageKey)) {
     throw new StoreRecoveryRequiredError("active Pack storage key is unsafe");
@@ -27,7 +16,7 @@ export function currentPackRoot(rootPath: string, storageKey: string): string {
   return join(rootPath, "packs", storageKey, "current");
 }
 
-/** Before claiming an inactive key, never follow an unmanaged container or replace its current. */
+/** Reject installing over an unmanaged non-directory container or existing `current` entry. */
 export async function assertPackLocatorAvailable(
   rootPath: string,
   storageKey: string,
@@ -40,65 +29,29 @@ export async function assertPackLocatorAvailable(
     }
     await lstat(current);
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
-      return;
-    }
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return;
     throw error;
   }
   throw new StoreRecoveryRequiredError(`Pack locator is occupied: ${current}`);
 }
 
-async function expectedArtifactRoot(
-  rootPath: string,
-  entry: InstalledPackManifestEntry,
-): Promise<string> {
-  try {
-    return await realpath(artifactPath(rootPath, entry.storageKey, entry.artifactDigest));
-  } catch (error) {
-    const missing =
-      typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
-    throw new StoreRecoveryRequiredError(
-      missing
-        ? `active artifact is missing for ${entry.storageKey}`
-        : `cannot access active artifact for ${entry.storageKey}`,
-      error,
-    );
-  }
-}
-
-async function currentResolvesTo(
-  rootPath: string,
-  entry: InstalledPackManifestEntry,
-): Promise<boolean> {
-  try {
-    const [expected, actual] = await Promise.all([
-      expectedArtifactRoot(rootPath, entry),
-      realpath(currentPackRoot(rootPath, entry.storageKey)),
-    ]);
-    return actual === expected;
-  } catch (error) {
-    if (error instanceof StoreRecoveryRequiredError) throw error;
-    return false;
-  }
-}
-
-/** Verify a public locator without treating it as a source of Pack truth. */
-export async function verifiedCurrentPackRoot(
-  rootPath: string,
-  entry: InstalledPackManifestEntry,
-): Promise<string> {
-  if (!(await currentResolvesTo(rootPath, entry))) {
-    throw new CurrentPackLocatorRepairNeededError(entry.storageKey);
-  }
-  return currentPackRoot(rootPath, entry.storageKey);
-}
-
 export async function replaceCurrentPackLocator(
   rootPath: string,
-  entry: InstalledPackManifestEntry,
+  entry: Pick<InstalledPackManifestEntry, "storageKey" | "artifactDigest">,
 ): Promise<void> {
+  const targetDir = artifactPath(rootPath, entry.storageKey, entry.artifactDigest);
+  try {
+    const info = await lstat(targetDir);
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new StoreRecoveryRequiredError(`Pack artifact is invalid for ${entry.storageKey}`);
+    }
+  } catch (error) {
+    if (error instanceof StoreRecoveryRequiredError) throw error;
+    throw new StoreRecoveryRequiredError(`Pack artifact is missing for ${entry.storageKey}`, error);
+  }
   const current = currentPackRoot(rootPath, entry.storageKey);
-  if (await currentResolvesTo(rootPath, entry)) return;
+  const expectedTarget =
+    process.platform === "win32" ? await realpath(targetDir) : entry.artifactDigest;
 
   try {
     const existing = await lstat(current);
@@ -107,12 +60,12 @@ export async function replaceCurrentPackLocator(
         `public current locator is not a link for ${entry.storageKey}`,
       );
     }
+    const existingTarget = await readlink(current).catch(() => undefined);
+    if (existingTarget === expectedTarget) return;
     await unlink(current);
   } catch (error) {
     if (error instanceof StoreRecoveryRequiredError) throw error;
-    if (
-      !(typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")
-    ) {
+    if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
       throw new StoreRecoveryRequiredError(
         `cannot inspect current locator for ${entry.storageKey}`,
         error,
@@ -121,26 +74,16 @@ export async function replaceCurrentPackLocator(
   }
 
   await mkdir(join(rootPath, "packs", entry.storageKey), { recursive: true });
-  const target =
-    process.platform === "win32"
-      ? await expectedArtifactRoot(rootPath, entry)
-      : entry.artifactDigest;
   try {
-    await symlink(target, current, process.platform === "win32" ? "junction" : "dir");
+    await symlink(expectedTarget, current, process.platform === "win32" ? "junction" : "dir");
   } catch (error) {
     throw new StoreRecoveryRequiredError(
       `cannot publish current locator for ${entry.storageKey}`,
       error,
     );
   }
-  if (!(await currentResolvesTo(rootPath, entry))) {
-    throw new StoreRecoveryRequiredError(
-      `published current locator is invalid for ${entry.storageKey}`,
-    );
-  }
 }
 
-/** Remove a derived locator after its Pack is no longer active. */
 export async function removeCurrentPackLocator(
   rootPath: string,
   storageKey: string,
@@ -156,30 +99,91 @@ export async function removeCurrentPackLocator(
     await unlink(current);
   } catch (error) {
     if (error instanceof StoreRecoveryRequiredError) throw error;
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
-      return;
-    }
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return;
     throw new StoreRecoveryRequiredError(`cannot remove current locator for ${storageKey}`, error);
   }
 }
 
-/**
- * Reconcile the public, derived views from the authoritative active manifest.
- * It does not mutate the manifest, SQLite tuple, revision log, or artifacts.
- */
 export async function syncCurrentPackLocators(
   rootPath: string,
-  manifest: InstalledPacksManifest,
-  previous?: InstalledPacksManifest,
+  packs: readonly Pick<InstalledPackManifestEntry, "storageKey" | "artifactDigest">[],
 ): Promise<void> {
-  await Promise.all(manifest.packs.map((entry) => replaceCurrentPackLocator(rootPath, entry)));
+  await Promise.all(packs.map((entry) => replaceCurrentPackLocator(rootPath, entry)));
+}
 
-  if (previous !== undefined) {
-    const active = new Set(manifest.packs.map((entry) => entry.storageKey));
-    await Promise.all(
-      previous.packs
-        .filter((entry) => !active.has(entry.storageKey))
-        .map((entry) => removeCurrentPackLocator(rootPath, entry.storageKey)),
+/**
+ * Lock-free read-side locator check/repair: verifies the target artifact exists
+ * and repairs a missing `current` symlink, but never overwrites an existing live
+ * symlink pointing to another (e.g. concurrently upgraded) artifact.
+ */
+export async function ensureCurrentPackLocator(
+  rootPath: string,
+  entry: Pick<InstalledPackManifestEntry, "storageKey" | "artifactDigest">,
+): Promise<void> {
+  const targetDir = artifactPath(rootPath, entry.storageKey, entry.artifactDigest);
+  try {
+    const info = await lstat(targetDir);
+    if (info.isSymbolicLink() || !info.isDirectory()) {
+      throw new StoreRecoveryRequiredError(`Pack artifact is invalid for ${entry.storageKey}`);
+    }
+  } catch (error) {
+    if (error instanceof StoreRecoveryRequiredError) throw error;
+    throw new StoreRecoveryRequiredError(`Pack artifact is missing for ${entry.storageKey}`, error);
+  }
+  const current = currentPackRoot(rootPath, entry.storageKey);
+  try {
+    const existing = await lstat(current);
+    if (!existing.isSymbolicLink()) {
+      throw new StoreRecoveryRequiredError(
+        `public current locator is not a link for ${entry.storageKey}`,
+      );
+    }
+    const existingTarget = await readlink(current).catch(() => undefined);
+    const expectedTarget =
+      process.platform === "win32" ? await realpath(targetDir) : entry.artifactDigest;
+    if (existingTarget === expectedTarget) return;
+    // If a concurrent upgrade already switched `current` to a newer existing artifact,
+    // leave it alone instead of regressing it back to our stale read snapshot.
+    if (existingTarget !== undefined) {
+      const resolvedTarget =
+        process.platform === "win32"
+          ? existingTarget
+          : join(rootPath, "packs", entry.storageKey, existingTarget);
+      const liveTarget = await lstat(resolvedTarget).catch(() => undefined);
+      if (liveTarget !== undefined && !liveTarget.isSymbolicLink() && liveTarget.isDirectory()) {
+        return;
+      }
+    }
+    // Dangling symlink: repair only if no live target exists.
+    await unlink(current).catch(() => undefined);
+  } catch (error) {
+    if (error instanceof StoreRecoveryRequiredError) throw error;
+    if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+      throw new StoreRecoveryRequiredError(
+        `cannot inspect current locator for ${entry.storageKey}`,
+        error,
+      );
+    }
+  }
+
+  const expectedTarget =
+    process.platform === "win32" ? await realpath(targetDir) : entry.artifactDigest;
+  await mkdir(join(rootPath, "packs", entry.storageKey), { recursive: true });
+  try {
+    await symlink(expectedTarget, current, process.platform === "win32" ? "junction" : "dir");
+  } catch (error) {
+    // Another concurrent reader or writer created `current` first — leave it in place.
+    if ((error as NodeJS.ErrnoException | null)?.code === "EEXIST") return;
+    throw new StoreRecoveryRequiredError(
+      `cannot publish current locator for ${entry.storageKey}`,
+      error,
     );
   }
+}
+
+export async function ensureCurrentPackLocators(
+  rootPath: string,
+  packs: readonly Pick<InstalledPackManifestEntry, "storageKey" | "artifactDigest">[],
+): Promise<void> {
+  await Promise.all(packs.map((entry) => ensureCurrentPackLocator(rootPath, entry)));
 }

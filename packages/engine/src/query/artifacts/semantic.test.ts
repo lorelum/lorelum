@@ -20,6 +20,7 @@ import {
   createContentAddressedSemanticCandidateTraceService,
   createContentAddressedSemanticServices,
 } from "./semantic";
+import { ContentAddressedSemanticProgressService } from "./semantic-progress";
 
 const encodingId = "a".repeat(64);
 const methodIds = [...VECTOR_RETRIEVAL_METHOD_IDS];
@@ -154,16 +155,24 @@ test.each(methodIds)(
         resolveVectorRetrievalMethod(methodId),
       );
       const calls: string[][] = [];
-      const services = createContentAddressedSemanticServices(current, cache, execution, {
+      const embedding = {
         maxBatchSize: 8,
-        async embed(inputs) {
+        async embed(inputs: readonly string[]) {
           calls.push([...inputs]);
           return { encodingId, vectors: inputs.map(() => [1, 0]) };
         },
-      });
+      };
+      const progress = new ContentAddressedSemanticProgressService(
+        current,
+        cache,
+        execution,
+        embedding,
+      );
+      const services = createContentAddressedSemanticServices(current, cache, execution, embedding);
 
-      await expect(services.index.build(services.root)).resolves.toMatchObject({
-        status: { state: "ready", vectorCount: 1 },
+      await expect(progress.build()).resolves.toMatchObject({
+        state: "ready",
+        indexedPracticeCount: 1,
       });
       const result = await services.query.query(services.root, { text: "semantic index" });
       expect(result).toMatchObject({
@@ -199,7 +208,7 @@ test("uses the shared N/K candidate boundary for ProjectContext queries", () =>
       },
     };
     const services = createContentAddressedSemanticServices(current, cache, execution, embedding);
-    await services.index.build(services.root);
+    await new ContentAddressedSemanticProgressService(current, cache, execution, embedding).build();
     const traceService = createContentAddressedSemanticCandidateTraceService(
       current,
       cache,
@@ -233,7 +242,7 @@ test("uses the shared multi-view final ordering for ProjectContext queries", () 
       },
     };
     const services = createContentAddressedSemanticServices(current, cache, execution, embedding);
-    await services.index.build(services.root);
+    await new ContentAddressedSemanticProgressService(current, cache, execution, embedding).build();
     const traceService = createContentAddressedSemanticCandidateTraceService(
       current,
       cache,
@@ -288,9 +297,9 @@ test("complete artifacts keep independently selected method vectors and query re
         { encodingId, dimensions: 2 },
         resolveVectorRetrievalMethod(methodId),
       );
-      return createContentAddressedSemanticServices(current, cache, execution, {
+      const embedding = {
         maxBatchSize: 8,
-        async embed(inputs) {
+        async embed(inputs: readonly string[]) {
           return {
             encodingId,
             vectors: inputs.map((text) => {
@@ -300,13 +309,17 @@ test("complete artifacts keep independently selected method vectors and query re
             }),
           };
         },
-      });
+      };
+      return {
+        ...createContentAddressedSemanticServices(current, cache, execution, embedding),
+        progress: new ContentAddressedSemanticProgressService(current, cache, execution, embedding),
+      };
     };
     const single = create("single-vector", false);
     const multi = create("multi-view-vector", true);
-    await single.index.build(single.root);
-    await expect(multi.index.status(multi.root)).resolves.toMatchObject({ state: "missing" });
-    await multi.index.build(multi.root);
+    await single.progress.build();
+    await expect(multi.progress.status()).resolves.toMatchObject({ state: "missing" });
+    await multi.progress.build();
     const request = { text: "isolation query", limit: 1 };
     await expect(single.query.query(single.root, request)).resolves.toMatchObject({
       coverage: "complete",
@@ -316,7 +329,7 @@ test("complete artifacts keep independently selected method vectors and query re
       coverage: "complete",
       results: [{ practiceId: "platform.write-pr-body-for-a-cold-reviewer" }],
     });
-    await expect(single.index.status(single.root)).resolves.toMatchObject({ state: "ready" });
+    await expect(single.progress.status()).resolves.toMatchObject({ state: "ready" });
   }));
 
 test("fusion uses only the effective project winner for each keyword match", () =>
@@ -350,7 +363,7 @@ test("fusion uses only the effective project winner for each keyword match", () 
       embedding,
       "rrf60",
     );
-    await fused.index.build(fused.root);
+    await new ContentAddressedSemanticProgressService(current, cache, execution, embedding).build();
     const updated = await fused.query.query(fused.root, { text: "updated_at", limit: 2 });
     expect(updated.results.map((hit) => hit.practiceId)).toEqual([
       "platform.semantic-16",
@@ -386,7 +399,7 @@ test("an unrecoverable keyword cache fails fusion and leaves the pure vector que
       embedding,
       "rrf60",
     );
-    await pure.index.build(pure.root);
+    await new ContentAddressedSemanticProgressService(current, cache, execution, embedding).build();
     const paths = contentKeywordIndexPaths(cache, current);
     await mkdir(paths.directory, { recursive: true });
     await writeFile(paths.writer, "blocks the cache writer directory");

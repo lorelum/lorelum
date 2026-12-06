@@ -11,7 +11,6 @@ export interface SqliteDatabaseDefinition<Schema extends Record<string, unknown>
   readonly id:
     | "local-store"
     | "keyword-index"
-    | "semantic-index"
     | "project-cache"
     | "semantic-vector-cache"
     | "project-keyword-index"
@@ -39,12 +38,6 @@ export const keywordIndexDatabaseDefinition = {
   schema: keywordIndexSchema,
   migrationsFolder: migrationFolder("keyword-index"),
 } as const satisfies SqliteDatabaseDefinition<typeof keywordIndexSchema>;
-
-export const semanticIndexDatabaseDefinition = {
-  id: "semantic-index",
-  schema: semanticIndexSchema,
-  migrationsFolder: migrationFolder("semantic-index"),
-} as const satisfies SqliteDatabaseDefinition<typeof semanticIndexSchema>;
 
 export const projectCacheDatabaseDefinition = {
   id: "project-cache",

@@ -2,25 +2,32 @@ import { access } from "node:fs/promises";
 
 import { openSqliteConnection } from "../../../persistence/database/connection";
 import {
-  semanticIndexDatabaseDefinition,
+  projectSemanticIndexDatabaseDefinition,
   type SqliteDatabaseDefinition,
 } from "../../../persistence/definitions";
 import { semanticVectors } from "../../../persistence/schemas/semantic-index";
-import { SemanticIndexError } from "../errors";
 import {
+  SemanticIndexError,
   SemanticIndexIncompatibleError,
   SemanticIndexNotReadyError,
   SemanticIndexQueryError,
 } from "../errors";
 import type { VectorPracticeScorer } from "../methods/types";
 import type { EmbeddingProfile } from "../profile";
-import { isCompatibleMetadata, type SemanticIndexMetadata } from "./metadata";
+import type { DocumentVector } from "../representation";
 import {
+  iterateSemanticIndexVectorRows,
   readSemanticIndexMetadata,
-  readSemanticIndexVectors,
+  vectorViewFromBlob,
   type SemanticIndexConnection,
 } from "./database";
-import { semanticIndexPaths, type SemanticIndexPaths } from "./paths";
+import { isCompatibleMetadata, type SemanticIndexMetadata } from "./metadata";
+
+export interface SemanticIndexPaths {
+  readonly directory: string;
+  readonly active: string;
+  readonly writer: string;
+}
 
 export interface SemanticCandidate {
   readonly practiceId: string;
@@ -44,49 +51,47 @@ function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function readPracticeIds(connection: SemanticIndexConnection): readonly string[] {
-  try {
-    const rows = connection.orm
-      .select({ practiceId: semanticVectors.practiceId })
-      .from(semanticVectors)
-      .all();
-    const ids = new Set<string>();
-    for (const row of rows) {
-      if (typeof row.practiceId !== "string" || row.practiceId.length === 0) {
-        throw new SemanticIndexQueryError("Semantic index Practice ID is invalid");
-      }
-      ids.add(row.practiceId);
-    }
-    return Object.freeze([...ids].sort(compareCodeUnits));
-  } catch (error) {
-    if (error instanceof SemanticIndexQueryError) throw error;
-    throw new SemanticIndexQueryError("Cannot read semantic index Practice IDs", { cause: error });
-  }
-}
-
-function readCandidateRows(
+/** Single-scan streaming grouping & scoring over `semantic_vectors` (zero N+1, zero-copy views). */
+function scoreCandidateRows(
   connection: SemanticIndexConnection,
   metadata: SemanticIndexMetadata,
   scorer: VectorPracticeScorer,
   excludedPracticeIds: ReadonlySet<string>,
 ): SemanticCandidate[] {
+  const rows = iterateSemanticIndexVectorRows(connection);
   const candidates: SemanticCandidate[] = [];
-  for (const practiceId of readPracticeIds(connection)) {
-    if (excludedPracticeIds.has(practiceId)) continue;
-    const storedViews = readSemanticIndexVectors(connection, practiceId, metadata.dimensions);
-    if (storedViews === undefined || storedViews.length === 0) {
-      throw new SemanticIndexQueryError("Semantic index Practice has no vector views");
-    }
-    const contentDigest = storedViews[0]!.contentDigest;
-    if (storedViews.some((view) => view.contentDigest !== contentDigest)) {
-      throw new SemanticIndexQueryError("Semantic index views disagree on canonical content");
-    }
-    const similarity = scorer.score(storedViews);
+  let currentId: string | undefined;
+  let currentDigest = "";
+  let views: DocumentVector[] = [];
+
+  const flush = (): void => {
+    if (currentId === undefined || views.length === 0) return;
+    const similarity = scorer.score(views);
     if (!Number.isFinite(similarity)) {
       throw new SemanticIndexQueryError("Semantic Practice similarity is not finite");
     }
-    candidates.push({ practiceId, contentDigest, similarity });
+    candidates.push({ practiceId: currentId, contentDigest: currentDigest, similarity });
+  };
+
+  for (const row of rows) {
+    if (excludedPracticeIds.size > 0 && excludedPracticeIds.has(row.practiceId)) continue;
+    if (row.practiceId !== currentId) {
+      flush();
+      currentId = row.practiceId;
+      currentDigest = row.contentDigest;
+      views = [];
+    } else if (row.contentDigest !== currentDigest) {
+      throw new SemanticIndexQueryError("Semantic index views disagree on canonical content");
+    }
+    views.push({
+      inputKey: row.inputKey,
+      channel: row.channel,
+      ordinal: row.ordinal,
+      embedding: vectorViewFromBlob(row.vector, metadata.dimensions),
+    });
   }
+  flush();
+
   candidates.sort((left, right) => {
     const scoreOrder = right.similarity - left.similarity;
     return scoreOrder === 0 ? compareCodeUnits(left.practiceId, right.practiceId) : scoreOrder;
@@ -94,27 +99,19 @@ function readCandidateRows(
   return candidates;
 }
 
-/** Open one read-only SQLite connection for metadata and all candidate reads. */
-export async function openSemanticIndexReader(
-  rootPath: string,
-  profile: EmbeddingProfile,
-): Promise<SemanticIndexReader> {
-  return openSemanticIndexReaderAt(semanticIndexPaths(rootPath, profile.profileId), profile);
-}
-
-/** Open one complete artifact at a caller-owned cache location. */
+/** Open one complete artifact at a caller-owned cache location in readonly mode. */
 export async function openSemanticIndexReaderAt(
   paths: SemanticIndexPaths,
   profile: EmbeddingProfile,
   definition: SqliteDatabaseDefinition<
-    typeof semanticIndexDatabaseDefinition.schema
-  > = semanticIndexDatabaseDefinition,
+    typeof projectSemanticIndexDatabaseDefinition.schema
+  > = projectSemanticIndexDatabaseDefinition,
 ): Promise<SemanticIndexReader> {
   const path = paths.active;
   try {
     await access(path);
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") {
       throw new SemanticIndexNotReadyError("Semantic index has not been built");
     }
     throw new SemanticIndexQueryError("Cannot access semantic SQLite index", { cause: error });
@@ -122,26 +119,28 @@ export async function openSemanticIndexReaderAt(
 
   let connection: SemanticIndexConnection | undefined;
   try {
-    connection = openSqliteConnection(path, definition.schema, {
-      readonly: true,
-    });
+    connection = openSqliteConnection(path, definition.schema, { readonly: true });
     const metadata = readSemanticIndexMetadata(connection);
     if (!isCompatibleMetadata(metadata, profile, metadata.rootBinding)) {
       throw new SemanticIndexIncompatibleError("Semantic index does not match the active Profile");
     }
     const activeConnection = connection;
-    return Object.freeze({
+    let closed = false;
+    return {
       metadata,
       hasEligibleVectors(excludedPracticeIds: ReadonlySet<string>) {
-        return readPracticeIds(activeConnection).some(
-          (practiceId) => !excludedPracticeIds.has(practiceId),
-        );
+        if (closed) throw new SemanticIndexQueryError("Semantic index reader is closed");
+        if (excludedPracticeIds.size === 0) return metadata.vectorCount > 0;
+        const rows = activeConnection.orm
+          .selectDistinct({ practiceId: semanticVectors.practiceId })
+          .from(semanticVectors)
+          .all();
+        return rows.some((row) => !excludedPracticeIds.has(row.practiceId));
       },
       search(scorer, excludedPracticeIds) {
+        if (closed) throw new SemanticIndexQueryError("Semantic index reader is closed");
         try {
-          return Object.freeze(
-            readCandidateRows(activeConnection, metadata, scorer, excludedPracticeIds),
-          );
+          return scoreCandidateRows(activeConnection, metadata, scorer, excludedPracticeIds);
         } catch (error) {
           if (error instanceof SemanticIndexError && !(error instanceof SemanticIndexQueryError)) {
             throw new SemanticIndexQueryError(error.message, { cause: error });
@@ -150,9 +149,10 @@ export async function openSemanticIndexReaderAt(
         }
       },
       close() {
+        closed = true;
         activeConnection.close();
       },
-    } satisfies SemanticIndexReader);
+    };
   } catch (error) {
     try {
       connection?.close();

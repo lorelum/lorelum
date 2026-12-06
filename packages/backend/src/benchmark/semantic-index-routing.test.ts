@@ -5,11 +5,10 @@ import { join } from "node:path";
 
 import {
   contentSemanticIndexPaths,
-  createContentAddressedSemanticServices,
+  ContentAddressedSemanticProgressService,
   createVectorExecution,
   resolveVectorRetrievalMethod,
   createLocalStore,
-  createSemanticIndexService,
   defaultQueryArtifactCacheRoot,
   indexCorpusDigest,
   SemanticIndexNotReadyError,
@@ -18,7 +17,6 @@ import {
   type StorageRoot,
 } from "@lorelum/engine";
 
-import { semanticIndexPaths } from "../../../engine/src/query/semantic/index/paths";
 import { createPackCandidate } from "../../../engine/src/local-store/model/candidate";
 import { EmbeddingError } from "../modules/embedding/errors";
 import {
@@ -107,8 +105,12 @@ async function corpusFor(storeRoot: string): Promise<ContentAddressedCorpus> {
 
 /** Build the semantic artifact exactly the way Store-only `lore index build` does. */
 async function buildDerivedArtifact(corpus: ContentAddressedCorpus, cacheRoot: string) {
-  const services = createContentAddressedSemanticServices(corpus, cacheRoot, execution, embedding);
-  return services.index.build(services.root);
+  return new ContentAddressedSemanticProgressService(
+    corpus,
+    cacheRoot,
+    execution,
+    embedding,
+  ).build();
 }
 
 interface HarnessTraceQuery {
@@ -190,32 +192,6 @@ test("queries the content-addressed artifact from the cache root, not the Store 
     expect(result.finalIds).toEqual([...practiceIds.slice(0, 2)]);
     // The canonical Store root owns sources only; nothing was indexed beside them.
     await expect(access(join(storeRoot, "indexes"))).rejects.toThrow();
-  }));
-
-test("does not fall back to a Store-local index when the derived cache has no artifact", () =>
-  fixture(async ({ storeRoot, cacheRoot }) => {
-    await seedStore(storeRoot);
-    const store = createLocalStore();
-    await createSemanticIndexService({ store, execution, embedding }).build({
-      rootPath: storeRoot,
-    });
-    // The legacy Store-local artifact really is there and really is compatible.
-    await expect(
-      access(semanticIndexPaths(storeRoot, profile.profileId).active),
-    ).resolves.toBeNull();
-
-    const trace = createBenchmarkSemanticTraceService({ store, cacheRoot, execution, embedding });
-    const response = await runHarnessRequest(trace, {
-      query: "benchmark routing",
-      storeRoot,
-      embeddingProfileId: profile.profileId,
-      retrievalMethod: "multi-view-vector",
-      candidateWidth: 3,
-      resultLimit: 2,
-    });
-
-    expect(response).toEqual({ status: "error", errorCode: "index_unavailable" });
-    expect(Object.keys(response)).toEqual(["status", "errorCode"]);
   }));
 
 test("returns one protocol v1 trace built from the benchmark cache artifact", () =>
@@ -303,18 +279,28 @@ test("rejects an artifact whose metadata belongs to another corpus", () =>
   fixture(async ({ storeRoot, cacheRoot }) => {
     await seedStore(storeRoot);
     const corpus = await corpusFor(storeRoot);
-    const first = await corpusFor(storeRoot);
-    await buildDerivedArtifact(first, cacheRoot);
-    // A Store-local artifact is not a content-addressed artifact for this corpus.
-    const store = createLocalStore();
-    await createSemanticIndexService({ store, execution, embedding }).build({
-      rootPath: storeRoot,
-    });
-    const localArtifact = semanticIndexPaths(storeRoot, profile.profileId).active;
+    await buildDerivedArtifact(corpus, cacheRoot);
+    // Build an artifact for a different corpus and copy it over this corpus's active.sqlite.
+    const otherPractices = corpus.practices.slice(0, 1);
+    const otherCorpus: ContentAddressedCorpus = {
+      practices: otherPractices,
+      indexCorpusDigest: indexCorpusDigest(otherPractices),
+    };
+    await buildDerivedArtifact(otherCorpus, cacheRoot);
+    const otherArtifact = contentSemanticIndexPaths(
+      cacheRoot,
+      otherCorpus,
+      profile.profileId,
+    ).active;
     const contentAddressed = contentSemanticIndexPaths(cacheRoot, corpus, profile.profileId).active;
-    await Bun.write(contentAddressed, await Bun.file(localArtifact).arrayBuffer());
+    await Bun.write(contentAddressed, await Bun.file(otherArtifact).arrayBuffer());
 
-    const trace = createBenchmarkSemanticTraceService({ store, cacheRoot, execution, embedding });
+    const trace = createBenchmarkSemanticTraceService({
+      store: createLocalStore(),
+      cacheRoot,
+      execution,
+      embedding,
+    });
     const response = await runHarnessRequest(trace, {
       query: "benchmark routing",
       storeRoot,
@@ -367,13 +353,12 @@ test("benchmarks either explicitly bound method without borrowing the other meth
     await expect(singleTrace.query({ rootPath: storeRoot }, request)).rejects.toBeInstanceOf(
       SemanticIndexNotReadyError,
     );
-    const services = createContentAddressedSemanticServices(
+    await new ContentAddressedSemanticProgressService(
       corpus,
       cacheRoot,
       singleExecution,
       embedding,
-    );
-    await services.index.build(services.root);
+    ).build();
     const multiTrace = createBenchmarkSemanticTraceService({
       store: createLocalStore(),
       cacheRoot,

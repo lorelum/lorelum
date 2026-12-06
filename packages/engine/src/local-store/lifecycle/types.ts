@@ -30,39 +30,26 @@ export interface InstalledPackVersion {
   readonly updateSource?: PackUpdateSource | null;
 }
 
-export interface MigratePackLayoutResult {
-  readonly layoutVersion: 2;
-  readonly migrated: number;
-}
-
-/** The committed tuple + diagnostics shared by every mutation result (ADR 0007 §13). */
+/** The committed tuple + diagnostics shared by every mutation result. */
 export interface MutationResultBase {
-  generation: number;
-  effectiveRevision: number;
-  delta: RevisionDelta;
+  readonly generation: number;
+  readonly effectiveRevision: number;
+  readonly delta: RevisionDelta;
   /** Non-blocking validatePack warnings/infos surfaced for the CLI. */
-  diagnostics: readonly ValidationIssue[];
+  readonly diagnostics: readonly ValidationIssue[];
   /** True when post-commit artifact cleanup failed and is retryable later. */
-  cleanupPending: boolean;
-  /** Oldest durable outbox row still awaiting vector-hook delivery. */
-  notificationPending?: { revision: number; error: unknown } | undefined;
+  readonly cleanupPending: boolean;
 }
 
 export interface InstallResult extends MutationResultBase {
   /** Digest of the canonical sealed Pack artifact active after the operation. */
-  artifactDigest: string;
+  readonly artifactDigest: string;
   /** Public current view of the Pack activated by this operation. */
-  packRoot: string;
+  readonly packRoot: string;
   /** True when neither the active artifact nor its update source changed. */
-  idempotent: boolean;
+  readonly idempotent: boolean;
 }
 
 export interface UninstallResult extends MutationResultBase {}
 
 export interface ReindexResult extends MutationResultBase {}
-
-/** Post-commit vector seam (ADR 0007 §4): default no-op, serial in revision order. */
-export type EffectiveRevisionHook = (
-  revision: number,
-  delta: RevisionDelta,
-) => void | Promise<void>;

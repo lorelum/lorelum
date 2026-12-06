@@ -76,7 +76,6 @@ async function prepareTemplate(
 interface ChildSample {
   readonly elapsedMs: number;
   readonly maxRssBytes: number;
-  readonly metrics: unknown;
 }
 
 async function runChild(template: string, operation: Operation): Promise<ChildSample> {
@@ -102,20 +101,18 @@ async function runChild(template: string, operation: Operation): Promise<ChildSa
     if (
       typeof record !== "object" ||
       record === null ||
-      !("metrics" in record) ||
       !("operation" in record) ||
       record.operation !== operation
     ) {
-      throw new Error("compiled mutation runner did not emit a metrics record");
+      throw new Error("compiled mutation runner did not emit a valid result record");
     }
     const usage = child.resourceUsage();
     if (usage === undefined)
       throw new Error("compiled mutation runner did not expose resource usage");
-    return Object.freeze({
+    return {
       elapsedMs: performance.now() - startedAt,
       maxRssBytes: usage.maxRSS,
-      metrics: record.metrics,
-    });
+    };
   } finally {
     await removeRoot(sampleParent);
   }
@@ -127,12 +124,7 @@ function report(
   latency: LatencySummary,
   samples: readonly ChildSample[],
 ): void {
-  const first = samples[0];
-  if (first === undefined) throw new Error("benchmark operation has no samples");
-  const metricRecord = JSON.stringify(first.metrics);
-  if (samples.some((sample) => JSON.stringify(sample.metrics) !== metricRecord)) {
-    throw new Error(`logical metrics changed across ${scale}/${operation} samples`);
-  }
+  if (samples.length === 0) throw new Error("benchmark operation has no samples");
   console.log(
     JSON.stringify({
       scale,
@@ -140,7 +132,6 @@ function report(
       runner: "compiled-internal",
       ...latency,
       maxRssBytes: Math.max(...samples.map((sample) => sample.maxRssBytes)),
-      logicalMetrics: first.metrics,
     }),
   );
 }

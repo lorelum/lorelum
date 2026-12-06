@@ -4,18 +4,14 @@ import { access, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { reactPack, type PackInput } from "@lorelum/format";
-import { createLocalStore, StoreRecoveryRequiredError, type StorageRoot } from "../local-store";
+import { createLocalStore, type StorageRoot } from "../local-store";
 import { createPackCandidate } from "../local-store/model";
-import { readManifest, writeManifest } from "../local-store/storage/manifest/manifest-store";
-import {
-  createOperationJournalRecord,
-  listOperationJournals,
-  writeOperationJournal,
-} from "../local-store/storage/journal/operation-journal";
+import { readManifest } from "../local-store/storage/manifest/manifest-store";
 import { openStoreDatabase } from "../local-store/storage/sqlite/database";
 import { createQueryService } from "./query-service";
 import { contentKeywordIndexPaths, indexCorpusDigest } from "./artifacts/cache";
 import { createContentAddressedSemanticServices } from "./artifacts/semantic";
+import { ContentAddressedSemanticProgressService } from "./artifacts/semantic-progress";
 import { createVectorExecution, resolveVectorRetrievalMethod } from "./semantic";
 
 async function withRoot(run: (root: StorageRoot) => Promise<void>): Promise<void> {
@@ -113,7 +109,7 @@ test("fuses the Store snapshot's top 50 branches, reuses its keyword file, and r
       embedding,
       "rrf60",
     );
-    await pure.index.build(pure.root);
+    await new ContentAddressedSemanticProgressService(corpus, cache, execution, embedding).build();
     const query = (limit: number) => fused.query.query(fused.root, { text: "  rarebird  ", limit });
     const active = contentKeywordIndexPaths(cache, corpus).active;
     const baseline = await pure.query.query(pure.root, { text: "rarebird", limit: 5 });
@@ -225,26 +221,5 @@ test("successive install-query cycles apply revision deltas without rebuilding t
       expect(result.results[0]?.practiceId).toBe(`incremental.practice${index}`);
     }
     expect(fullSnapshots).toBe(1);
-  });
-});
-
-test("query uses the full-read error contract without converging operation journals", async () => {
-  await withRoot(async (root) => {
-    const store = createLocalStore();
-    await store.install(root, candidate(reactPack()));
-    const before = await readManifest(root.rootPath);
-    const target = {
-      ...before,
-      generation: before.generation + 1,
-      effectiveRevision: before.effectiveRevision + 1,
-    };
-    const journal = createOperationJournalRecord("reindex", before, target);
-    await writeOperationJournal(root.rootPath, journal);
-    await writeManifest(root.rootPath, target);
-    await expect(
-      createQueryService({ store }).query(root, { text: "Redux" }),
-    ).rejects.toBeInstanceOf(StoreRecoveryRequiredError);
-    expect(await listOperationJournals(root.rootPath)).toEqual([journal.operationId]);
-    expect(await readManifest(root.rootPath)).toEqual(target);
   });
 });

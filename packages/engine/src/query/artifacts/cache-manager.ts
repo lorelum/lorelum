@@ -1,8 +1,8 @@
-/* eslint-disable no-await-in-loop -- Bound artifact scanning and prune each guarded directory in sequence. */
-import { access, readdir, rm, stat } from "node:fs/promises";
+/* eslint-disable no-await-in-loop -- Prune inspects and removes each artifact directory sequentially. */
+import { mkdir, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 
-import { withContentArtifactPruneGuard } from "./artifact-lease";
+import { acquireMutationLock } from "../../local-store/storage/mutation-lock";
 import { contentArtifactCachePaths } from "./cache";
 import {
   contentArtifactCacheCatalogStatus,
@@ -41,23 +41,6 @@ export interface ContentArtifactCachePruneResult {
   readonly removedVectorByteSize: number;
 }
 
-async function exists(path: string): Promise<boolean> {
-  try {
-    await access(path);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function fileSize(path: string): Promise<number> {
-  try {
-    return (await stat(path)).size;
-  } catch {
-    return 0;
-  }
-}
-
 async function artifactDirectories(cacheRoot: string): Promise<readonly ArtifactDirectory[]> {
   const artifacts = contentArtifactCachePaths(cacheRoot).artifacts;
   const values: ArtifactDirectory[] = [];
@@ -72,22 +55,18 @@ async function artifactDirectories(cacheRoot: string): Promise<readonly Artifact
     for (const artifactId of entries) {
       if (!ARTIFACT_ID.test(artifactId)) continue;
       const artifactDirectory = join(directory, artifactId);
-      const ready = join(artifactDirectory, "active.sqlite");
-      const progress = join(artifactDirectory, "progress.sqlite");
-      const [hasReady, hasProgress, readySize, progressSize] = await Promise.all([
-        exists(ready),
-        exists(progress),
-        fileSize(ready),
-        fileSize(progress),
+      const [readyStat, progressStat] = await Promise.all([
+        stat(join(artifactDirectory, "active.sqlite")).catch(() => undefined),
+        stat(join(artifactDirectory, "progress.sqlite")).catch(() => undefined),
       ]);
-      if (!hasReady && !hasProgress) continue;
+      if (readyStat === undefined && progressStat === undefined) continue;
       values.push({
         artifactId,
         kind,
         directory: artifactDirectory,
-        byteSize: readySize + progressSize,
-        hasReady,
-        hasProgress,
+        byteSize: (readyStat?.size ?? 0) + (progressStat?.size ?? 0),
+        hasReady: readyStat !== undefined,
+        hasProgress: progressStat !== undefined,
       });
     }
   }
@@ -103,21 +82,31 @@ export async function contentArtifactCacheStatus(
     sharedVectorCacheStatus(cacheRoot),
     contentArtifactCacheCatalogStatus(cacheRoot),
   ]);
-  return Object.freeze({
+  let keywordArtifactCount = 0;
+  let semanticArtifactCount = 0;
+  let progressArtifactCount = 0;
+  let artifactByteSize = 0;
+  for (const artifact of artifacts) {
+    if (artifact.kind === "keyword") keywordArtifactCount += 1;
+    else semanticArtifactCount += 1;
+    if (artifact.hasProgress) progressArtifactCount += 1;
+    artifactByteSize += artifact.byteSize;
+  }
+  return {
     artifactCount: artifacts.length,
-    keywordArtifactCount: artifacts.filter((artifact) => artifact.kind === "keyword").length,
-    semanticArtifactCount: artifacts.filter((artifact) => artifact.kind === "semantic").length,
-    progressArtifactCount: artifacts.filter((artifact) => artifact.hasProgress).length,
-    artifactByteSize: artifacts.reduce((total, artifact) => total + artifact.byteSize, 0),
+    keywordArtifactCount,
+    semanticArtifactCount,
+    progressArtifactCount,
+    artifactByteSize,
     vectorCount: vectors.vectorCount,
     vectorByteSize: vectors.byteSize,
     catalogArtifactCount: catalog.artifactCount,
-  });
+  };
 }
 
 /**
- * Explicitly discard only unused derived state. Prune never reaches a project
- * source directory or LocalStore and skips an artifact held by a build/query.
+ * Discard unused derived cache artifacts without touching canonical sources or LocalStore.
+ * Skips any artifact currently held by an active writer lock or open OS file handle.
  */
 export async function pruneContentArtifactCache(
   cacheRoot: string,
@@ -127,29 +116,43 @@ export async function pruneContentArtifactCache(
   let removedArtifactByteSize = 0;
   let skippedArtifactCount = 0;
   for (const artifact of artifacts) {
-    // eslint-disable-next-line no-await-in-loop -- each guard protects one independently removable directory.
-    const outcome = await withContentArtifactPruneGuard(artifact.directory, async () => {
-      await rm(artifact.directory, { recursive: true, force: true });
-    });
-    if (outcome.pruned) {
+    const writerDir = join(artifact.directory, "writer");
+    let lock: Awaited<ReturnType<typeof acquireMutationLock>>;
+    try {
+      await mkdir(writerDir, { recursive: true });
+      lock = await acquireMutationLock(writerDir, { waitMs: 0 });
+    } catch {
+      skippedArtifactCount += 1;
+      continue;
+    }
+    let deleted = false;
+    try {
+      const entries = await readdir(artifact.directory);
+      for (const name of entries) {
+        if (name === "writer") continue;
+        await rm(join(artifact.directory, name), { recursive: true, force: true });
+      }
+      deleted = true;
+    } catch {
+      skippedArtifactCount += 1;
+    } finally {
+      await lock.release();
+    }
+    if (deleted) {
+      // Only remove the outer directory if no builder immediately recreated files inside it.
+      await rm(writerDir, { recursive: true, force: true }).catch(() => undefined);
+      await rm(artifact.directory, { recursive: false, force: false }).catch(() => undefined);
       removed.push(artifact.artifactId);
       removedArtifactByteSize += artifact.byteSize;
-    } else {
-      skippedArtifactCount += 1;
     }
   }
   await removeContentArtifactCacheArtifactRecords(cacheRoot, removed);
-  // A shared vector can serve any artifact. If even one artifact has an active
-  // build or partial reader, retain the vector database rather than guessing
-  // whether that operation will need a compatible row in its next batch.
   const removedVectorByteSize =
     skippedArtifactCount === 0 ? await pruneSharedVectorCache(cacheRoot) : 0;
-  // Keep the small catalog file: it is useful audit metadata and preserving it
-  // avoids a status/prune race recreating it while a foreground query records an artifact.
-  return Object.freeze({
+  return {
     removedArtifactCount: removed.length,
     skippedArtifactCount,
     removedArtifactByteSize,
     removedVectorByteSize,
-  });
+  };
 }

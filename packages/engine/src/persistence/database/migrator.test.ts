@@ -15,7 +15,6 @@ import {
   projectKeywordIndexDatabaseDefinition,
   projectSemanticIndexDatabaseDefinition,
   semanticProgressIndexDatabaseDefinition,
-  semanticIndexDatabaseDefinition,
   semanticVectorCacheDatabaseDefinition,
 } from "../definitions";
 
@@ -56,33 +55,31 @@ test.each([keywordIndexDatabaseDefinition, projectKeywordIndexDatabaseDefinition
   },
 );
 
-test.each([
-  semanticIndexDatabaseDefinition,
-  projectSemanticIndexDatabaseDefinition,
-  semanticProgressIndexDatabaseDefinition,
-])("$id does not replay destructive migrations over current vectors", (definition) => {
-  const connection = openSqliteConnection(":memory:", definition.schema);
-  try {
-    migrateSqlite(connection, definition);
-    const vector = {
-      practiceId: "current",
-      inputKey: "full:0000",
-      channel: "full",
-      ordinal: 0,
-      contentDigest: "b".repeat(64),
-      inputDigest: "c".repeat(64),
-      vector: Buffer.from(new Float32Array([1, 0]).buffer),
-    };
-    connection.orm.insert(semanticVectors).values(vector).run();
-    migrateSqlite(connection, definition);
-    expect(connection.orm.select().from(semanticVectors).all()).toEqual([vector]);
-  } finally {
-    connection.close();
-  }
-});
+test.each([projectSemanticIndexDatabaseDefinition, semanticProgressIndexDatabaseDefinition])(
+  "$id does not replay destructive migrations over current vectors",
+  (definition) => {
+    const connection = openSqliteConnection(":memory:", definition.schema);
+    try {
+      migrateSqlite(connection, definition);
+      const vector = {
+        practiceId: "current",
+        inputKey: "full:0000",
+        channel: "full",
+        ordinal: 0,
+        contentDigest: "b".repeat(64),
+        inputDigest: "c".repeat(64),
+        vector: Buffer.from(new Float32Array([1, 0]).buffer),
+      };
+      connection.orm.insert(semanticVectors).values(vector).run();
+      migrateSqlite(connection, definition);
+      expect(connection.orm.select().from(semanticVectors).all()).toEqual([vector]);
+    } finally {
+      connection.close();
+    }
+  },
+);
 
 const semanticDefinitions = [
-  semanticIndexDatabaseDefinition,
   projectSemanticIndexDatabaseDefinition,
   semanticProgressIndexDatabaseDefinition,
 ];

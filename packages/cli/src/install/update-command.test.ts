@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import {
@@ -61,12 +62,7 @@ async function fixture(brokenRelease = false) {
   const catalogOptions = { homeDirectory: home };
   await mkdir(home);
   await mkdir(root.rootPath);
-  // An empty persisted v1 manifest followed by real commits produces the old layout and source-less entries.
   const manifest = join(root.rootPath, "installed-packs.json");
-  await writeFile(
-    manifest,
-    JSON.stringify({ schemaVersion: 1, generation: 0, effectiveRevision: 0, packs: [] }),
-  );
   await addRegistryCatalogSource(
     "team",
     { kind: "local-git", worktree: await realpath(repository.path) },
@@ -228,10 +224,10 @@ test("checks descriptors only; continues after a real missing Git release and ke
     expect(f.descriptors).toBe(2);
     expect(update.text).not.toContain(f.repository.path);
     const stored = JSON.parse(await readFile(f.manifest, "utf8"));
-    expect(stored.schemaVersion).toBe(1);
+    expect(stored.schemaVersion).toBe(2);
     expect(stored.packs[0]).toMatchObject({
       packName: "first",
-      storageKey: "p-first",
+      storageKey: "first",
       updateSource: { kind: "local-registry", alias: "team" },
     });
     expect(stored.packs[1]).not.toHaveProperty("updateSource");
@@ -239,8 +235,8 @@ test("checks descriptors only; continues after a real missing Git release and ke
       Bun.YAML.parse(
         await readFile(join(f.root.rootPath, "packs", key, "current", "pack.yaml"), "utf8"),
       );
-    expect(await currentMetadata("p-third")).toMatchObject({ name: "third", version: "2.0.0" });
-    expect(await currentMetadata("p-middle")).toMatchObject({ name: "middle", version: "1.0.0" });
+    expect(await currentMetadata("third")).toMatchObject({ name: "third", version: "2.0.0" });
+    expect(await currentMetadata("middle")).toMatchObject({ name: "middle", version: "1.0.0" });
     f.fetched.length = 0;
     const text = await f.invoke(["update", "third", "middle", "first"], {}, false);
     expect(text.code).toBe(1);
@@ -291,6 +287,12 @@ test("an unusable saved source affects only that Pack's implicit update", async 
     manifest.packs[0].updateSource = saved;
     const before = JSON.stringify(manifest);
     await writeFile(f.manifest, before);
+    const db = new Database(join(f.root.rootPath, "store.sqlite"));
+    db.query("UPDATE active_packs SET update_source_json = ? WHERE pack_name = ?").run(
+      JSON.stringify(saved),
+      "first",
+    );
+    db.close();
 
     const details = await f.store.readInstalledPackDetails(f.root);
     expect(details.packs[0]?.updateSource).toBeNull();
@@ -514,14 +516,13 @@ test("when the Store requires recovery, committed results stand and later update
       await f.seed(name);
     }
     let fetched = 0;
-    let goodManifest = "";
+    const dbPath = join(f.root.rootPath, "store.sqlite");
+    let goodSqlite: Uint8Array = new Uint8Array();
     const result = await f.invoke(["update"], {
       async materializeLocalRelease(release, worktree) {
         if (++fetched === 2) {
-          goodManifest = await readFile(f.manifest, "utf8");
-          const inconsistent = JSON.parse(goodManifest);
-          inconsistent.generation++;
-          await writeFile(f.manifest, JSON.stringify(inconsistent));
+          goodSqlite = new Uint8Array(await Bun.file(dbPath).arrayBuffer());
+          await writeFile(dbPath, "corrupt sqlite bytes");
         }
         return materializeLocalRegistryRelease(release, worktree);
       },
@@ -533,7 +534,7 @@ test("when the Store requires recovery, committed results stand and later update
       { status: "not-attempted" },
     ]);
     expect(fetched).toBe(2);
-    await writeFile(f.manifest, goodManifest);
+    await writeFile(dbPath, goodSqlite);
     expect((await f.store.readInstalledPackVersions(f.root)).map(({ version }) => version)).toEqual(
       ["2.0.0", "1.0.0", "1.0.0"],
     );

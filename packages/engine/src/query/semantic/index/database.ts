@@ -1,9 +1,9 @@
-import { eq, inArray } from "drizzle-orm";
+import { countDistinct, eq, inArray, sql } from "drizzle-orm";
 
 import type { SqliteConnection } from "../../../persistence/database/connection";
 import { migrateSqlite } from "../../../persistence/database/migrator";
 import {
-  semanticIndexDatabaseDefinition,
+  projectSemanticIndexDatabaseDefinition,
   type SqliteDatabaseDefinition,
 } from "../../../persistence/definitions";
 import {
@@ -15,13 +15,13 @@ import type { DocumentVector, PracticeVectorProjection } from "../representation
 import { SEMANTIC_INDEX_VERSION, type SemanticIndexMetadata } from "./metadata";
 
 export type SemanticIndexConnection = SqliteConnection<
-  typeof semanticIndexDatabaseDefinition.schema
+  typeof projectSemanticIndexDatabaseDefinition.schema
 >;
 export type SemanticIndexDatabaseDefinition = SqliteDatabaseDefinition<
-  typeof semanticIndexDatabaseDefinition.schema
+  typeof projectSemanticIndexDatabaseDefinition.schema
 >;
 
-interface MetadataRow extends Record<string, unknown> {
+interface MetadataRow {
   readonly indexVersion: number;
   readonly rootBinding: string;
   readonly generation: number;
@@ -35,13 +35,17 @@ interface MetadataRow extends Record<string, unknown> {
   readonly vectorCount: number;
 }
 
-interface VectorRow {
+export interface StoredVectorInputRow {
   readonly practiceId: string;
   readonly inputKey: string;
   readonly channel: string;
   readonly ordinal: number;
   readonly contentDigest: string;
   readonly inputDigest: string;
+  readonly vectorBytes: number;
+}
+
+export interface StoredVectorRow extends StoredVectorInputRow {
   readonly vector: Uint8Array;
 }
 
@@ -51,62 +55,60 @@ export interface SemanticIndexVector extends DocumentVector {
 }
 
 const DIGEST = /^[a-f0-9]{64}$/;
+/** 7 columns × 500 rows = 3,500 params, safely under SQLite's 32,766 variable limit. */
+const INSERT_CHUNK_SIZE = 500;
 
 function positiveInteger(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
-function metadataFromRow(row: unknown): SemanticIndexMetadata {
-  if (typeof row !== "object" || row === null) {
+function metadataFromRow(row: MetadataRow | undefined): SemanticIndexMetadata {
+  if (row === undefined) {
     throw new SemanticIndexError("Semantic index metadata is missing");
   }
-  const value = row as Partial<MetadataRow>;
   if (
-    !positiveInteger(value.indexVersion) ||
-    typeof value.rootBinding !== "string" ||
-    !positiveInteger(value.generation) ||
-    !positiveInteger(value.effectiveRevision) ||
-    typeof value.manifestDigest !== "string" ||
-    !DIGEST.test(value.profileId ?? "") ||
-    !DIGEST.test(value.encodingId ?? "") ||
-    !positiveInteger(value.dimensions) ||
-    value.dimensions === 0 ||
-    !positiveInteger(value.documentProjectionVersion) ||
-    value.documentProjectionVersion === 0 ||
-    value.normalization !== "l2" ||
-    !positiveInteger(value.vectorCount)
+    !positiveInteger(row.indexVersion) ||
+    !positiveInteger(row.generation) ||
+    !positiveInteger(row.effectiveRevision) ||
+    !DIGEST.test(row.profileId) ||
+    !DIGEST.test(row.encodingId) ||
+    !positiveInteger(row.dimensions) ||
+    row.dimensions === 0 ||
+    !positiveInteger(row.documentProjectionVersion) ||
+    row.documentProjectionVersion === 0 ||
+    row.normalization !== "l2" ||
+    !positiveInteger(row.vectorCount)
   ) {
     throw new SemanticIndexError("Semantic index metadata is invalid");
   }
-  return Object.freeze({
-    indexVersion: value.indexVersion,
-    rootBinding: value.rootBinding,
-    generation: value.generation,
-    effectiveRevision: value.effectiveRevision,
-    manifestDigest: value.manifestDigest,
-    profileId: value.profileId!,
-    encodingId: value.encodingId!,
-    dimensions: value.dimensions,
-    documentProjectionVersion: value.documentProjectionVersion,
-    normalization: value.normalization,
-    vectorCount: value.vectorCount,
-  });
+  return row as SemanticIndexMetadata;
 }
 
 function vectorBlob(vector: Float32Array): Buffer {
   return Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
 }
 
-function validateVectorBlob(value: unknown, dimensions: number): void {
-  if (
-    !(value instanceof Uint8Array) ||
-    value.byteLength !== dimensions * Float32Array.BYTES_PER_ELEMENT
-  ) {
+/** Zero-copy Float32Array view when 4-byte aligned, single-copy fallback otherwise. */
+export function vectorViewFromBlob(value: unknown, dimensions: number): Float32Array {
+  const expectedBytes = dimensions * Float32Array.BYTES_PER_ELEMENT;
+  if (!(value instanceof Uint8Array) || value.byteLength !== expectedBytes) {
     throw new SemanticIndexError("Semantic index vector blob is invalid");
   }
-  const vector = vectorFromBlob(value, dimensions);
+  if (value.byteOffset % Float32Array.BYTES_PER_ELEMENT === 0) {
+    return new Float32Array(value.buffer, value.byteOffset, dimensions);
+  }
+  const copy = value.buffer.slice(value.byteOffset, value.byteOffset + expectedBytes);
+  return new Float32Array(copy);
+}
+
+/** Validate finite + L2-normalized Float32Array in place without copying. */
+function validateFloat32Vector(vector: Float32Array, dimensions: number): void {
+  if (vector.length !== dimensions) {
+    throw new SemanticIndexError("Semantic index vector blob is invalid");
+  }
   let squaredLength = 0;
-  for (const item of vector) {
+  for (let i = 0; i < vector.length; i++) {
+    const item = vector[i]!;
     if (!Number.isFinite(item)) throw new SemanticIndexError("Semantic index vector is not finite");
     squaredLength += item * item;
   }
@@ -115,23 +117,10 @@ function validateVectorBlob(value: unknown, dimensions: number): void {
   }
 }
 
-function vectorFromBlob(value: unknown, dimensions: number): Float32Array {
-  if (
-    !(value instanceof Uint8Array) ||
-    value.byteLength !== dimensions * Float32Array.BYTES_PER_ELEMENT
-  ) {
-    throw new SemanticIndexError("Semantic index vector blob is invalid");
-  }
-  const copy = value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
-  return new Float32Array(copy);
-}
-
-function validateInputIdentity(row: Omit<VectorRow, "vector">): void {
+function validateInputIdentity(row: StoredVectorInputRow): void {
   if (
     row.practiceId.length === 0 ||
-    typeof row.inputKey !== "string" ||
     row.inputKey.length === 0 ||
-    typeof row.channel !== "string" ||
     row.channel.length === 0 ||
     !positiveInteger(row.ordinal) ||
     !DIGEST.test(row.contentDigest) ||
@@ -161,59 +150,15 @@ function metadataRow(connection: SemanticIndexConnection): MetadataRow | undefin
     .get();
 }
 
-function insertMetadata(
-  connection: SemanticIndexConnection,
-  metadata: SemanticIndexMetadata,
-): void {
-  connection.orm
-    .insert(semanticIndexMetadata)
-    .values({ singleton: 1, ...metadata })
-    .run();
-}
-
-function updateMetadata(
-  connection: SemanticIndexConnection,
-  metadata: SemanticIndexMetadata,
-): void {
-  connection.orm
-    .update(semanticIndexMetadata)
-    .set(metadata)
-    .where(eq(semanticIndexMetadata.singleton, 1))
-    .run();
-  if (metadataRow(connection) === undefined) {
-    throw new SemanticIndexError("Semantic index metadata is missing");
-  }
-}
-
-function finalMetadata(
-  metadata: SemanticIndexMetadata,
-  nextPracticeCount: number,
-): SemanticIndexMetadata {
-  if (!Number.isSafeInteger(nextPracticeCount) || nextPracticeCount < 0) {
-    throw new SemanticIndexError("Semantic index Practice count is invalid");
-  }
-  return Object.freeze({
-    ...metadata,
-    vectorCount: nextPracticeCount,
-  });
-}
-
 function countPractices(connection: SemanticIndexConnection): number {
-  const rows = connection.orm
-    .select({ practiceId: semanticVectors.practiceId })
+  const row = connection.orm
+    .select({ total: countDistinct(semanticVectors.practiceId) })
     .from(semanticVectors)
-    .all();
-  const ids = new Set<string>();
-  for (const row of rows) {
-    if (typeof row.practiceId !== "string" || row.practiceId.length === 0) {
-      throw new SemanticIndexError("Semantic index Practice ID is invalid");
-    }
-    ids.add(row.practiceId);
-  }
-  return ids.size;
+    .get();
+  return row?.total ?? 0;
 }
 
-function vectorRows(
+function buildInsertRows(
   documents: readonly PracticeVectorProjection[],
   vectors: readonly (readonly Float32Array[])[],
   dimensions: number,
@@ -227,17 +172,18 @@ function vectorRows(
     readonly inputDigest: string;
     readonly vector: Buffer;
   }[] = [];
-  for (const [documentIndex, document] of documents.entries()) {
-    const documentVectors = vectors[documentIndex];
+  for (let d = 0; d < documents.length; d++) {
+    const document = documents[d]!;
+    const documentVectors = vectors[d];
     if (documentVectors === undefined || documentVectors.length !== document.inputs.length) {
       throw new SemanticIndexError("Semantic index view vector counts differ");
     }
-    for (const [viewIndex, view] of document.inputs.entries()) {
-      const blob = vectorBlob(documentVectors[viewIndex]!);
+    for (let v = 0; v < document.inputs.length; v++) {
+      const view = document.inputs[v]!;
+      const vector = documentVectors[v]!;
       try {
-        validateVectorBlob(blob, dimensions);
+        validateFloat32Vector(vector, dimensions);
       } catch (error) {
-        // Reject invalid supplied embeddings without reclassifying persisted-index audits.
         if (error instanceof SemanticIndexError) {
           throw new SemanticEmbeddingError(error.message, { cause: error });
         }
@@ -250,49 +196,22 @@ function vectorRows(
         ordinal: view.ordinal,
         contentDigest: document.contentDigest,
         inputDigest: view.inputDigest,
-        vector: blob,
+        vector: vectorBlob(vector),
       });
     }
   }
   return rows;
 }
 
-function validateDocumentVectorShape(
-  documents: readonly PracticeVectorProjection[],
-  vectors: readonly (readonly Float32Array[])[],
+function insertVectorRowsChunked(
+  connection: SemanticIndexConnection,
+  rows: ReturnType<typeof buildInsertRows>,
 ): void {
-  if (documents.length !== vectors.length) {
-    throw new SemanticIndexError("Semantic index document and vector counts differ");
-  }
-  const practiceIds = new Set<string>();
-  const viewIds = new Set<string>();
-  for (const [documentIndex, document] of documents.entries()) {
-    if (practiceIds.has(document.practiceId)) {
-      throw new SemanticIndexError("Semantic index contains a duplicate Practice");
-    }
-    practiceIds.add(document.practiceId);
-    const documentVectors = vectors[documentIndex];
-    if (
-      document.inputs.length === 0 ||
-      documentVectors === undefined ||
-      documentVectors.length !== document.inputs.length
-    ) {
-      throw new SemanticIndexError("Semantic index input embedding counts differ");
-    }
-    for (const view of document.inputs) {
-      const key = `${document.practiceId}\0${view.inputKey}`;
-      if (viewIds.has(key))
-        throw new SemanticIndexError("Semantic index contains a duplicate view");
-      viewIds.add(key);
-      validateInputIdentity({
-        practiceId: document.practiceId,
-        inputKey: view.inputKey,
-        channel: view.channel,
-        ordinal: view.ordinal,
-        contentDigest: document.contentDigest,
-        inputDigest: view.inputDigest,
-      });
-    }
+  for (let start = 0; start < rows.length; start += INSERT_CHUNK_SIZE) {
+    connection.orm
+      .insert(semanticVectors)
+      .values(rows.slice(start, start + INSERT_CHUNK_SIZE))
+      .run();
   }
 }
 
@@ -301,51 +220,33 @@ export function initializeSemanticIndex(
   metadata: SemanticIndexMetadata,
   documents: readonly PracticeVectorProjection[],
   vectors: readonly (readonly Float32Array[])[],
-  definition: SemanticIndexDatabaseDefinition = semanticIndexDatabaseDefinition,
+  definition: SemanticIndexDatabaseDefinition = projectSemanticIndexDatabaseDefinition,
 ): void {
-  validateDocumentVectorShape(documents, vectors);
-  if (metadata.vectorCount !== documents.length) {
+  if (documents.length !== vectors.length || metadata.vectorCount !== documents.length) {
     throw new SemanticIndexError("Semantic index Practice count differs from its documents");
   }
   try {
     migrateSqlite(connection, definition);
-    const rows = vectorRows(documents, vectors, metadata.dimensions);
+    const rows = buildInsertRows(documents, vectors, metadata.dimensions);
     connection.orm.transaction(() => {
-      insertMetadata(connection, metadata);
-      if (rows.length > 0) connection.orm.insert(semanticVectors).values(rows).run();
+      connection.orm
+        .insert(semanticIndexMetadata)
+        .values({ singleton: 1, ...metadata })
+        .run();
+      insertVectorRowsChunked(connection, rows);
     });
   } catch (error) {
-    if (error instanceof SemanticIndexError) throw error;
+    if (error instanceof SemanticIndexError || error instanceof SemanticEmbeddingError) throw error;
     throw new SemanticIndexError("Cannot initialize semantic SQLite index", { cause: error });
   }
 }
 
-function rowsFor(connection: SemanticIndexConnection, practiceId?: string): readonly VectorRow[] {
-  const query = connection.orm
-    .select({
-      practiceId: semanticVectors.practiceId,
-      inputKey: semanticVectors.inputKey,
-      channel: semanticVectors.channel,
-      ordinal: semanticVectors.ordinal,
-      contentDigest: semanticVectors.contentDigest,
-      inputDigest: semanticVectors.inputDigest,
-      vector: semanticVectors.vector,
-    })
-    .from(semanticVectors);
-  return Object.freeze(
-    (practiceId === undefined
-      ? query.all()
-      : query.where(eq(semanticVectors.practiceId, practiceId)).all()) as VectorRow[],
-  );
-}
-
-/** Inspect coverage identities without fetching vector payloads. */
-export function readSemanticIndexInputs(
+/** Bulk-read all input identities + BLOB byte lengths (without copying vector BLOBs) for progress resume. */
+export function readAllSemanticIndexInputs(
   connection: SemanticIndexConnection,
-  practiceId: string,
-): readonly Omit<VectorRow, "vector">[] {
+): readonly StoredVectorInputRow[] {
   try {
-    const rows = connection.orm
+    return connection.orm
       .select({
         practiceId: semanticVectors.practiceId,
         inputKey: semanticVectors.inputKey,
@@ -353,47 +254,35 @@ export function readSemanticIndexInputs(
         ordinal: semanticVectors.ordinal,
         contentDigest: semanticVectors.contentDigest,
         inputDigest: semanticVectors.inputDigest,
+        vectorBytes: sql<number>`length(${semanticVectors.vector})`,
       })
       .from(semanticVectors)
-      .where(eq(semanticVectors.practiceId, practiceId))
       .all();
-    for (const row of rows) validateInputIdentity(row);
-    return rows;
   } catch (error) {
-    if (error instanceof SemanticIndexError) throw error;
     throw new SemanticIndexError("Cannot read semantic index inputs", { cause: error });
   }
 }
 
-/** Read all validated content views for one Practice for incremental reuse. */
-export function readSemanticIndexVectors(
+/**
+ * Stream stored vector rows ordered by practiceId in O(1) memory.
+ * Uses bun:sqlite's `.iterate()` directly because Drizzle's bun-sqlite adapter
+ * only offers `.all()`, which would buffer every vector BLOB in memory at once.
+ */
+export function iterateSemanticIndexVectorRows(
   connection: SemanticIndexConnection,
-  practiceId: string,
-  dimensions: number,
-): readonly SemanticIndexVector[] | undefined {
+): IterableIterator<StoredVectorRow> {
   try {
-    const rows = rowsFor(connection, practiceId);
-    if (rows.length === 0) return undefined;
-    return Object.freeze(
-      rows.map((row) => {
-        validateInputIdentity(row);
-        return Object.freeze({
-          inputKey: row.inputKey,
-          channel: row.channel,
-          ordinal: row.ordinal,
-          contentDigest: row.contentDigest,
-          inputDigest: row.inputDigest,
-          embedding: vectorFromBlob(row.vector, dimensions),
-        });
-      }),
-    );
+    return connection.client
+      .query(
+        "SELECT practice_id AS practiceId, input_key AS inputKey, channel, ordinal, content_digest AS contentDigest, input_digest AS inputDigest, vector FROM semantic_vectors ORDER BY practice_id ASC, ordinal ASC",
+      )
+      .iterate() as IterableIterator<StoredVectorRow>;
   } catch (error) {
-    if (error instanceof SemanticIndexError) throw error;
     throw new SemanticIndexError("Cannot read semantic index vectors", { cause: error });
   }
 }
 
-/** Replace the final rows touched by a retained Store revision sequence. */
+/** Insert or replace vector rows and update metadata in one transaction. */
 export function applySemanticIndexChanges(
   connection: SemanticIndexConnection,
   target: SemanticIndexMetadata,
@@ -401,11 +290,13 @@ export function applySemanticIndexChanges(
   documents: readonly PracticeVectorProjection[],
   vectors: readonly (readonly Float32Array[])[],
 ): SemanticIndexMetadata {
-  validateDocumentVectorShape(documents, vectors);
-  const removed = [...new Set(removedPracticeIds)].sort();
+  if (documents.length !== vectors.length) {
+    throw new SemanticIndexError("Semantic index document and vector counts differ");
+  }
+  const removed = [...new Set(removedPracticeIds)];
   let written: SemanticIndexMetadata | undefined;
   try {
-    const rows = vectorRows(documents, vectors, target.dimensions);
+    const rows = buildInsertRows(documents, vectors, target.dimensions);
     connection.orm.transaction(() => {
       if (removed.length > 0) {
         connection.orm
@@ -413,15 +304,20 @@ export function applySemanticIndexChanges(
           .where(inArray(semanticVectors.practiceId, removed))
           .run();
       }
-      if (rows.length > 0) connection.orm.insert(semanticVectors).values(rows).run();
-      written = finalMetadata(target, countPractices(connection));
-      updateMetadata(connection, written);
+      insertVectorRowsChunked(connection, rows);
+      written = { ...target, vectorCount: countPractices(connection) };
+      connection.orm
+        .update(semanticIndexMetadata)
+        .set(written)
+        .where(eq(semanticIndexMetadata.singleton, 1))
+        .run();
     });
-    if (written === undefined)
+    if (written === undefined) {
       throw new SemanticIndexError("Semantic index metadata was not updated");
+    }
     return written;
   } catch (error) {
-    if (error instanceof SemanticIndexError) throw error;
+    if (error instanceof SemanticIndexError || error instanceof SemanticEmbeddingError) throw error;
     throw new SemanticIndexError("Cannot update semantic SQLite index", { cause: error });
   }
 }
@@ -437,9 +333,10 @@ export function readSemanticIndexMetadata(
   }
 }
 
+/** Explicit deep audit (not for query or per-batch hot paths). */
 export function verifySemanticIndexIntegrity(connection: SemanticIndexConnection): void {
   try {
-    // SQLite integrity_check is a database-engine diagnostic, not relational CRUD.
+    // SQLite integrity_check is an engine-level diagnostic outside Drizzle CRUD.
     const rows = connection.client.query("PRAGMA integrity_check").all() as unknown[];
     if (
       rows.length !== 1 ||
@@ -454,16 +351,25 @@ export function verifySemanticIndexIntegrity(connection: SemanticIndexConnection
     if (metadata.indexVersion !== SEMANTIC_INDEX_VERSION) {
       throw new SemanticIndexError("Semantic index version is incompatible");
     }
-    const vectors = rowsFor(connection);
-    for (const row of vectors) {
+    let rowCount = 0;
+    let practiceCount = 0;
+    let lastPracticeId: string | undefined;
+    for (const row of iterateSemanticIndexVectorRows(connection)) {
       validateInputIdentity(row);
-      validateVectorBlob(row.vector, metadata.dimensions);
+      validateFloat32Vector(
+        vectorViewFromBlob(row.vector, metadata.dimensions),
+        metadata.dimensions,
+      );
+      rowCount += 1;
+      if (row.practiceId !== lastPracticeId) {
+        lastPracticeId = row.practiceId;
+        practiceCount += 1;
+      }
     }
-    const practices = countPractices(connection);
-    if (practices !== metadata.vectorCount) {
+    if (practiceCount !== metadata.vectorCount) {
       throw new SemanticIndexError("Semantic index Practice count is inconsistent");
     }
-    if (vectors.length < practices) {
+    if (rowCount < practiceCount) {
       throw new SemanticIndexError("Semantic index contains a Practice without a vector view");
     }
   } catch (error) {

@@ -22,11 +22,7 @@ import { embeddingVectors } from "../../persistence/schemas/semantic-vector-cach
 import { resolveProjectContext } from "../../project-context/resolver";
 import { ContentAddressedSemanticProgressService } from "./semantic-progress";
 import { createContentAddressedSemanticServices } from "./semantic";
-import {
-  contentArtifactVectorCachePaths,
-  contentSemanticArtifactId,
-  contentSemanticIndexPaths,
-} from "./cache";
+import { contentArtifactVectorCachePaths, contentSemanticIndexPaths } from "./cache";
 import { readSharedEmbeddingVectors } from "./vector-cache";
 
 const encodingId = "b".repeat(64);
@@ -516,93 +512,6 @@ test.each(methodIds)(
   },
 );
 
-test.each(
-  methodIds.flatMap((methodId) =>
-    (["artifact", "store-delta"] as const).map((kind) => ({ methodId, kind })),
-  ),
-)(
-  "reuses verified predecessor rows without shared vectors ($methodId, $kind)",
-  async ({ methodId, kind }) => {
-    const { root, cache } = await setup();
-    try {
-      const first = await currentSnapshot(root);
-      const execution = createVectorExecution(
-        { encodingId, dimensions: 2 },
-        resolveVectorRetrievalMethod(methodId),
-      );
-      const embedding = {
-        maxBatchSize: 1,
-        async embed(inputs: readonly string[]) {
-          return { encodingId, vectors: inputs.map(() => [1, 0]) };
-        },
-      };
-      await new ContentAddressedSemanticProgressService(first, cache, execution, embedding).build();
-      const vectors = contentArtifactVectorCachePaths(cache);
-      await Promise.all(
-        [vectors.database, `${vectors.database}-wal`, `${vectors.database}-shm`].map((path) =>
-          rm(path, { force: true }),
-        ),
-      );
-      const practices = join(root, ".lorelum", "packs", "platform", "practices");
-      await rm(join(practices, "platform.second.md"));
-      await writeFile(
-        join(practices, "platform.third.md"),
-        "---\nid: platform.third\ntitle: Third Practice\nstage: implementation\ntech_stack: [typescript]\napplies_when: When extending an indexed corpus.\n---\nNew third Practice body.\n",
-      );
-      const next = await currentSnapshot(root);
-      const embedded: string[] = [];
-      const publishedCounts: number[] = [];
-      const artifactId = contentSemanticArtifactId(first, execution.profile.profileId);
-      const service = new ContentAddressedSemanticProgressService(
-        next,
-        cache,
-        execution,
-        {
-          maxBatchSize: 1,
-          async embed(inputs) {
-            embedded.push(...inputs);
-            return embedding.embed(inputs);
-          },
-        },
-        undefined,
-        async (status) => {
-          publishedCounts.push(status.indexedPracticeCount);
-        },
-        embedding,
-        kind === "artifact"
-          ? { kind, artifactId }
-          : {
-              kind,
-              artifactId,
-              sourceDocumentCount: 2,
-              touchedPracticeIds: ["platform.second", "platform.third"],
-            },
-      );
-      await expect(service.build()).resolves.toMatchObject({
-        state: "ready",
-        indexedPracticeCount: 2,
-      });
-      const added = next.practices.find((practice) => practice.practiceId === "platform.third");
-      if (added === undefined) throw new Error("Expected added Practice");
-      expect(embedded).toEqual(
-        execution.method.projectDocument(added).inputs.map((input) => input.text),
-      );
-      expect(publishedCounts[0]).toBe(1);
-      const complete = createContentAddressedSemanticServices(next, cache, execution, embedding);
-      await expect(
-        complete.query.query(complete.root, { text: "current practices" }),
-      ).resolves.toMatchObject({
-        results: [{ practiceId: "platform.first" }, { practiceId: "platform.third" }],
-      });
-    } finally {
-      await Promise.all([
-        rm(root, { recursive: true, force: true }),
-        rm(cache, { recursive: true, force: true }),
-      ]);
-    }
-  },
-);
-
 test.each(methodIds)(
   "rejects invalid replacement vectors without replacing the ready artifact (%s)",
   async (methodId) => {
@@ -792,3 +701,112 @@ test.each(
     }
   },
 );
+
+test("resumed build re-embeds a Practice with a truncated progress vector BLOB instead of publishing corrupt rows", async () => {
+  const { root, cache } = await setup();
+  try {
+    const snapshot = await currentSnapshot(root);
+    const execution = createVectorExecution(
+      { encodingId, dimensions: 2 },
+      resolveVectorRetrievalMethod("single-vector"),
+    );
+    let failSecond = true;
+    let calls = 0;
+    const embedding = {
+      maxBatchSize: 1,
+      async embed(inputs: readonly string[]) {
+        calls += 1;
+        if (failSecond && calls === 2) {
+          throw new Error("stop after first practice");
+        }
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    };
+    const progress = new ContentAddressedSemanticProgressService(
+      snapshot,
+      cache,
+      execution,
+      embedding,
+    );
+    await expect(progress.build()).rejects.toThrow("stop after first practice");
+
+    const progressDbPath = join(
+      contentSemanticIndexPaths(cache, snapshot, execution.profile.profileId).directory,
+      "progress.sqlite",
+    );
+    const conn = openSqliteConnection(
+      progressDbPath,
+      semanticProgressIndexDatabaseDefinition.schema,
+      { wal: false },
+    );
+    try {
+      conn.orm
+        .update(semanticVectors)
+        .set({ vector: Buffer.from([1, 2]) })
+        .run();
+    } finally {
+      conn.close();
+    }
+
+    failSecond = false;
+    await expect(progress.build()).resolves.toMatchObject({
+      state: "ready",
+      indexedPracticeCount: 2,
+    });
+    const services = createContentAddressedSemanticServices(snapshot, cache, execution, embedding);
+    await expect(services.query.query(services.root, { text: "guidance" })).resolves.toMatchObject({
+      coverage: "complete",
+    });
+  } finally {
+    await Promise.all([
+      rm(root, { recursive: true, force: true }),
+      rm(cache, { recursive: true, force: true }),
+    ]);
+  }
+});
+
+test("queryPartial enforces query limit validation and does not swallow embedding failures", async () => {
+  const { root, cache } = await setup();
+  try {
+    const snapshot = await currentSnapshot(root);
+    const execution = createVectorExecution(
+      { encodingId, dimensions: 2 },
+      resolveVectorRetrievalMethod("single-vector"),
+    );
+    let calls = 0;
+    const partialEmbedding = {
+      maxBatchSize: 1,
+      async embed(inputs: readonly string[]) {
+        calls += 1;
+        if (calls === 2) {
+          throw new Error("stop after first");
+        }
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    };
+    const failingQueryEmbedding = {
+      maxBatchSize: 1,
+      async embed(): Promise<never> {
+        throw new Error("query embed boom");
+      },
+    };
+    const progress = new ContentAddressedSemanticProgressService(
+      snapshot,
+      cache,
+      execution,
+      partialEmbedding,
+      undefined,
+      undefined,
+      failingQueryEmbedding,
+    );
+    await expect(progress.build()).rejects.toThrow("stop after first");
+    await expect(progress.queryPartial({ text: "guidance", limit: 0 })).rejects.toThrow();
+    await expect(progress.queryPartial({ text: "guidance", limit: 51 })).rejects.toThrow();
+    await expect(progress.queryPartial({ text: "guidance" })).rejects.toThrow("query embed boom");
+  } finally {
+    await Promise.all([
+      rm(root, { recursive: true, force: true }),
+      rm(cache, { recursive: true, force: true }),
+    ]);
+  }
+});

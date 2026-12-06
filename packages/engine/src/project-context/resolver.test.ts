@@ -306,3 +306,45 @@ test("rejects an explicit root that does not directly contain .lorelum", () =>
       resolveProjectContext({ ...resolverOptions(root), projectRoot: join(root, "missing") }),
     ).rejects.toBeInstanceOf(InvalidProjectRootError);
   }));
+
+test.skipIf(process.platform === "win32")(
+  "rejects a symlinked practices/ directory inside a local Pack without hiding safe neighbors",
+  () =>
+    fixture(async (root) => {
+      await mkdir(join(root, ".lorelum"));
+      await writePack(root, "safe", "safe", { valid: practice("safe.valid", "Safe") });
+      const external = await mkdtemp(join(tmpdir(), "lorelum-project-external-practices-"));
+      try {
+        await writeFile(join(external, "escaped.md"), practice("escaped.leak", "Leaked"));
+        const escapedPack = join(root, ".lorelum", "packs", "escaped");
+        await mkdir(escapedPack, { recursive: true });
+        await writeFile(join(escapedPack, "pack.yaml"), "name: escaped\nversion: 1.0.0\n");
+        await symlink(external, join(escapedPack, "practices"));
+
+        const snapshot = await resolveProjectContext(resolverOptions(root));
+        expect(snapshot?.state).toBe("degraded");
+        expect(snapshot?.practices.map((item) => item.practiceId)).toEqual(["safe.valid"]);
+        expect(snapshot?.warnings).toContainEqual({ code: "pack.invalid", layerDepth: 0 });
+      } finally {
+        await rm(external, { recursive: true, force: true });
+      }
+    }),
+);
+
+test("rejects a local Pack whose practices exceed MAX_TOTAL_BYTES instead of silently skipping them", () =>
+  fixture(async (root) => {
+    await mkdir(join(root, ".lorelum"));
+    await writePack(root, "safe", "safe", { valid: practice("safe.valid", "Safe") });
+    // MAX_TOTAL_BYTES is 16 MiB; MAX_FILE_BYTES is 256 KiB -> 70 files x 240 KiB = 16.8 MiB.
+    const hugeBody = "x".repeat(240 * 1024);
+    const oversizedPractices: Record<string, string> = {};
+    for (let i = 0; i < 70; i++) {
+      oversizedPractices[`p${i}`] = practice(`huge.p${i}`, hugeBody);
+    }
+    await writePack(root, "huge", "huge", oversizedPractices);
+
+    const snapshot = await resolveProjectContext(resolverOptions(root));
+    expect(snapshot?.state).toBe("degraded");
+    expect(snapshot?.practices.map((item) => item.practiceId)).toEqual(["safe.valid"]);
+    expect(snapshot?.warnings).toContainEqual({ code: "pack.invalid", layerDepth: 0 });
+  }));
