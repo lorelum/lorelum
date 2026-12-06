@@ -186,15 +186,26 @@ test("recovery shares the native context budget without cutting candidate record
   expect(context).toContain("engineering.practice-0");
   expect(context).not.toContain("engineering.practice-39");
   expect(context).not.toContain(hint.digest);
-  for (const line of context.split("\n").filter((entry) => entry.startsWith("- {"))) {
-    const candidate = JSON.parse(line.slice(2)) as {
-      id: string;
-      title: string;
-      appliesWhen: string;
-    };
+  const renderedEntries = context
+    .split("\n")
+    .filter((entry) => entry.startsWith("- {"))
+    .map(
+      (entry) =>
+        JSON.parse(entry.slice(2)) as {
+          id: string;
+          title: string;
+          appliesWhen?: string;
+        },
+    );
+  expect(renderedEntries.length).toBeGreaterThan(5);
+  for (const [index, candidate] of renderedEntries.entries()) {
     expect(candidate.id).toMatch(/^engineering\.practice-\d+$/);
     expect(candidate.title).toBe("A".repeat(100));
-    expect(candidate.appliesWhen).toBe("B".repeat(120));
+    if (index < 3) {
+      expect(candidate.appliesWhen).toBe("B".repeat(120));
+    } else {
+      expect(candidate.appliesWhen).toBeUndefined();
+    }
   }
 });
 
