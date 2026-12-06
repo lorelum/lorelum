@@ -24,6 +24,7 @@ import { createUpdateCommand } from "./install/update-command.js";
 import { createPackMigrateCommand } from "./install/migrate-command.js";
 import { createGetCommand } from "./get/get-command.js";
 import { defaultPracticeHints } from "./practice-hints/backend.js";
+import { createHintCommands } from "./practice-hints/hint-commands.js";
 import { createQueryCommand } from "./query/query-command.js";
 import { createProcessSemanticRuntimeClient } from "./query/runtime-client";
 import { createListCommand } from "./list/list-command.js";
@@ -424,6 +425,7 @@ export const commandRegistry = snapshotCommandDefinitions([
   createCliUpdateCommand(),
   ...createRegistryCommands(),
   createDismissReminderCommand(),
+  ...createHintCommands(),
   createRemoveCommand({ store: sharedStore, storageRoot: sharedStorageRoot }),
   createGetCommand({
     store: sharedStore,

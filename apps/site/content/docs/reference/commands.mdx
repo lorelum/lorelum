@@ -706,6 +706,166 @@ lore index operation <operation-id> [options]
 
 Machine contract: `lore describe index.operation --json`
 
+### hint
+
+Manage active session read-Practice hints (list subcommands locally: `lore hint --help`)
+
+#### list
+
+List active read-Practice hints for the current or selected host session.
+
+```sh
+lore hint list [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| claude \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--session <session-id>` | Target host session ID when running outside a host-bound shell (pair with --host). |
+
+**Notes**
+
+- Uses LORELUM_HOST_KEY and LORELUM_HOST_SESSION_ID inside host-bound shells; pass --host and --session together outside.
+
+**Examples**
+
+```sh
+lore hint list
+lore hint list --host agy --session <sessionId>
+```
+
+Machine contract: `lore describe hint.list --json`
+
+#### clear
+
+Clear active read-Practice hints for this session without deleting read history.
+
+```sh
+lore hint clear [options]
+```
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| claude \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--session <session-id>` | Target host session ID when running outside a host-bound shell (pair with --host). |
+
+**Notes**
+
+- Uses LORELUM_HOST_KEY and LORELUM_HOST_SESSION_ID inside host-bound shells; pass --host and --session together outside.
+- Hides prior reads for this session without modifying read history; later `lore get` calls re-enter active hints.
+
+**Examples**
+
+```sh
+lore hint clear
+```
+
+Machine contract: `lore describe hint.clear --json`
+
+#### drop
+
+Remove one Practice from this session's active read hints until read again.
+
+```sh
+lore hint drop <practice-id> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<practice-id>` | Required. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| claude \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--session <session-id>` | Target host session ID when running outside a host-bound shell (pair with --host). |
+
+**Notes**
+
+- Uses LORELUM_HOST_KEY and LORELUM_HOST_SESSION_ID inside host-bound shells; pass --host and --session together outside.
+
+**Examples**
+
+```sh
+lore hint drop agentic-coding.delivery.lead-with-engineering-conclusion
+```
+
+Machine contract: `lore describe hint.drop --json`
+
+#### pin
+
+Pin an active read Practice so it stays ahead of recent reads in this session.
+
+```sh
+lore hint pin <practice-id> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<practice-id>` | Required. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| claude \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--session <session-id>` | Target host session ID when running outside a host-bound shell (pair with --host). |
+
+**Notes**
+
+- Uses LORELUM_HOST_KEY and LORELUM_HOST_SESSION_ID inside host-bound shells; pass --host and --session together outside.
+- Only Practices in this session's active read hints can be pinned (max 3 per session).
+
+**Examples**
+
+```sh
+lore hint pin agentic-coding.delivery.lead-with-engineering-conclusion
+```
+
+Machine contract: `lore describe hint.pin --json`
+
+#### unpin
+
+Remove pin priority from a Practice while keeping it in active session hints.
+
+```sh
+lore hint unpin <practice-id> [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `<practice-id>` | Required. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| claude \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--session <session-id>` | Target host session ID when running outside a host-bound shell (pair with --host). |
+
+**Notes**
+
+- Uses LORELUM_HOST_KEY and LORELUM_HOST_SESSION_ID inside host-bound shells; pass --host and --session together outside.
+
+**Examples**
+
+```sh
+lore hint unpin agentic-coding.delivery.lead-with-engineering-conclusion
+```
+
+Machine contract: `lore describe hint.unpin --json`
+
 ### validate
 
 Validate a Pack and report localization state.

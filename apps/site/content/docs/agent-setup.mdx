@@ -46,8 +46,9 @@ Every official Plugin uses the same Lorelum Skill alongside your installed `lore
 
 When the local Backend is running and the host supplies session identity, successful `lore get` calls record compact read metadata under `~/.lorelum/sessions/<host>/<session-id>/practice-reads.jsonl`.
 
-- Supported hosts pass those candidates (ID, title, `appliesWhen`) to new subagents and/or back to Main after context compaction.
+- Supported hosts pass those candidates (ID, title, `appliesWhen`) to new subagents and/or back to Main after context compaction. In long conversations with many active candidates, the top entries keep their full details while earlier active candidates remain visible in a compact ID + title form within the size budget.
 - Candidates are lightweight hints, not full Practice bodies or proof of adoption—the agent still runs `lore get <practice-id>` when a candidate applies.
+- In a long conversation, you can inspect or tidy the active candidates for the current session without starting the Backend or deleting read history: `lore hint list`, `lore hint pin <practice-id>` (keep up to 3 core Practices ahead of recent reads), `lore hint unpin <practice-id>`, `lore hint drop <practice-id>` (hide until read again), and `lore hint clear` (start a fresh task in the same thread). These bind automatically inside host-bound shells, or accept `--host <host-key> --session <session-id>` from an external terminal.
 - Missing hints or a stopped Backend never block tasks or change `lore get` results.
 - Which shell commands carry session identity is controlled by [`agent.shellSessionInjection`](./configuration#agent-shell-session-identity) (default `lore-only`).
 
