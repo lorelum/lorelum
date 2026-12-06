@@ -51,7 +51,7 @@ test("shared retrieval, resource, and recovery contracts are present for every p
     expect(rendered.recovery).toContain("missingEvidence");
     expect(rendered.recovery).toContain("externalReview");
     expect(rendered.recovery).toContain('state: "indexing"');
-    expect(rendered.recovery).toContain("waiting-for-source");
+    expect(rendered.recovery).toContain("backend.operation-expired");
     expect(rendered.recovery).toContain("reinstalling the matching complete CLI build");
     expect(rendered.recovery).toContain("lore --debug <command>");
     expect(rendered.recovery).toContain("lore model status --json");

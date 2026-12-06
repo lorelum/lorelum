@@ -149,7 +149,7 @@ test("automatic failed preparation is observable and requires explicit load to r
 test("retains structured resource failure in model status and preparation errors", async () => {
   const resource = {
     kind: "native",
-    file: "native/darwin-arm64/llama-server",
+    file: "native/darwin-arm64/lore-model",
     check: "missing",
   } as const;
   const f = fixture();

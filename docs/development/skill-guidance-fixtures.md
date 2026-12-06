@@ -54,7 +54,7 @@ Use these scenarios to review the observable behavior of Lorelum's generated por
 
 **Expected:** do not preflight status before the first query or fall back to `--mode keyword`. Read the recovery reference on demand and inspect the original trace first if the failure carries one. For a Backend mismatch, use guarded stop and respect `deferred`. For `embedding.native-resource-invalid`, follow the reinstall instruction rather than retrying model load.
 
-**After a Backend restart:** when `lore index operation` for the original project query reports `waiting-for-source`, rerun the original query from the same project context to resume indexing. Do not keep polling the detached operation. If polling returns a terminal error, stop and follow that error instead.
+**After a Backend restart:** when `lore index operation` for the original project query reports `backend.operation-expired`, rerun the original query from the same project context to resume indexing from saved progress. Do not keep polling the expired operation. If polling returns a terminal error, stop and follow that error instead.
 
 ## Non-blocking Lorelum feedback
 

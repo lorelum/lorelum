@@ -29,7 +29,6 @@ import {
   createQueryEmbeddingAdapter,
 } from "../../../backend/src/modules/index/embedding-adapter.js";
 import { ContentAddressedSemanticRuntime } from "../../../backend/src/modules/query/content-addressed-semantic-runtime.js";
-import { SemanticOperationJournal } from "../../../backend/src/modules/query/project-operation-journal.js";
 import { createEmbeddingProcess } from "../../../backend/src/runtime/embedding-process.js";
 import { createCacheCommands } from "../../src/cache/commands.js";
 import { createGetCommand } from "../../src/get/get-command.js";
@@ -182,7 +181,6 @@ export async function createNativeSmokeEnvironment(
       },
       createQueryEmbeddingAdapter(service),
       service,
-      new SemanticOperationJournal(join(root, "runtime")),
     );
     const identity = {
       instanceId: randomUUID(),
@@ -220,7 +218,6 @@ export async function createNativeSmokeEnvironment(
       secret,
       baseUrl: `http://127.0.0.1:${app.server.port}`,
       timeoutMs: 70_000,
-      startupTimeoutMs: 70_000,
     });
     const coordinator = createBackendRuntimeCoordinator({
       connect: async () => client,

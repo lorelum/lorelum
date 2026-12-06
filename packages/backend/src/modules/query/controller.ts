@@ -1,4 +1,3 @@
-import { BACKEND_ROUTES } from "../../protocol/constants";
 import {
   InvalidQueryRequestError,
   KeywordIndexError,
@@ -10,10 +9,10 @@ import {
   SemanticIndexQueryError,
   StoreBusyError,
   StoreRecoveryRequiredError,
-  defaultQueryArtifactCacheRoot,
   type QueryResult,
   type QueryService,
 } from "@lorelum/engine";
+import { noopEmitter, withDiagnosticLevel, type LogEmitter } from "@lorelum/log";
 import { Elysia, status } from "elysia";
 import { randomUUID } from "node:crypto";
 import {
@@ -22,19 +21,16 @@ import {
   requestTraceId,
   requireJson,
 } from "../../plugins/local-auth";
-import { noopEmitter, withDiagnosticLevel, type LogEmitter } from "@lorelum/log";
-import { BackendRemoteError, backendErrorBody, errorSchema } from "../../protocol/errors";
+import { BACKEND_ROUTES } from "../../protocol/constants";
+import { BackendRemoteError, backendErrorBody } from "../../protocol/errors";
+import { resolveRequestedQueryRanking } from "../../protocol/retrieval-method";
+import { EmbeddingError, type ResourceFailure } from "../embedding/errors";
 import {
-  resolveRequestedQueryRanking,
-  resolveRequestedRetrievalMethod,
-} from "../../protocol/retrieval-method";
-import { EmbeddingError } from "../embedding/errors";
-import { queryRequestSchema, queryResultSchema, type BackendQueryResult } from "./model";
-import type {
-  ContentAddressedSemanticRuntimePort,
-  ContentAddressedSemanticQueryResult,
-  ContentAddressedTargetRequest,
+  resolveSemanticTargetRequest,
+  type ContentAddressedSemanticQueryResult,
+  type ContentAddressedSemanticRuntimePort,
 } from "./content-addressed-semantic-runtime";
+import { queryRequestSchema, type BackendQueryResult } from "./model";
 
 export interface QueryControllerServices {
   readonly keywordQueryService: QueryService;
@@ -94,7 +90,7 @@ export function queryController(
                 )
               : await services.semanticRuntime.query(
                   { rootPath: body.storageRoot },
-                  targetFor(body.query),
+                  resolveSemanticTargetRequest(body.query),
                   query,
                   {
                     ranking: resolveRequestedQueryRanking(body.query),
@@ -135,7 +131,7 @@ export function queryController(
           }
           return response;
         } catch (error) {
-          const failure = queryFailureDiagnostic(error);
+          const failure = classifyQueryFailure(error, body.query.mode !== "keyword");
           const rawError = rawErrorEvidence(error);
           if (traceId !== undefined || failure.status >= 500) {
             requestDiagnostics.emit({
@@ -154,128 +150,135 @@ export function queryController(
               error,
             });
           }
-          return queryFailure(error, body.query.mode !== "keyword");
+          return status(failure.status, failure.body);
         }
       },
-      {
-        body: queryRequestSchema,
-        response: { 200: queryResultSchema, 400: errorSchema, 500: errorSchema, 503: errorSchema },
-      },
+      { body: queryRequestSchema },
     );
 }
 
-function targetFor(input: {
-  readonly retrievalMethod?: unknown;
-  readonly projectContext?:
-    | {
-        readonly projectRoot?: string | undefined;
-        readonly startDirectory?: string | undefined;
-        readonly cacheRoot: string;
-      }
-    | undefined;
-  readonly cacheRoot?: string | undefined;
-}): ContentAddressedTargetRequest {
-  const retrievalMethod = resolveRequestedRetrievalMethod(input.retrievalMethod);
-  if (input.projectContext !== undefined) {
-    return Object.freeze({
-      kind: "project",
-      retrievalMethod,
-      cacheRoot: input.projectContext.cacheRoot,
-      ...(input.projectContext.projectRoot === undefined
-        ? {}
-        : { projectRoot: input.projectContext.projectRoot }),
-      ...(input.projectContext.startDirectory === undefined
-        ? {}
-        : { startDirectory: input.projectContext.startDirectory }),
-    });
-  }
-  return Object.freeze({
-    kind: "store",
-    retrievalMethod,
-    cacheRoot: input.cacheRoot ?? defaultQueryArtifactCacheRoot(),
-  });
-}
-
-function queryFailureDiagnostic(error: unknown): {
+interface ClassifiedFailure {
   readonly status: number;
   readonly code: string;
-} {
-  if (
-    error instanceof InvalidQueryRequestError ||
-    (error instanceof BackendRemoteError && error.code === "usage.invalid")
-  )
-    return { status: 400, code: "usage.invalid" };
-  if (error instanceof KeywordIndexUnavailableError)
-    return { status: 503, code: "query.unavailable" };
-  if (error instanceof KeywordIndexError) return { status: 500, code: "query.failed" };
-  if (error instanceof SemanticIndexNotReadyError)
-    return { status: 503, code: "semantic.index-not-ready" };
-  if (error instanceof SemanticIndexIncompatibleError)
-    return { status: 503, code: "semantic.index-incompatible" };
-  if (error instanceof SemanticEmbeddingError)
-    return { status: 503, code: "semantic.embedding-failed" };
-  if (error instanceof SemanticIndexQueryError || error instanceof SemanticIndexError)
-    return { status: 500, code: "semantic.index-failed" };
-  if (error instanceof EmbeddingError)
-    return { status: error.code === "embedding.input-too-long" ? 400 : 503, code: error.code };
-  if (error instanceof StoreBusyError) return { status: 503, code: "store.busy" };
-  if (error instanceof StoreRecoveryRequiredError)
-    return { status: 503, code: "store.recovery-required" };
-  return { status: 500, code: "backend.failed" };
+  readonly body: {
+    readonly error: {
+      readonly code: string;
+      readonly message: string;
+      readonly resource?: ResourceFailure | undefined;
+    };
+  };
 }
 
-function queryFailure(error: unknown, semantic: boolean) {
+function classifyQueryFailure(error: unknown, semantic: boolean): ClassifiedFailure {
   if (
     error instanceof InvalidQueryRequestError ||
     (error instanceof BackendRemoteError && error.code === "usage.invalid")
-  )
-    return status(400, domainError("usage.invalid", "The command invocation is invalid."));
+  ) {
+    return {
+      status: 400,
+      code: "usage.invalid",
+      body: { error: { code: "usage.invalid", message: "The command invocation is invalid." } },
+    };
+  }
   if (error instanceof KeywordIndexError) {
     const unavailable = error instanceof KeywordIndexUnavailableError;
+    const code = unavailable ? "query.unavailable" : "query.failed";
     const reason = unavailable ? "Keyword query is unavailable." : "Keyword query failed.";
-    return status(
-      unavailable ? 503 : 500,
-      domainError(
-        unavailable ? "query.unavailable" : "query.failed",
-        semantic
-          ? `${reason} Retry with --mode multi-view-vector for pure vector results.`
-          : reason,
-      ),
-    );
-  }
-  if (error instanceof SemanticIndexNotReadyError)
-    return status(503, domainError("semantic.index-not-ready", "Build the semantic index first."));
-  if (error instanceof SemanticIndexIncompatibleError)
-    return status(
-      503,
-      domainError("semantic.index-incompatible", "The semantic index is incompatible."),
-    );
-  if (error instanceof SemanticEmbeddingError)
-    return status(
-      503,
-      domainError("semantic.embedding-failed", "Semantic query embedding failed."),
-    );
-  if (error instanceof SemanticIndexQueryError || error instanceof SemanticIndexError)
-    return status(
-      500,
-      domainError("semantic.index-failed", "The semantic index could not answer the query."),
-    );
-  if (error instanceof EmbeddingError)
-    return status(error.code === "embedding.input-too-long" ? 400 : 503, {
-      error: {
-        code: error.code,
-        message: error.message,
-        ...(error.resource === undefined ? {} : { resource: error.resource }),
+    return {
+      status: unavailable ? 503 : 500,
+      code,
+      body: {
+        error: {
+          code,
+          message: semantic
+            ? `${reason} Retry with --mode multi-view-vector for pure vector results.`
+            : reason,
+        },
       },
-    });
-  if (error instanceof StoreBusyError)
-    return status(503, domainError("store.busy", "The local Pack store is busy."));
-  if (error instanceof StoreRecoveryRequiredError)
-    return status(
-      503,
-      domainError("store.recovery-required", "The local Pack store requires recovery."),
-    );
-  return status(500, backendErrorBody("backend.failed"));
+    };
+  }
+  if (error instanceof SemanticIndexNotReadyError) {
+    return {
+      status: 503,
+      code: "semantic.index-not-ready",
+      body: {
+        error: { code: "semantic.index-not-ready", message: "Build the semantic index first." },
+      },
+    };
+  }
+  if (error instanceof SemanticIndexIncompatibleError) {
+    return {
+      status: 503,
+      code: "semantic.index-incompatible",
+      body: {
+        error: {
+          code: "semantic.index-incompatible",
+          message: "The semantic index is incompatible.",
+        },
+      },
+    };
+  }
+  if (error instanceof SemanticEmbeddingError) {
+    return {
+      status: 503,
+      code: "semantic.embedding-failed",
+      body: {
+        error: {
+          code: "semantic.embedding-failed",
+          message: "Semantic query embedding failed.",
+        },
+      },
+    };
+  }
+  if (error instanceof SemanticIndexQueryError || error instanceof SemanticIndexError) {
+    return {
+      status: 500,
+      code: "semantic.index-failed",
+      body: {
+        error: {
+          code: "semantic.index-failed",
+          message: "The semantic index could not answer the query.",
+        },
+      },
+    };
+  }
+  if (error instanceof EmbeddingError) {
+    return {
+      status: error.code === "embedding.input-too-long" ? 400 : 503,
+      code: error.code,
+      body: {
+        error: {
+          code: error.code,
+          message: error.message,
+          ...(error.resource === undefined ? {} : { resource: error.resource }),
+        },
+      },
+    };
+  }
+  if (error instanceof StoreBusyError) {
+    return {
+      status: 503,
+      code: "store.busy",
+      body: { error: { code: "store.busy", message: "The local Pack store is busy." } },
+    };
+  }
+  if (error instanceof StoreRecoveryRequiredError) {
+    return {
+      status: 503,
+      code: "store.recovery-required",
+      body: {
+        error: {
+          code: "store.recovery-required",
+          message: "The local Pack store requires recovery.",
+        },
+      },
+    };
+  }
+  return {
+    status: 500,
+    code: "backend.failed",
+    body: backendErrorBody("backend.failed"),
+  };
 }
 
 function rawErrorEvidence(error: unknown): string | undefined {
@@ -288,27 +291,19 @@ function rawErrorEvidence(error: unknown): string | undefined {
     : value;
 }
 
-function domainError(code: string, message: string) {
-  return { error: { code, message } };
-}
-
 function toResponse(result: QueryResult | ContentAddressedSemanticQueryResult): BackendQueryResult {
   if ("state" in result) return result;
-  const results = result.results.map((hit) => ({
-    practiceId: hit.practiceId,
-    title: hit.title,
-    stage: hit.stage,
-    techStack: [...hit.techStack],
-    appliesWhen: hit.appliesWhen,
-    severity: hit.severity,
-    contentDigest: hit.contentDigest,
-  }));
-  if (result.mode === "keyword")
+  if (result.mode === "keyword") {
     return {
       mode: "keyword",
       ...(result.emptyReason === undefined ? {} : { emptyReason: result.emptyReason }),
-      results,
+      results: result.results as BackendQueryResult & { mode: "keyword" } extends {
+        results: infer R;
+      }
+        ? R
+        : never,
     };
+  }
   return {
     mode: "semantic",
     profileId: result.profileId,
@@ -323,6 +318,10 @@ function toResponse(result: QueryResult | ContentAddressedSemanticQueryResult): 
         }
       : {}),
     ...("context" in result && result.context !== undefined ? { context: result.context } : {}),
-    results,
+    results: result.results as BackendQueryResult & { mode: "semantic" } extends {
+      results: infer R;
+    }
+      ? R
+      : never,
   };
 }

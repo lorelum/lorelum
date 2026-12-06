@@ -13,6 +13,23 @@ export type RuntimeProgress =
 export interface RuntimeWaitOptions extends BackendRequestOptions {
   readonly onProgress?: (progress: RuntimeProgress) => void;
 }
+export function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms < 1) return Promise.resolve();
+  signal?.throwIfAborted();
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", abort);
+      resolve();
+    }, ms);
+    const abort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) abort();
+  });
+}
+
 /** Owns verified connection and caller observation; daemon owns model preparation lifetime. */
 export function createBackendRuntimeCoordinator(options: {
   readonly connect: () => Promise<BackendClient>;
@@ -79,7 +96,7 @@ export function createBackendRuntimeCoordinator(options: {
       const phase = current.status.progress?.phase;
       if (phase === "downloading" || phase === "verifying" || phase === "starting")
         wait.onProgress?.(`model: ${phase}`);
-      await waitForCaller(Bun.sleep(Math.min(100, deadline - Date.now())), { signal: wait.signal });
+      await abortableSleep(Math.min(100, deadline - Date.now()), wait.signal);
       if (Date.now() >= deadline) break;
       try {
         current = await client.modelPreparation(current.preparationId, {

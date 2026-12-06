@@ -10,7 +10,12 @@ import { isSameProcess, type ProcessIdentity } from "../src/runtime/process-iden
 import { DEFAULT_BACKEND_SETTINGS } from "../src/config/model";
 import { PROTOCOL_VERSION } from "../src/protocol/constants";
 import { modelPathFromArgs } from "./support/native";
-import { suspendProcess, waitUntil, waitForProcessExit } from "./support/process";
+import {
+  findChildProcessIdentity,
+  suspendProcess,
+  waitUntil,
+  waitForProcessExit,
+} from "./support/process";
 
 const modelPath = modelPathFromArgs();
 const compiledCli = process.argv[3] === undefined ? undefined : resolve(process.argv[3]);
@@ -106,8 +111,10 @@ function readCompiledBuildIdentity(cli: string): string {
 
 async function nativeIdentity(): Promise<ProcessIdentity> {
   const record = await readRecord(runtimeDirectory);
-  assert(record?.modelProcess, "Loaded model must publish its native process identity");
-  native = record.modelProcess;
+  assert(record, "Daemon runtime record must exist while model is loaded");
+  const child = await findChildProcessIdentity(record.pid);
+  assert(child, "Loaded model must have a running native child process");
+  native = child;
   return native;
 }
 async function verifyResidentReuse(client: BackendClient) {

@@ -66,7 +66,7 @@ const indexOperationResultSchema: JsonSchema = {
       required: ["operationId", "state"],
       properties: {
         operationId: { type: "string" },
-        state: { enum: ["waiting-for-source", "queued", "building"] },
+        state: { enum: ["queued", "building"] },
         indexedPracticeCount: { type: "integer" },
         totalPracticeCount: { type: "integer" },
       },
@@ -109,11 +109,7 @@ function toOperation(value: IndexOperation): JsonValue {
       preparationId: value.preparationId,
     };
   }
-  if (
-    value.state === "waiting-for-source" ||
-    value.state === "queued" ||
-    value.state === "building"
-  ) {
+  if (value.state === "queued" || value.state === "building") {
     return {
       operationId: value.operationId,
       state: value.state,

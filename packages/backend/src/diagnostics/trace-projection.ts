@@ -32,8 +32,6 @@ export interface TraceDiagnosticProjection {
 export interface ReadTraceDiagnosticFactsOptions {
   /** Test-only managed log root override; production uses `~/.lorelum/logs`. */
   readonly logDirectory?: string;
-  /** @deprecated Test compatibility alias for the managed log root. */
-  readonly runtimeDirectory?: string;
 }
 
 function text(context: LogContext | undefined, key: string): string | undefined {
@@ -89,7 +87,7 @@ export async function readTraceDiagnosticFacts(
   options: ReadTraceDiagnosticFactsOptions = {},
 ): Promise<TraceDiagnosticProjection> {
   const collection = await collectTraceLogs({
-    rootDirectory: options.logDirectory ?? options.runtimeDirectory ?? defaultLogDirectory(),
+    rootDirectory: options.logDirectory ?? defaultLogDirectory(),
     traceId,
     limit: 1_000,
   });

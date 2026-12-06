@@ -1,17 +1,14 @@
-import { BACKEND_ROUTES } from "../../protocol/constants";
 import { Elysia } from "elysia";
-import {
-  identityQuerySchema,
-  identitySchema,
-  statusSchema,
-  stopRequestSchema,
-  stopResponseSchema,
-} from "./model";
+import { BACKEND_ROUTES } from "../../protocol/constants";
+import { identityQuerySchema, stopRequestSchema } from "./model";
 import type { BackendService } from "./service";
 
 export function backendController(service: BackendService) {
-  const controls = new Elysia({ normalize: false })
-    .get(BACKEND_ROUTES.status, () => service.status(), { response: { 200: statusSchema } })
+  return new Elysia({ normalize: false })
+    .get(BACKEND_ROUTES.identity, ({ query }) => service.identify(query.nonce), {
+      query: identityQuerySchema,
+    })
+    .get(BACKEND_ROUTES.status, () => service.status())
     .post(
       BACKEND_ROUTES.stop,
       async ({ body }) => {
@@ -26,19 +23,6 @@ export function backendController(service: BackendService) {
         }, 0);
         return result.status;
       },
-      {
-        body: stopRequestSchema,
-        response: { 200: stopResponseSchema },
-      },
+      { body: stopRequestSchema },
     );
-
-  return new Elysia({ normalize: false })
-    .get(
-      BACKEND_ROUTES.identity,
-      ({ query }) => {
-        return service.identify(query.nonce);
-      },
-      { query: identityQuerySchema, response: { 200: identitySchema } },
-    )
-    .use(controls);
 }

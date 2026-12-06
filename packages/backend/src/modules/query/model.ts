@@ -50,6 +50,18 @@ export const queryRequestSchema = z
   );
 export type BackendQueryRequest = z.infer<typeof queryRequestSchema>;
 
+const queryContextSummarySchema = z.strictObject({
+  state: z.enum(["ready", "degraded"]),
+  warnings: z.array(
+    z.strictObject({
+      code: z.enum(["config.invalid", "pack.invalid", "practice.invalid", "source.unsafe"]),
+      layerDepth: z.int().nonnegative(),
+      packName: z.string().optional(),
+      practiceId: z.string().optional(),
+    }),
+  ),
+});
+
 export const queryHitSchema = z.strictObject({
   practiceId: z.string(),
   title: z.string(),
@@ -74,19 +86,7 @@ export const semanticQueryResultSchema = z.strictObject({
   indexedPracticeCount: z.int().nonnegative().optional(),
   totalPracticeCount: z.int().nonnegative().optional(),
   operationId: z.string().uuid().optional(),
-  context: z
-    .strictObject({
-      state: z.enum(["ready", "degraded"]),
-      warnings: z.array(
-        z.strictObject({
-          code: z.enum(["config.invalid", "pack.invalid", "practice.invalid", "source.unsafe"]),
-          layerDepth: z.int().nonnegative(),
-          packName: z.string().optional(),
-          practiceId: z.string().optional(),
-        }),
-      ),
-    })
-    .optional(),
+  context: queryContextSummarySchema.optional(),
   results: z.array(queryHitSchema),
 });
 export const semanticIndexingResultSchema = z.strictObject({
@@ -94,36 +94,12 @@ export const semanticIndexingResultSchema = z.strictObject({
   operationId: z.string().uuid(),
   indexedPracticeCount: z.int().nonnegative(),
   totalPracticeCount: z.int().nonnegative(),
-  context: z
-    .strictObject({
-      state: z.enum(["ready", "degraded"]),
-      warnings: z.array(
-        z.strictObject({
-          code: z.enum(["config.invalid", "pack.invalid", "practice.invalid", "source.unsafe"]),
-          layerDepth: z.int().nonnegative(),
-          packName: z.string().optional(),
-          practiceId: z.string().optional(),
-        }),
-      ),
-    })
-    .optional(),
+  context: queryContextSummarySchema.optional(),
 });
 export const semanticPreparingResultSchema = z.strictObject({
   state: z.literal("preparing"),
   preparationId: z.string().uuid(),
-  context: z
-    .strictObject({
-      state: z.enum(["ready", "degraded"]),
-      warnings: z.array(
-        z.strictObject({
-          code: z.enum(["config.invalid", "pack.invalid", "practice.invalid", "source.unsafe"]),
-          layerDepth: z.int().nonnegative(),
-          packName: z.string().optional(),
-          practiceId: z.string().optional(),
-        }),
-      ),
-    })
-    .optional(),
+  context: queryContextSummarySchema.optional(),
 });
 export const queryResultSchema = z.union([
   keywordQueryResultSchema,

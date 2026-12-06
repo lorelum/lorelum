@@ -227,3 +227,24 @@ test("index build forwards a Store-only cache root to the Backend operation", as
   await createIndexRuntimeClient(coordinator).build(root, { cacheRoot: "/tmp/query-cache" });
   expect(received).toMatchObject({ cacheRoot: "/tmp/query-cache" });
 });
+
+test("index build preserves default progress callback when per-call options are supplied", async () => {
+  const progress: string[] = [];
+  const connected = client({
+    buildIndex: async () => ({
+      operationId: "0f8fad5b-d9cb-469f-a165-70867728950e",
+      state: "ready",
+      index: { state: "ready", profileId: "a".repeat(64), vectorCount: 1 },
+    }),
+  });
+  const coordinator = createBackendRuntimeCoordinator({
+    connect: async () => connected,
+    start: async () => {
+      throw new Error("must not start");
+    },
+  });
+  await createIndexRuntimeClient(coordinator, {
+    onProgress: (event) => progress.push(event),
+  }).build(root, { cacheRoot: "/tmp/query-cache" });
+  expect(progress).toContain("index: building");
+});

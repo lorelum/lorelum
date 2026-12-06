@@ -82,7 +82,6 @@ export const indexMutationSchema = z
     "projectContext carries its cacheRoot",
   );
 export const indexOperationStateSchema = z.enum([
-  "waiting-for-source",
   "queued",
   "building",
   "preparing",
@@ -98,11 +97,6 @@ export const indexOperationErrorCodes = [
 export type IndexOperationErrorCode = (typeof indexOperationErrorCodes)[number];
 const indexOperationIdSchema = z.string().uuid();
 export const indexOperationSchema = z.discriminatedUnion("state", [
-  z.strictObject({
-    operationId: indexOperationIdSchema,
-    state: z.literal("waiting-for-source"),
-    ...indexProgressSchema,
-  }),
   z.strictObject({
     operationId: indexOperationIdSchema,
     state: z.literal("queued"),

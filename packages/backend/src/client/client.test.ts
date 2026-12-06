@@ -760,7 +760,7 @@ describe("createBackendClient", () => {
     const phases: string[] = [];
     const resource = {
       kind: "native",
-      file: "native/darwin-arm64/llama-server",
+      file: "native/darwin-arm64/lore-model",
       check: "missing",
     } as const;
     const embedding = createEmbeddingService({

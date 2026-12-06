@@ -4,7 +4,11 @@ import type { StorageRoot } from "@lorelum/engine";
 import type { BackendClient, BackendIndexRequestOptions } from "../client/client";
 import type { IndexOperation } from "../modules/index/model";
 import { BackendError } from "../protocol/errors";
-import type { BackendRuntimeCoordinator, RuntimeWaitOptions } from "./coordinator";
+import {
+  abortableSleep,
+  type BackendRuntimeCoordinator,
+  type RuntimeWaitOptions,
+} from "./coordinator";
 
 const OBSERVATION_MS = 1_000;
 
@@ -23,27 +27,6 @@ export function createIndexRuntimeClient(
   coordinator: BackendRuntimeCoordinator,
   defaults: RuntimeWaitOptions = {},
 ): IndexRuntimeClient {
-  async function pause(options: RuntimeWaitOptions, deadline: number): Promise<void> {
-    const remaining = deadline - Date.now();
-    if (remaining < 1) return;
-    options.signal?.throwIfAborted();
-    await new Promise<void>((resolve, reject) => {
-      const timer = setTimeout(
-        () => {
-          options.signal?.removeEventListener("abort", abort);
-          resolve();
-        },
-        Math.min(100, remaining),
-      );
-      const abort = () => {
-        clearTimeout(timer);
-        reject(options.signal?.reason);
-      };
-      options.signal?.addEventListener("abort", abort, { once: true });
-      if (options.signal?.aborted) abort();
-    });
-  }
-
   async function observe(
     client: BackendClient,
     initial: IndexOperation,
@@ -53,7 +36,6 @@ export function createIndexRuntimeClient(
     let current = initial;
     options.onProgress?.("index: building");
     while (
-      current.state === "waiting-for-source" ||
       current.state === "queued" ||
       current.state === "building" ||
       current.state === "preparing"
@@ -77,7 +59,7 @@ export function createIndexRuntimeClient(
         if (phase === "downloading" || phase === "verifying" || phase === "starting")
           options.onProgress?.(`model: ${phase}`);
       }
-      await pause(options, deadline);
+      await abortableSleep(Math.min(100, deadline - Date.now()), options.signal);
       if (Date.now() >= deadline) return current;
       try {
         current = await client.indexOperation(current.operationId, {
@@ -98,30 +80,19 @@ export function createIndexRuntimeClient(
     root: StorageRoot,
     options: IndexRuntimeRequestOptions,
   ): Promise<IndexOperation> {
-    const client = await coordinator.connect(options);
-    const requestOptions: BackendIndexRequestOptions = {
-      signal: options.signal,
-      deadline: options.deadline,
-      ...(options.retrievalMethod === undefined
-        ? {}
-        : { retrievalMethod: options.retrievalMethod }),
-      ...(options.projectContext === undefined
-        ? options.cacheRoot === undefined
-          ? {}
-          : { cacheRoot: options.cacheRoot }
-        : { projectContext: options.projectContext }),
-    };
+    const merged: IndexRuntimeRequestOptions = { ...defaults, ...options };
+    const client = await coordinator.connect(merged);
     const initial =
       kind === "build"
-        ? await client.buildIndex(root, requestOptions)
-        : await client.rebuildIndex(root, requestOptions);
-    return observe(client, initial, options);
+        ? await client.buildIndex(root, merged)
+        : await client.rebuildIndex(root, merged);
+    return observe(client, initial, merged);
   }
 
-  return Object.freeze({
-    build: (root: StorageRoot, options: IndexRuntimeRequestOptions = defaults) =>
+  return {
+    build: (root: StorageRoot, options: IndexRuntimeRequestOptions = {}) =>
       run("build", root, options),
-    rebuild: (root: StorageRoot, options: IndexRuntimeRequestOptions = defaults) =>
+    rebuild: (root: StorageRoot, options: IndexRuntimeRequestOptions = {}) =>
       run("rebuild", root, options),
-  });
+  };
 }

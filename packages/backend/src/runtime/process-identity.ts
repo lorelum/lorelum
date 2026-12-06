@@ -1,11 +1,59 @@
-import { platformEnvironment } from "../config/launch";
 import { execFile } from "node:child_process";
+import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
+import { platformEnvironment } from "../config/launch";
 import { BackendError } from "../protocol/errors";
+
 const execute = promisify(execFile);
+
 export interface ProcessIdentity {
   readonly pid: number;
   readonly startedAt: string;
+}
+
+function isMissingProcessError(error: unknown): boolean {
+  if (error === null || typeof error !== "object" || !("code" in error)) return false;
+  return error.code === "ESRCH" || error.code === "ENOENT";
+}
+
+let linuxBootIdPromise: Promise<string> | undefined;
+
+function getLinuxBootId(): Promise<string> {
+  linuxBootIdPromise ??= readFile("/proc/sys/kernel/random/boot_id", "utf8")
+    .then((value) => value.trim())
+    .catch(() => "unknown");
+  return linuxBootIdPromise;
+}
+
+async function linuxProcessIdentity(pid: number): Promise<ProcessIdentity | undefined> {
+  try {
+    const [stat, bootId] = await Promise.all([
+      readFile(`/proc/${pid}/stat`, "utf8"),
+      getLinuxBootId(),
+    ]);
+    // Field 2 (comm) is enclosed in parentheses and may contain spaces or ')';
+    // parse after the last ')' so fields[0] is state (field 3) and fields[19] is starttime (field 22).
+    const closeParen = stat.lastIndexOf(")");
+    if (closeParen === -1) {
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(`Malformed /proc/${pid}/stat output`),
+      });
+    }
+    const fields = stat.slice(closeParen + 2).split(" ");
+    const state = fields[0];
+    const startTicks = fields[19];
+    if (!state || !startTicks || !/^\d+$/.test(startTicks)) {
+      throw new BackendError("backend.state-invalid", {
+        cause: new Error(`Unexpected /proc/${pid}/stat fields for PID ${pid}`),
+      });
+    }
+    if (state === "Z" || state === "X") return undefined;
+    return { pid, startedAt: `proc:${bootId}:${startTicks}` };
+  } catch (error) {
+    if (isMissingProcessError(error)) return undefined;
+    if (error instanceof BackendError) throw error;
+    throw new BackendError("backend.state-invalid", { cause: error });
+  }
 }
 
 export async function processIdentity(pid: number): Promise<ProcessIdentity | undefined> {
@@ -15,11 +63,13 @@ export async function processIdentity(pid: number): Promise<ProcessIdentity | un
     const startedAt = windowsProcessStartTime(pid);
     return startedAt === undefined ? undefined : { pid, startedAt };
   }
+  if (process.platform === "linux") {
+    return linuxProcessIdentity(pid);
+  }
   try {
     process.kill(pid, 0);
   } catch (error) {
-    if (error !== null && typeof error === "object" && "code" in error && error.code === "ESRCH")
-      return undefined;
+    if (isMissingProcessError(error)) return undefined;
     throw new BackendError("backend.state-invalid", { cause: error });
   }
   try {
@@ -44,49 +94,13 @@ export async function processIdentity(pid: number): Promise<ProcessIdentity | un
     try {
       process.kill(pid, 0);
     } catch (probe) {
-      if (probe !== null && typeof probe === "object" && "code" in probe && probe.code === "ESRCH")
-        return undefined;
+      if (isMissingProcessError(probe)) return undefined;
     }
     throw new BackendError("backend.state-invalid", { cause: error });
   }
 }
+
 export async function isSameProcess(expected: ProcessIdentity): Promise<boolean> {
   const actual = await processIdentity(expected.pid);
   return actual !== undefined && actual.startedAt === expected.startedAt;
-}
-
-/** A recorded native child is recoverable only while it remains owned by the verified daemon. */
-export async function isDirectChildProcess(
-  child: ProcessIdentity,
-  parent: ProcessIdentity,
-): Promise<boolean> {
-  if (!(await isSameProcess(child)) || !(await isSameProcess(parent))) return false;
-  const parentPid = await processParentPid(child.pid);
-  return parentPid === parent.pid && (await isSameProcess(child)) && (await isSameProcess(parent));
-}
-
-async function processParentPid(pid: number): Promise<number | undefined> {
-  if (process.platform === "win32") {
-    // Loaded lazily so POSIX hosts never resolve kernel32 or ntdll.
-    const { windowsProcessParentPid } = await import("./windows-process");
-    return windowsProcessParentPid(pid);
-  }
-  try {
-    const { stdout } = await execute("ps", ["-o", "ppid=", "-p", String(pid)], {
-      timeout: 2_000,
-      env: { ...platformEnvironment(), LC_ALL: "C" },
-    });
-    const parentPid = Number(stdout.trim());
-    if (!Number.isSafeInteger(parentPid) || parentPid < 1) {
-      throw new BackendError("backend.state-invalid", {
-        cause: new Error(
-          `ps returned invalid parent PID for PID ${pid}: ${JSON.stringify(stdout.trim())}`,
-        ),
-      });
-    }
-    return parentPid;
-  } catch (error) {
-    if ((await processIdentity(pid)) === undefined) return undefined;
-    throw new BackendError("backend.state-invalid", { cause: error });
-  }
 }

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { noopEmitter, withDiagnosticLevel, type LogEmitter } from "@lorelum/log";
 
 import {
@@ -10,7 +10,12 @@ import {
   InvalidProjectRootError,
   ContentAddressedSemanticProgressService,
   contentSemanticArtifactId,
+  defaultQueryArtifactCacheRoot,
   resolveProjectContext,
+  SemanticIndexError,
+  SemanticIndexIncompatibleError,
+  SemanticIndexNotReadyError,
+  SemanticIndexQueryError,
   type ContentAddressedCorpus,
   type EmbeddingPort,
   type EncodingContract,
@@ -26,15 +31,15 @@ import {
 
 import { waitForCompletionOrDeadline } from "../../lifecycle/deadline";
 import { BackendError } from "../../protocol/errors";
+import { resolveRequestedRetrievalMethod } from "../../protocol/retrieval-method";
 import { EmbeddingError, embeddingErrorCodes } from "../embedding/errors";
 import type { PreparationDiagnosticContext } from "../embedding/service";
 import type { ModelPreparation, ModelStatus } from "../embedding/dto";
 import type { IndexOperation, IndexOperationErrorCode, IndexStatus } from "../index/model";
 import type { QueryRanking } from "./model";
-import {
-  SemanticOperationJournal,
-  type SemanticOperationRecord,
-} from "./project-operation-journal";
+
+const MAX_IN_MEMORY_OPERATIONS = 128;
+const MAX_CACHED_STORE_SNAPSHOTS = 8;
 
 export interface StoreTargetRequest {
   readonly kind: "store";
@@ -51,6 +56,38 @@ export interface ProjectContextTargetRequest {
   readonly projectRoot?: string;
 }
 export type ContentAddressedTargetRequest = StoreTargetRequest | ProjectContextTargetRequest;
+
+export function resolveSemanticTargetRequest(input: {
+  readonly retrievalMethod?: unknown;
+  readonly projectContext?:
+    | {
+        readonly projectRoot?: string | undefined;
+        readonly startDirectory?: string | undefined;
+        readonly cacheRoot: string;
+      }
+    | undefined;
+  readonly cacheRoot?: string | undefined;
+}): ContentAddressedTargetRequest {
+  const retrievalMethod = resolveRequestedRetrievalMethod(input.retrievalMethod);
+  if (input.projectContext !== undefined) {
+    return {
+      kind: "project",
+      retrievalMethod,
+      cacheRoot: input.projectContext.cacheRoot,
+      ...(input.projectContext.projectRoot === undefined
+        ? {}
+        : { projectRoot: input.projectContext.projectRoot }),
+      ...(input.projectContext.startDirectory === undefined
+        ? {}
+        : { startDirectory: input.projectContext.startDirectory }),
+    };
+  }
+  return {
+    kind: "store",
+    retrievalMethod,
+    cacheRoot: input.cacheRoot ?? defaultQueryArtifactCacheRoot(),
+  };
+}
 
 export interface QueryContextSummary {
   readonly state: "ready" | "degraded";
@@ -144,37 +181,52 @@ interface SemanticOperation {
   readonly task: Promise<void>;
   readonly attachPreparationDiagnostics: (context?: PreparationDiagnosticContext) => void;
 }
+interface OperationStateRecord {
+  readonly operationId: string;
+  readonly key: string;
+  readonly targetSlotId: string;
+  readonly profileId: string;
+  state: "queued" | "preparing" | "building" | "superseded" | "ready" | "failed";
+  preparationId?: string;
+  error?: IndexOperationErrorCode;
+  indexedPracticeCount: number;
+  totalPracticeCount: number;
+}
+interface CachedStoreSnapshot {
+  readonly rootBinding: string;
+  readonly effectiveRevision: number;
+  readonly manifestDigest: string;
+  readonly corpus: ContentAddressedCorpus;
+}
 
-/** Shared persistent target queue for Store-only and ProjectContext corpora. */
+/** Shared daemon-owned target queue for Store-only and ProjectContext corpora. */
 export class ContentAddressedSemanticRuntime implements ContentAddressedSemanticRuntimePort {
   private readonly operations = new Map<string, SemanticOperation>();
   private readonly starting = new Map<string, Promise<SemanticOperation>>();
   private readonly desiredTargetBySlot = new Map<string, string>();
+  private readonly recordsById = new Map<string, OperationStateRecord>();
+  private readonly latestRecordByKey = new Map<string, OperationStateRecord>();
+  private readonly storeSnapshotCache = new Map<string, CachedStoreSnapshot>();
   private queue: Promise<void> = Promise.resolve();
-  private readonly recovered: Promise<readonly SemanticOperationRecord[]>;
 
   constructor(
     private readonly store: Pick<
       LocalStore,
       "readEffectivePracticeSnapshot" | "readSnapshotIdentity"
-    > &
-      Partial<Pick<LocalStore, "readEffectivePracticeChanges">>,
+    >,
     private readonly encoding: EncodingContract,
     private readonly documentEmbedding: EmbeddingPort,
     private readonly queryEmbedding: EmbeddingPort,
     private readonly modelPreparation: ContentAddressedSemanticModelPreparation,
-    private readonly journal?: SemanticOperationJournal,
     private readonly onIndexActivityChange?: (active: boolean) => Promise<void>,
     private readonly diagnostics: LogEmitter = noopEmitter,
-  ) {
-    this.recovered = journal?.recover() ?? Promise.resolve([]);
-  }
+  ) {}
 
   private static hash(parts: readonly string[]): string {
-    const hasher = createHash("sha256");
+    const hasher = new Bun.CryptoHasher("sha256");
     for (const part of parts) {
-      hasher.update(part, "utf8");
-      hasher.update("\0", "utf8");
+      hasher.update(part);
+      hasher.update("\0");
     }
     return hasher.digest("hex");
   }
@@ -199,39 +251,27 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     return `${target.cacheScopeId}:${target.artifactId}`;
   }
 
-  private async record(
-    target: SemanticTarget,
-    operationId: string,
-    state: SemanticOperationRecord["state"],
-    input: {
-      readonly indexedPracticeCount: number;
-      readonly totalPracticeCount: number;
-      readonly attempts: number;
-      readonly createdAt: string;
-      readonly preparationId?: string;
-      readonly error?: IndexOperationErrorCode;
-    },
-  ): Promise<SemanticOperationRecord> {
-    const record: SemanticOperationRecord = Object.freeze({
-      operationId,
-      targetKind: target.kind,
-      sourceId: target.sourceId,
-      targetSlotId: target.targetSlotId,
-      cacheScopeId: target.cacheScopeId,
-      artifactId: target.artifactId,
-      corpusDigest: target.corpus.indexCorpusDigest,
-      profileId: target.execution.profile.profileId,
-      state,
-      ...(input.preparationId === undefined ? {} : { preparationId: input.preparationId }),
-      ...(state !== "failed" ? {} : { error: input.error ?? "backend.failed" }),
-      indexedPracticeCount: input.indexedPracticeCount,
-      totalPracticeCount: input.totalPracticeCount,
-      attempts: input.attempts,
-      createdAt: input.createdAt,
-      updatedAt: new Date().toISOString(),
-    });
-    await this.journal?.upsert(record);
-    return record;
+  private saveRecord(record: OperationStateRecord): void {
+    // Refresh insertion order for bounded LRU eviction.
+    this.recordsById.delete(record.operationId);
+    this.recordsById.set(record.operationId, record);
+    this.latestRecordByKey.set(record.key, record);
+    if (this.recordsById.size > MAX_IN_MEMORY_OPERATIONS) {
+      for (const [id, candidate] of this.recordsById) {
+        if (
+          id === record.operationId ||
+          isPending(candidate.state) ||
+          this.operations.get(candidate.key)?.operationId === id
+        ) {
+          continue;
+        }
+        this.recordsById.delete(id);
+        if (this.latestRecordByKey.get(candidate.key)?.operationId === id) {
+          this.latestRecordByKey.delete(candidate.key);
+        }
+        if (this.recordsById.size <= MAX_IN_MEMORY_OPERATIONS) break;
+      }
+    }
   }
 
   private async projectTarget(
@@ -264,7 +304,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       execution,
     );
     const artifactId = contentSemanticArtifactId(corpus, execution.profile.profileId);
-    return Object.freeze({
+    return {
       kind: "project",
       sourceId: snapshot.projectRootId,
       targetSlotId,
@@ -273,17 +313,15 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       corpus,
       cacheRoot: request.cacheRoot,
       execution,
-      context: Object.freeze({
+      context: {
         state: snapshot.state,
-        warnings: snapshot.warnings.map((warning) =>
-          Object.freeze({
-            code: warning.code,
-            layerDepth: warning.layerDepth,
-            ...(warning.packName === undefined ? {} : { packName: warning.packName }),
-            ...(warning.practiceId === undefined ? {} : { practiceId: warning.practiceId }),
-          }),
-        ),
-      }),
+        warnings: snapshot.warnings.map((warning) => ({
+          code: warning.code,
+          layerDepth: warning.layerDepth,
+          ...(warning.packName === undefined ? {} : { packName: warning.packName }),
+          ...(warning.practiceId === undefined ? {} : { practiceId: warning.practiceId }),
+        })),
+      },
       isCurrent: async () => {
         const current = await resolveProjectContext({
           store: this.store,
@@ -299,18 +337,41 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
           current.indexCorpusDigest === corpus.indexCorpusDigest
         );
       },
-    });
+    };
   }
 
   private async storeTarget(
     root: StorageRoot,
     request: StoreTargetRequest,
   ): Promise<SemanticTarget> {
-    const snapshot = await this.store.readEffectivePracticeSnapshot(root);
-    const corpus: ContentAddressedCorpus = Object.freeze({
-      practices: snapshot.practices,
-      indexCorpusDigest: indexCorpusDigest(snapshot.practices),
-    });
+    const identity = await this.store.readSnapshotIdentity(root);
+    let cached = this.storeSnapshotCache.get(root.rootPath);
+    let snapshotIdentity = identity;
+    if (
+      cached === undefined ||
+      cached.rootBinding !== identity.rootBinding ||
+      cached.effectiveRevision !== identity.effectiveRevision ||
+      cached.manifestDigest !== identity.manifestDigest
+    ) {
+      const snapshot = await this.store.readEffectivePracticeSnapshot(root);
+      snapshotIdentity = snapshot.identity;
+      cached = {
+        rootBinding: snapshot.identity.rootBinding,
+        effectiveRevision: snapshot.identity.effectiveRevision,
+        manifestDigest: snapshot.identity.manifestDigest,
+        corpus: {
+          practices: snapshot.practices,
+          indexCorpusDigest: indexCorpusDigest(snapshot.practices),
+        },
+      };
+      this.storeSnapshotCache.delete(root.rootPath);
+      this.storeSnapshotCache.set(root.rootPath, cached);
+      if (this.storeSnapshotCache.size > MAX_CACHED_STORE_SNAPSHOTS) {
+        const oldest = this.storeSnapshotCache.keys().next().value;
+        if (oldest !== undefined) this.storeSnapshotCache.delete(oldest);
+      }
+    }
+    const { corpus } = cached;
     const cacheScopeId = this.cacheScopeId(request.cacheRoot);
     const sourceId = ContentAddressedSemanticRuntime.hash([
       "semantic-store-source/v1",
@@ -319,7 +380,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     const execution = this.executionFor(request);
     const targetSlotId = this.targetSlotId("store", sourceId, cacheScopeId, execution);
     const artifactId = contentSemanticArtifactId(corpus, execution.profile.profileId);
-    return Object.freeze({
+    return {
       kind: "store",
       sourceId,
       targetSlotId,
@@ -328,15 +389,16 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       corpus,
       cacheRoot: request.cacheRoot,
       execution,
-      sourceRevision: snapshot.identity.effectiveRevision,
+      sourceRevision: snapshotIdentity.effectiveRevision,
       isCurrent: async () => {
         const current = await this.store.readSnapshotIdentity(root);
         return (
-          current.rootBinding === snapshot.identity.rootBinding &&
-          current.effectiveRevision === snapshot.identity.effectiveRevision
+          current.rootBinding === snapshotIdentity.rootBinding &&
+          current.effectiveRevision === snapshotIdentity.effectiveRevision &&
+          current.manifestDigest === snapshotIdentity.manifestDigest
         );
       },
-    });
+    };
   }
 
   private executionFor(request: ContentAddressedTargetRequest): VectorExecution {
@@ -370,34 +432,33 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
   private async indexStatusForTarget(target: SemanticTarget): Promise<IndexStatus> {
     const status = await this.progress(target).status();
     const live = this.operations.get(this.operationKey(target));
-    const recorded = await this.journal?.findByTarget(target.artifactId, target.cacheScopeId);
-    const operationId =
-      live?.operationId ??
-      (recorded !== undefined && isPending(recorded.state) ? recorded.operationId : undefined);
-    if ((status.state === "indexing" || status.state === "missing") && operationId !== undefined) {
-      return Object.freeze({
+    if ((status.state === "indexing" || status.state === "missing") && live !== undefined) {
+      const record = this.recordsById.get(live.operationId);
+      return {
         state: "indexing",
         profileId: target.execution.profile.profileId,
-        operationId,
+        operationId: live.operationId,
         indexedPracticeCount:
           status.state === "indexing"
             ? status.indexedPracticeCount
-            : (recorded?.indexedPracticeCount ?? 0),
+            : (record?.indexedPracticeCount ?? 0),
         totalPracticeCount:
           status.state === "indexing"
             ? status.totalPracticeCount
-            : (recorded?.totalPracticeCount ?? target.corpus.practices.length),
-      });
+            : (record?.totalPracticeCount ?? target.corpus.practices.length),
+      };
     }
-    if (status.state === "missing")
-      return Object.freeze({ state: "missing", profileId: target.execution.profile.profileId });
-    if (status.state === "indexing")
-      return Object.freeze({ state: "stale", profileId: target.execution.profile.profileId });
-    return Object.freeze({
+    if (status.state === "missing") {
+      return { state: "missing", profileId: target.execution.profile.profileId };
+    }
+    if (status.state === "indexing") {
+      return { state: "stale", profileId: target.execution.profile.profileId };
+    }
+    return {
       state: status.state,
       profileId: target.execution.profile.profileId,
       ...(status.state === "ready" ? { vectorCount: status.indexedPracticeCount } : {}),
-    });
+    };
   }
 
   private async start(
@@ -433,18 +494,12 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     key: string,
     diagnosticContext?: PreparationDiagnosticContext,
   ): Promise<SemanticOperation> {
-    await this.recovered;
     const active = this.operations.get(key);
     if (active !== undefined) {
       active.attachPreparationDiagnostics(diagnosticContext);
       return active;
     }
-    const previous = await this.journal?.latestForSlot(target.targetSlotId);
-    const recovered = await this.journal?.findByTarget(target.artifactId, target.cacheScopeId);
-    const reuse = force !== true && recovered !== undefined && isPending(recovered.state);
-    const operationId = reuse ? recovered.operationId : randomUUID();
-    const createdAt = reuse ? recovered.createdAt : new Date().toISOString();
-    const attempts = reuse ? recovered.attempts : 0;
+    const operationId = randomUUID();
     let preparationId: string | undefined;
     const preparationObservers: PreparationDiagnosticContext[] = [];
     const recordPreparationAcceptance = (context: PreparationDiagnosticContext) => {
@@ -466,22 +521,29 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       else recordPreparationAcceptance(context);
     };
     attachPreparationDiagnostics(diagnosticContext);
-    if (
-      previous !== undefined &&
-      previous.operationId !== operationId &&
-      isPending(previous.state)
-    ) {
-      await this.journal?.upsert(
-        Object.freeze({ ...previous, state: "superseded", updatedAt: new Date().toISOString() }),
-      );
+
+    for (const existing of this.recordsById.values()) {
+      if (
+        existing.targetSlotId === target.targetSlotId &&
+        existing.operationId !== operationId &&
+        isPending(existing.state)
+      ) {
+        existing.state = "superseded";
+      }
     }
+
     await this.onIndexActivityChange?.(true);
-    await this.record(target, operationId, "queued", {
-      indexedPracticeCount: recovered?.indexedPracticeCount ?? 0,
+    const record: OperationStateRecord = {
+      operationId,
+      key,
+      targetSlotId: target.targetSlotId,
+      profileId: target.execution.profile.profileId,
+      state: "queued",
+      indexedPracticeCount: 0,
       totalPracticeCount: target.corpus.practices.length,
-      attempts,
-      createdAt,
-    });
+    };
+    this.saveRecord(record);
+
     this.diagnostics.emit({
       time: new Date().toISOString(),
       level: "info",
@@ -501,12 +563,9 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
         this.documentEmbedding,
         desired,
         async (status) => {
-          await this.record(target, operationId, "building", {
-            indexedPracticeCount: status.indexedPracticeCount,
-            totalPracticeCount: status.totalPracticeCount,
-            attempts: attempts + 1,
-            createdAt,
-          });
+          record.state = "building";
+          record.indexedPracticeCount = status.indexedPracticeCount;
+          record.totalPracticeCount = status.totalPracticeCount;
         },
         this.queryEmbedding,
         {
@@ -516,12 +575,8 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       );
       const build = () => tracked.build({ force });
       try {
-        await this.record(target, operationId, "building", {
-          indexedPracticeCount: (await tracked.status()).indexedPracticeCount,
-          totalPracticeCount: target.corpus.practices.length,
-          attempts: attempts + 1,
-          createdAt,
-        });
+        record.state = "building";
+        record.indexedPracticeCount = (await tracked.status()).indexedPracticeCount;
         const result = await build();
         return !desired() || result.state !== "ready" ? "superseded" : "ready";
       } catch (error) {
@@ -531,13 +586,9 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
         preparationId = preparation.preparationId;
         for (const context of preparationObservers) recordPreparationAcceptance(context);
         preparationObservers.length = 0;
-        await this.record(target, operationId, "preparing", {
-          preparationId: preparation.preparationId,
-          indexedPracticeCount: (await tracked.status()).indexedPracticeCount,
-          totalPracticeCount: target.corpus.practices.length,
-          attempts: attempts + 1,
-          createdAt,
-        });
+        record.state = "preparing";
+        record.preparationId = preparation.preparationId;
+        record.indexedPracticeCount = (await tracked.status()).indexedPracticeCount;
         await this.modelPreparation.waitModelPreparation(preparation.preparationId);
         const result = await build();
         return !desired() || result.state !== "ready" ? "superseded" : "ready";
@@ -548,12 +599,9 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       .then(run)
       .then(async (outcome) => {
         const status = await progress.status();
-        await this.record(target, operationId, outcome === "ready" ? "ready" : "superseded", {
-          indexedPracticeCount: status.indexedPracticeCount,
-          totalPracticeCount: target.corpus.practices.length,
-          attempts: attempts + 1,
-          createdAt,
-        });
+        record.state = outcome === "ready" ? "ready" : "superseded";
+        record.indexedPracticeCount = status.indexedPracticeCount;
+        record.totalPracticeCount = target.corpus.practices.length;
         this.diagnostics.emit({
           time: new Date().toISOString(),
           level: "info",
@@ -567,13 +615,10 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       .catch(async (error: unknown) => {
         const status = await progress.status().catch(() => ({ indexedPracticeCount: 0 }));
         const failureCode = publicFailureCode(error);
-        await this.record(target, operationId, "failed", {
-          error: failureCode,
-          indexedPracticeCount: status.indexedPracticeCount,
-          totalPracticeCount: target.corpus.practices.length,
-          attempts: attempts + 1,
-          createdAt,
-        });
+        record.state = "failed";
+        record.error = failureCode;
+        record.indexedPracticeCount = status.indexedPracticeCount;
+        record.totalPracticeCount = target.corpus.practices.length;
         this.diagnostics.emit({
           time: new Date().toISOString(),
           level: "error",
@@ -587,13 +632,13 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
         throw error;
       });
     this.queue = task.catch(() => undefined);
-    const operation = Object.freeze({
+    const operation: SemanticOperation = {
       operationId,
       key,
       target,
       task,
       attachPreparationDiagnostics,
-    });
+    };
     this.operations.set(key, operation);
     void task
       .finally(async () => {
@@ -625,15 +670,43 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
         target.targetSlotId,
       );
       const result = await services.query.query(services.root, query);
-      return Object.freeze({
+      return {
         ...result,
         ranking: policy.ranking,
         ...(target.corpus.practices.length === 0 ? { emptyReason: "corpus-empty" as const } : {}),
-      });
+      };
     };
-    if ((await progress.status()).state === "ready")
-      return this.withContext(target, await complete());
-    const previousFailure = await this.unrecoveredEmbeddingFailure(target);
+
+    // Fast path: attempt the ready artifact directly to avoid opening active.sqlite twice on warm queries.
+    try {
+      const readyResult = await complete();
+      // Guard against a tampered 0-row active.sqlite masquerading as complete for a non-empty corpus.
+      if (
+        target.corpus.practices.length === 0 ||
+        readyResult.results.length > 0 ||
+        (await progress.status()).state === "ready"
+      ) {
+        return this.withContext(target, readyResult);
+      }
+    } catch (error) {
+      if (
+        !(error instanceof SemanticIndexNotReadyError) &&
+        !(error instanceof SemanticIndexIncompatibleError) &&
+        !(error instanceof SemanticIndexQueryError) &&
+        !(error instanceof SemanticIndexError)
+      ) {
+        throw error;
+      }
+      // If active.sqlite is actually ready (e.g., query-time error on a valid artifact), surface the error.
+      if (
+        (error instanceof SemanticIndexQueryError || error instanceof SemanticIndexError) &&
+        (await progress.status()).state === "ready"
+      ) {
+        throw error;
+      }
+    }
+
+    const previousFailure = this.unrecoveredEmbeddingFailure(target);
     if (previousFailure !== undefined) throwIndexOperationFailure(previousFailure);
     const operation = await this.start(target, false, diagnosticContext);
     if (policy.maxWaitMs > 0) {
@@ -660,7 +733,9 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       });
     };
     const available = await progress.status();
-    if (available.state === "ready") return this.withContext(target, await complete());
+    if (available.state === "ready") {
+      return this.withContext(target, await complete());
+    }
     // Do not spend the single local model slot on a query embedding when the
     // caller cannot accept the resulting partial coverage anyway. This keeps
     // strict queries observational while a document batch continues indexing.
@@ -680,8 +755,9 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       if (!(error instanceof EmbeddingError) || error.code !== "embedding.not-loaded") {
         // Publication may atomically replace progress.sqlite after the status
         // check and before opening its reader. Recover by observing ready state.
-        if ((await progress.status()).state === "ready")
+        if ((await progress.status()).state === "ready") {
           return this.withContext(target, await complete());
+        }
         throw error;
       }
     }
@@ -705,13 +781,13 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     result: T,
   ): T {
     if (target.context === undefined || "context" in result) return result;
-    return Object.freeze({ ...result, context: target.context }) as unknown as T;
+    return { ...result, context: target.context } as unknown as T;
   }
 
-  private async unrecoveredEmbeddingFailure(
+  private unrecoveredEmbeddingFailure(
     target: SemanticTarget,
-  ): Promise<Extract<IndexOperation, { readonly state: "failed" }> | undefined> {
-    const record = await this.journal?.findByTarget(target.artifactId, target.cacheScopeId);
+  ): Extract<IndexOperation, { readonly state: "failed" }> | undefined {
+    const record = this.latestRecordByKey.get(this.operationKey(target));
     if (record?.state !== "failed") return undefined;
     const operation = this.toIndexOperation(record);
     if (operation.state !== "failed") return undefined;
@@ -769,12 +845,21 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     diagnosticContext?: PreparationDiagnosticContext,
   ): Promise<IndexOperation> {
     const status = await this.indexStatusForTarget(target);
-    if (!force && status.state === "ready")
-      return Object.freeze({ operationId: randomUUID(), state: "ready", index: status });
+    if (!force && status.state === "ready") {
+      return { operationId: randomUUID(), state: "ready", index: status };
+    }
     const operation = await this.start(target, force, diagnosticContext);
-    const record = await this.journal?.findById(operation.operationId);
+    const record = this.recordsById.get(operation.operationId);
     return this.toIndexOperation(
-      record ?? this.fallbackRecord(operation, "queued", 0, target.corpus.practices.length),
+      record ?? {
+        operationId: operation.operationId,
+        key: operation.key,
+        targetSlotId: target.targetSlotId,
+        profileId: target.execution.profile.profileId,
+        state: "queued",
+        indexedPracticeCount: 0,
+        totalPracticeCount: target.corpus.practices.length,
+      },
     );
   }
   async indexStatus(
@@ -799,58 +884,24 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
   }
 
   async indexOperation(operationId: string): Promise<IndexOperation | undefined> {
-    const live = [...this.operations.values()].find(
-      (operation) => operation.operationId === operationId,
-    );
-    if (live !== undefined) {
+    const record = this.recordsById.get(operationId);
+    if (record === undefined) return undefined;
+    const live = this.operations.get(record.key);
+    if (live?.operationId === operationId) {
       const status = await this.progress(live.target).status();
-      const record = await this.journal?.findById(operationId);
-      return this.toIndexOperation(
-        record ??
-          this.fallbackRecord(
-            live,
-            "building",
-            status.indexedPracticeCount,
-            status.totalPracticeCount,
-          ),
-        status,
-      );
+      return this.toIndexOperation(record, status);
     }
-    const record = await this.journal?.findById(operationId);
-    return record === undefined ? undefined : this.toIndexOperation(record);
+    return this.toIndexOperation(record);
   }
-  private fallbackRecord(
-    operation: SemanticOperation,
-    state: SemanticOperationRecord["state"],
-    indexedPracticeCount: number,
-    totalPracticeCount: number,
-  ): SemanticOperationRecord {
-    const now = new Date().toISOString();
-    return Object.freeze({
-      operationId: operation.operationId,
-      targetKind: operation.target.kind,
-      sourceId: operation.target.sourceId,
-      targetSlotId: operation.target.targetSlotId,
-      cacheScopeId: operation.target.cacheScopeId,
-      artifactId: operation.target.artifactId,
-      corpusDigest: operation.target.corpus.indexCorpusDigest,
-      profileId: operation.target.execution.profile.profileId,
-      state,
-      indexedPracticeCount,
-      totalPracticeCount,
-      attempts: 0,
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
+
   private toIndexOperation(
-    record: SemanticOperationRecord,
+    record: OperationStateRecord,
     observed?: Awaited<ReturnType<ContentAddressedSemanticProgressService["status"]>>,
   ): IndexOperation {
     const indexedPracticeCount = observed?.indexedPracticeCount ?? record.indexedPracticeCount;
     const totalPracticeCount = observed?.totalPracticeCount ?? record.totalPracticeCount;
-    if (record.state === "ready")
-      return Object.freeze({
+    if (record.state === "ready") {
+      return {
         operationId: record.operationId,
         state: "ready",
         index: {
@@ -858,34 +909,38 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
           profileId: record.profileId,
           vectorCount: indexedPracticeCount,
         },
-      });
-    if (record.state === "failed")
-      return Object.freeze({
+      };
+    }
+    if (record.state === "failed") {
+      return {
         operationId: record.operationId,
         state: "failed",
         error: record.error ?? "backend.failed",
-      });
-    if (record.state === "waiting-for-source" || record.state === "queued")
-      return Object.freeze({
+      };
+    }
+    if (record.state === "queued") {
+      return {
         operationId: record.operationId,
-        state: record.state,
+        state: "queued",
         indexedPracticeCount,
         totalPracticeCount,
-      });
-    if (record.state === "preparing" && record.preparationId !== undefined)
-      return Object.freeze({
+      };
+    }
+    if (record.state === "preparing" && record.preparationId !== undefined) {
+      return {
         operationId: record.operationId,
         state: "preparing",
         preparationId: record.preparationId,
         indexedPracticeCount,
         totalPracticeCount,
-      });
-    return Object.freeze({
+      };
+    }
+    return {
       operationId: record.operationId,
       state: "building",
       indexedPracticeCount,
       totalPracticeCount,
-    });
+    };
   }
   async waitForIdle(deadline?: number): Promise<void> {
     const task = this.queue;
@@ -894,13 +949,8 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
   }
 }
 
-function isPending(state: SemanticOperationRecord["state"]): boolean {
-  return (
-    state === "waiting-for-source" ||
-    state === "queued" ||
-    state === "preparing" ||
-    state === "building"
-  );
+function isPending(state: OperationStateRecord["state"]): boolean {
+  return state === "queued" || state === "preparing" || state === "building";
 }
 
 function publicFailureCode(error: unknown): IndexOperationErrorCode {

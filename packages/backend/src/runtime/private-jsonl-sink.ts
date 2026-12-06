@@ -1,19 +1,13 @@
 /* eslint-disable no-await-in-loop -- Preflight and rotation validate and move private files in order. */
 import { constants } from "node:fs";
-import { open, readdir, rename, stat, unlink } from "node:fs/promises";
+import { open, readdir, rename, unlink, type FileHandle } from "node:fs/promises";
 import { basename, join } from "node:path";
 
 import { createLogRecord, serializeLogRecord, type LogRecord, type LogSink } from "@lorelum/log";
 
 import { BackendError } from "../protocol/errors";
-import { assertPrivateFile, checkDirectory, hasCode } from "./runtime-state";
+import { checkDirectory, hasCode, statPrivateFile, statPrivateFileInfo } from "./runtime-state";
 
-/**
- * The backend sink deliberately owns only a small, private set of files.  The
- * defaults preserve the old lifecycle log's 64 KiB current file plus one
- * rotated file, while keeping the retention policy explicit for tests and
- * future event-volume tuning.
- */
 export const DEFAULT_PRIVATE_JSONL_FILE_BYTES = 65_536;
 export const DEFAULT_PRIVATE_JSONL_FILE_COUNT = 2;
 
@@ -47,9 +41,9 @@ function numericSuffix(name: string, stem: string): number | undefined {
  * A best-effort private JSONL sink for already-declared, JSON-safe events.
  *
  * `preflight()` is the security boundary: an unsafe directory or existing
- * sink file rejects with `backend.state-invalid`.  Once preflight succeeds,
- * ordinary write/rotation failures disable this sink and are intentionally
- * swallowed so diagnostics cannot change the backend business result.
+ * sink file rejects with `backend.state-invalid`. Once preflight succeeds,
+ * ordinary write/rotation failures disable this sink and resolve so
+ * diagnostics cannot change the backend business result.
  */
 export class PrivateJsonlSink implements LogSink {
   private readonly directory: string;
@@ -60,24 +54,23 @@ export class PrivateJsonlSink implements LogSink {
   private state: SinkState = "new";
   private preflightPromise: Promise<void> | undefined;
   private queue: Promise<void> = Promise.resolve();
+  private handle: FileHandle | undefined;
+  private handleIno: number | undefined;
+  private currentBytes = 0;
 
   constructor(options: PrivateJsonlSinkOptions) {
-    if (!Number.isSafeInteger(options.maxFileBytes ?? DEFAULT_PRIVATE_JSONL_FILE_BYTES)) {
-      throw new RangeError("maxFileBytes must be a safe integer");
+    const maxFileBytes = options.maxFileBytes ?? DEFAULT_PRIVATE_JSONL_FILE_BYTES;
+    const maxFiles = options.maxFiles ?? DEFAULT_PRIVATE_JSONL_FILE_COUNT;
+    if (!Number.isSafeInteger(maxFileBytes) || maxFileBytes < 1) {
+      throw new RangeError("maxFileBytes must be a positive safe integer");
     }
-    if ((options.maxFileBytes ?? DEFAULT_PRIVATE_JSONL_FILE_BYTES) < 1) {
-      throw new RangeError("maxFileBytes must be positive");
-    }
-    if (!Number.isSafeInteger(options.maxFiles ?? DEFAULT_PRIVATE_JSONL_FILE_COUNT)) {
-      throw new RangeError("maxFiles must be a safe integer");
-    }
-    if ((options.maxFiles ?? DEFAULT_PRIVATE_JSONL_FILE_COUNT) < 1) {
-      throw new RangeError("maxFiles must be positive");
+    if (!Number.isSafeInteger(maxFiles) || maxFiles < 1) {
+      throw new RangeError("maxFiles must be a positive safe integer");
     }
     this.directory = options.directory;
     this.fileName = options.fileName ?? "backend.log";
-    this.maxFileBytes = options.maxFileBytes ?? DEFAULT_PRIVATE_JSONL_FILE_BYTES;
-    this.maxFiles = options.maxFiles ?? DEFAULT_PRIVATE_JSONL_FILE_COUNT;
+    this.maxFileBytes = maxFileBytes;
+    this.maxFiles = maxFiles;
     this.path = join(this.directory, this.fileName);
   }
 
@@ -91,8 +84,7 @@ export class PrivateJsonlSink implements LogSink {
 
   /** Perform the security and bounded-retention checks before the first write. */
   async preflight(): Promise<void> {
-    if (this.state === "ready") return;
-    if (this.state === "disabled") return;
+    if (this.state === "ready" || this.state === "disabled") return;
     this.preflightPromise ??= this.runPreflight();
     await this.preflightPromise;
   }
@@ -108,8 +100,6 @@ export class PrivateJsonlSink implements LogSink {
       try {
         let serialized = serializeLogRecord(record);
         let bytes = Buffer.byteLength(serialized, "utf8");
-        // Bound an oversized single record to maxFileBytes instead of
-        // permanently disabling the daemon's log sink for future events.
         if (bytes > this.maxFileBytes) {
           serialized = serializeLogRecord(createLogRecord(record, { maxBytes: this.maxFileBytes }));
           bytes = Buffer.byteLength(serialized, "utf8");
@@ -117,20 +107,27 @@ export class PrivateJsonlSink implements LogSink {
         }
         await this.writeSerialized(serialized, bytes);
       } catch (error) {
-        // A replacement/symlink/hardlink after preflight remains a security
-        // failure.  Never downgrade it to the best-effort disabled path.
         if (isBackendStateInvalid(error)) throw error;
+        await this.closeHandle();
         this.state = "disabled";
       }
     });
-    // Keep the queue usable after a contained I/O failure while preserving an
-    // unsafe-target rejection for the caller that encountered it.
     this.queue = operation.catch(() => undefined);
     return operation;
   }
 
   async close(): Promise<void> {
     await this.queue;
+    await this.closeHandle();
+  }
+
+  private async closeHandle(): Promise<void> {
+    const file = this.handle;
+    this.handle = undefined;
+    this.handleIno = undefined;
+    if (file !== undefined) {
+      await file.close().catch(() => undefined);
+    }
   }
 
   private async runPreflight(): Promise<void> {
@@ -144,42 +141,33 @@ export class PrivateJsonlSink implements LogSink {
     const entries = await readdir(this.directory).catch((error: unknown) => {
       throw isBackendStateInvalid(error) ? error : invalidTarget(error);
     });
-    const managed = new Map<number, string>();
+
     for (const entry of entries) {
       if (entry === stem) continue;
       const suffix = numericSuffix(entry, stem);
-      if (suffix !== undefined) managed.set(suffix, join(this.directory, entry));
-    }
-
-    // Validate every existing managed file, including stale rotations.  Safe
-    // stale files are removed so files left by an older retention setting do
-    // not defeat the current hard total-file bound.
-    for (const [suffix, path] of managed) {
-      if (!(await assertPrivateFile(path))) continue;
-      const info = await stat(path);
-      if (info.size > this.maxFileBytes) {
+      if (suffix === undefined) continue;
+      const filePath = join(this.directory, entry);
+      const size = await statPrivateFile(filePath);
+      if (size === undefined) continue;
+      if (size > this.maxFileBytes) {
         throw invalidTarget(
           new Error(
-            `managed rotated log ${path} size ${info.size} exceeds maxFileBytes ${this.maxFileBytes}`,
+            `managed rotated log ${filePath} size ${size} exceeds maxFileBytes ${this.maxFileBytes}`,
           ),
         );
       }
-      if (suffix < 1 || suffix >= this.maxFiles) await unlink(path);
-    }
-    if (await assertPrivateFile(this.path)) {
-      const info = await stat(this.path);
-      if (info.size > this.maxFileBytes) {
-        throw invalidTarget(
-          new Error(
-            `managed log ${this.path} size ${info.size} exceeds maxFileBytes ${this.maxFileBytes}`,
-          ),
-        );
-      }
+      if (suffix < 1 || suffix >= this.maxFiles) await unlink(filePath);
     }
 
-    // A directory entry can be replaced between readdir and this check; the
-    // explicit assert keeps the current target's security contract clear.
-    await assertPrivateFile(this.path);
+    const currentSize = await statPrivateFile(this.path);
+    if (currentSize !== undefined && currentSize > this.maxFileBytes) {
+      throw invalidTarget(
+        new Error(
+          `managed log ${this.path} size ${currentSize} exceeds maxFileBytes ${this.maxFileBytes}`,
+        ),
+      );
+    }
+    this.currentBytes = currentSize ?? 0;
     this.state = "ready";
   }
 
@@ -187,44 +175,56 @@ export class PrivateJsonlSink implements LogSink {
     return `${this.path}.${suffix}`;
   }
 
-  private async writeSerialized(serialized: string, bytes: number): Promise<void> {
-    const currentExists = await assertPrivateFile(this.path);
-    let currentBytes = 0;
-    if (currentExists) {
-      currentBytes = (await stat(this.path)).size;
-    }
-    if (currentBytes + bytes > this.maxFileBytes) {
-      await this.rotate();
-      currentBytes = 0;
-    }
-    if (currentBytes + bytes > this.maxFileBytes) {
-      // This can only occur when rotation could not produce an empty current
-      // file; treat it as a contained sink failure rather than overrun bound.
-      throw new Error("private diagnostic sink cannot fit event");
-    }
-
+  private async ensureHandle(): Promise<FileHandle> {
+    if (this.handle !== undefined) return this.handle;
     const flags =
       constants.O_APPEND | constants.O_CREAT | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
     const file = await open(this.path, flags, 0o600);
     try {
-      await file.writeFile(serialized, "utf8");
-      await file.sync();
-    } finally {
-      await file.close();
+      const info = await file.stat();
+      this.handle = file;
+      this.handleIno = info.ino;
+      this.currentBytes = info.size;
+      return file;
+    } catch (error) {
+      await file.close().catch(() => undefined);
+      throw error;
     }
   }
 
+  private async writeSerialized(serialized: string, bytes: number): Promise<void> {
+    const onDisk = await statPrivateFileInfo(this.path);
+    if (onDisk === undefined) {
+      await this.closeHandle();
+      this.currentBytes = 0;
+    } else if (this.handle !== undefined && onDisk.ino !== this.handleIno) {
+      await this.closeHandle();
+      this.currentBytes = onDisk.size;
+    } else if (this.handle === undefined) {
+      this.currentBytes = onDisk.size;
+    }
+    if (this.currentBytes + bytes > this.maxFileBytes) {
+      await this.rotate();
+      this.currentBytes = 0;
+    }
+    if (this.currentBytes + bytes > this.maxFileBytes) {
+      throw new Error("private diagnostic sink cannot fit event");
+    }
+    const file = await this.ensureHandle();
+    await file.writeFile(serialized, "utf8");
+    this.currentBytes += bytes;
+  }
+
   private async rotate(): Promise<void> {
-    // Validate the current target before moving it.  A symlink/hardlink is an
-    // unsafe target, not a recoverable I/O failure.
-    await assertPrivateFile(this.path);
+    await this.closeHandle();
+    await statPrivateFile(this.path);
     for (let suffix = this.maxFiles - 1; suffix >= 1; suffix -= 1) {
       const target = this.rotatedPath(suffix);
-      if (await assertPrivateFile(target)) {
+      if ((await statPrivateFile(target)) !== undefined) {
         await unlink(target);
       }
       const source = suffix === 1 ? this.path : this.rotatedPath(suffix - 1);
-      if (!(await assertPrivateFile(source))) continue;
+      if ((await statPrivateFile(source)) === undefined) continue;
       await rename(source, target);
     }
     if (this.maxFiles === 1) {

@@ -200,7 +200,7 @@ test("win32 artifacts validate against the Windows system DLL allowlist only", a
       files: [
         { path: "lore-model.exe", bytes: Buffer.byteLength(contents), sha256: digest(contents) },
       ],
-      dynamicDependencies: ["KERNEL32.dll", "ws2_32.dll"],
+      dynamicDependencies: ["KERNEL32.dll", "shell32.dll"],
     };
     await writeFile(join(directory, "lore-model.exe"), contents);
     await writeFile(join(directory, "manifest.json"), JSON.stringify(manifest));
@@ -216,13 +216,13 @@ test("win32 artifacts validate against the Windows system DLL allowlist only", a
 
     await writeFile(
       join(directory, "manifest.json"),
-      JSON.stringify({ ...manifest, dynamicDependencies: ["KERNEL32.dll", "WS2_32.dll"] }),
+      JSON.stringify({ ...manifest, dynamicDependencies: ["KERNEL32.dll", "SHELL32.dll"] }),
     );
     // DLL names are compared case-insensitively.
     await expect(verifyNativeArtifact(directory)).resolves.toEqual(
       parseNativeArtifactManifest({
         ...manifest,
-        dynamicDependencies: ["KERNEL32.dll", "WS2_32.dll"],
+        dynamicDependencies: ["KERNEL32.dll", "SHELL32.dll"],
       }),
     );
   } finally {

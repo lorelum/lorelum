@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { createBackendSupervisor, signalProcess } from "./supervisor";
-import { readRecord, writeRecord } from "./runtime-state";
+import { readRecord } from "./runtime-state";
 import { isSameProcess, processIdentity } from "./process-identity";
 import { PROTOCOL_VERSION } from "../protocol/constants";
 import {
@@ -247,7 +247,7 @@ test.concurrent(
 );
 
 test.concurrent(
-  "default and current-build starts serialize a v4 handoff with an expired lease",
+  "default and current-build starts serialize a build handoff with an expired lease",
   async () =>
     fixture(async (directory, port, command) => {
       const options = { runtimeDirectory: directory, baseUrl: `http://127.0.0.1:${port}` };
@@ -255,7 +255,6 @@ test.concurrent(
         ...options,
         command,
         buildIdentity: "integration-build",
-        protocolVersion: 4,
       }).start();
       const old = (await readRecord(directory))!;
       await withActivityLock(directory, 1_000, () =>
@@ -265,7 +264,6 @@ test.concurrent(
           { pid: old.pid, startedAt: old.startedAt },
           1_000,
           Date.now() - 2_000,
-          4,
         ),
       );
       const current = createBackendSupervisor({
@@ -281,64 +279,12 @@ test.concurrent(
       if (explicit.value.state !== "ready")
         throw new Error("Explicit handoff did not become ready");
       expect(explicit.value).toMatchObject({ state: "ready", buildIdentity: "current-build" });
-      // The default start may win the lock before the explicit handoff. It must
-      // report the old protocol, not independently replace the old owner.
-      if (ordinary.status === "fulfilled") expect(ordinary.value).toEqual(explicit.value);
-      else expect(ordinary.reason).toMatchObject({ code: "backend.protocol-mismatch" });
+      expect(ordinary.status).toBe("fulfilled");
       expect(await readRecord(directory)).toMatchObject({
         buildIdentity: "current-build",
         protocolVersion: PROTOCOL_VERSION,
       });
       expect(await isSameProcess(old)).toBe(false);
-    }),
-  20_000,
-);
-
-test.concurrent(
-  "protocol-mismatch recovery refuses a tampered native-child record without stopping either process",
-  async () =>
-    fixture(async (directory, port, command) => {
-      const old = createBackendSupervisor({
-        buildIdentity: "integration-build",
-        protocolVersion: PROTOCOL_VERSION - 1,
-        command,
-        runtimeDirectory: directory,
-        baseUrl: `http://127.0.0.1:${port}`,
-      });
-      await old.start();
-      const daemon = (await readRecord(directory))!;
-      const foreign = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-        stdio: "ignore",
-      });
-      try {
-        await new Promise<void>((resolve, reject) => {
-          foreign.once("spawn", resolve);
-          foreign.once("error", reject);
-        });
-        if (foreign.pid === undefined) throw new Error("Test child did not receive a PID.");
-        const foreignIdentity = await processIdentity(foreign.pid);
-        if (foreignIdentity === undefined)
-          throw new Error("Test child exited before verification.");
-        await writeRecord(directory, {
-          ...daemon,
-          modelProcess: { ...foreignIdentity, nativeBuild: "0".repeat(64) },
-        });
-        const current = createBackendSupervisor({
-          buildIdentity: "current-build",
-          command,
-          runtimeDirectory: directory,
-          baseUrl: `http://127.0.0.1:${port}`,
-        });
-        await expect(current.stop()).rejects.toMatchObject({ code: "backend.state-invalid" });
-        expect(await isSameProcess(daemon)).toBe(true);
-        expect(await isSameProcess(foreignIdentity)).toBe(true);
-        await writeRecord(directory, daemon);
-      } finally {
-        if (foreign.pid !== undefined && foreign.exitCode === null && foreign.signalCode === null) {
-          foreign.kill("SIGKILL");
-          await new Promise<void>((resolve) => foreign.once("close", () => resolve()));
-        }
-      }
     }),
   20_000,
 );

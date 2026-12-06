@@ -25,7 +25,6 @@ export interface PipeEmbeddingClient {
     inputs: readonly string[],
     signal: AbortSignal,
   ): Promise<number[][]>;
-  encode(text: string, signal: AbortSignal): Promise<number[]>;
   dispose(): void;
 }
 
@@ -95,13 +94,17 @@ export function createPipeEmbeddingClient(
   stdout.once("error", onClose);
 
   function consume(n: number): Buffer {
-    if (chunks.length === 1 && chunks[0]!.length === n) {
-      const exact = chunks[0]!;
-      chunks = [];
-      bufferedBytes = 0;
-      return exact;
+    const first = chunks[0]!;
+    if (first.length >= n) {
+      bufferedBytes -= n;
+      if (first.length === n) {
+        chunks.shift();
+        return first;
+      }
+      chunks[0] = first.subarray(n);
+      return first.subarray(0, n);
     }
-    const merged = chunks.length === 1 ? chunks[0]! : Buffer.concat(chunks, bufferedBytes);
+    const merged = Buffer.concat(chunks, bufferedBytes);
     const out = merged.subarray(0, n);
     const rest = merged.subarray(n);
     chunks = rest.length > 0 ? [rest] : [];
@@ -152,17 +155,10 @@ export function createPipeEmbeddingClient(
     return { op, payload };
   }
 
-  function writeFrame(op: number, payload: Buffer, signal: AbortSignal): Promise<void> {
+  function writeRawFrame(frame: Buffer, signal: AbortSignal): Promise<void> {
     if (signal.aborted) {
       return Promise.reject(new EmbeddingError("embedding.deadline-exceeded"));
     }
-    const frame = Buffer.allocUnsafe(FRAME_HEADER_BYTES + payload.length);
-    frame[0] = FRAME_MAGIC_0;
-    frame[1] = FRAME_MAGIC_1;
-    frame[2] = op;
-    frame[3] = 0;
-    frame.writeUInt32LE(payload.length, 4);
-    payload.copy(frame, FRAME_HEADER_BYTES);
     return new Promise((resolve, reject) => {
       if (closed || stdin.destroyed || stdin.writableEnded) {
         reject(new EmbeddingError("embedding.failed"));
@@ -210,24 +206,34 @@ export function createPipeEmbeddingClient(
     ): Promise<number[][]> {
       if (inputs.length === 0) throw new EmbeddingError("embedding.input-invalid");
       const reqId = nextReqId++;
-      const encoded = inputs.map((text) => Buffer.from(text, "utf8"));
+      const byteLengths = new Array<number>(inputs.length);
       let payloadBytes = 9;
-      for (const b of encoded) payloadBytes += 4 + b.length;
+      for (let i = 0; i < inputs.length; i++) {
+        const len = Buffer.byteLength(inputs[i]!, "utf8");
+        byteLengths[i] = len;
+        payloadBytes += 4 + len;
+      }
       if (payloadBytes > MAX_FRAME_BYTES) throw new EmbeddingError("embedding.input-invalid");
 
-      const payload = Buffer.allocUnsafe(payloadBytes);
-      payload.writeUInt32LE(reqId, 0);
-      payload[4] = kind === "query" ? 0 : 1;
-      payload.writeUInt32LE(inputs.length, 5);
-      let offset = 9;
-      for (const b of encoded) {
-        payload.writeUInt32LE(b.length, offset);
+      const frame = Buffer.allocUnsafe(FRAME_HEADER_BYTES + payloadBytes);
+      frame[0] = FRAME_MAGIC_0;
+      frame[1] = FRAME_MAGIC_1;
+      frame[2] = OP_ENCODE;
+      frame[3] = 0;
+      frame.writeUInt32LE(payloadBytes, 4);
+      frame.writeUInt32LE(reqId, 8);
+      frame[12] = kind === "query" ? 0 : 1;
+      frame.writeUInt32LE(inputs.length, 13);
+      let offset = 17;
+      for (let i = 0; i < inputs.length; i++) {
+        const len = byteLengths[i]!;
+        frame.writeUInt32LE(len, offset);
         offset += 4;
-        b.copy(payload, offset);
-        offset += b.length;
+        if (len > 0) frame.write(inputs[i]!, offset, len, "utf8");
+        offset += len;
       }
 
-      await writeFrame(OP_ENCODE, payload, signal);
+      await writeRawFrame(frame, signal);
       const response = await readFrame(signal);
       if (response.op === OP_ERROR) {
         const errorPayload = response.payload;
@@ -282,11 +288,6 @@ export function createPipeEmbeddingClient(
         vectors[i] = validateUnitVector(floats, i * dims, dims);
       }
       return vectors;
-    },
-
-    async encode(text: string, signal: AbortSignal): Promise<number[]> {
-      const vectors = await this.encodeBatch("document", [text], signal);
-      return vectors[0]!;
     },
 
     dispose() {

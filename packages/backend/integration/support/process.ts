@@ -1,7 +1,32 @@
 /* eslint-disable no-await-in-loop -- Poll observable process state until a bounded deadline. */
 import assert from "node:assert/strict";
 import { join } from "node:path";
-import { isSameProcess, type ProcessIdentity } from "../../src/runtime/process-identity";
+import {
+  isSameProcess,
+  processIdentity,
+  type ProcessIdentity,
+} from "../../src/runtime/process-identity";
+
+/** Find the first direct child process of a test daemon (for integration assertions only). */
+export async function findChildProcessIdentity(
+  parentPid: number,
+): Promise<ProcessIdentity | undefined> {
+  const command =
+    process.platform === "win32"
+      ? [
+          "powershell.exe",
+          "-NoProfile",
+          "-Command",
+          `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${parentPid}" | Select-Object -First 1 -ExpandProperty ProcessId)`,
+        ]
+      : ["pgrep", "-P", String(parentPid)];
+  const child = Bun.spawn(command, { stdout: "pipe", stderr: "ignore" });
+  const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  if (exitCode !== 0) return undefined;
+  const pid = Number(stdout.trim().split(/\s+/)[0]);
+  if (!Number.isSafeInteger(pid) || pid < 1) return undefined;
+  return processIdentity(pid);
+}
 
 const PROCESS_SUSPEND_RESUME = 0x0800;
 

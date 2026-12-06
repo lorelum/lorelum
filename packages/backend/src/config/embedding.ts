@@ -10,6 +10,16 @@ export const DEFAULT_MODEL_DOWNLOAD_URL =
 
 export const MAX_SERIALIZED_EMBEDDING_BYTES = 2_048;
 export const DEFAULT_EMBEDDING_SETTINGS = Object.freeze({ threads: 4 });
+export const DEFAULT_EMBEDDING_CONFIG = Object.freeze({
+  threads: DEFAULT_EMBEDDING_SETTINGS.threads,
+  download: Object.freeze({
+    enabled: true,
+    url: DEFAULT_MODEL_DOWNLOAD_URL,
+    connectTimeoutSeconds: 30,
+    stallTimeoutSeconds: 60,
+    maxAttempts: 3,
+  }),
+});
 export const EMBEDDING_LIMITS = Object.freeze({
   threads: Object.freeze({ minimum: 1, maximum: 64 }),
   connectTimeoutSeconds: Object.freeze({ minimum: 1, maximum: 300 }),
@@ -156,13 +166,17 @@ export function resolveEmbeddingConfig(
 ): ResolvedEmbeddingConfig {
   const result = embeddingConfigSchema.safeParse(source === undefined ? {} : source);
   if (!result.success) invalidEmbedding(configSource, result.error.issues);
+  const appliedDefaultCache = result.data.cacheDirectory === undefined;
   const value = {
     ...result.data,
     cacheDirectory:
       result.data.cacheDirectory ??
       join(resolveLorelumPaths(homeDirectory).rootDirectory, "models"),
   };
-  if (Buffer.byteLength(JSON.stringify(value), "utf8") > MAX_SERIALIZED_EMBEDDING_BYTES) {
+  if (
+    appliedDefaultCache &&
+    Buffer.byteLength(JSON.stringify(value), "utf8") > MAX_SERIALIZED_EMBEDDING_BYTES
+  ) {
     throw backendConfigError({
       kind: "setting",
       source: {

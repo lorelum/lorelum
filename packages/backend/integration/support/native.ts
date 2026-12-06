@@ -3,7 +3,8 @@ import { resolve } from "node:path";
 import { DEFAULT_BACKEND_SETTINGS } from "../../src/config/model";
 import { createEmbeddingService } from "../../src/modules/embedding/service";
 import type { EmbeddingRuntime } from "../../src/modules/embedding/model";
-import type { ProcessIdentity } from "../../src/runtime/process-identity";
+import { spawn } from "node:child_process";
+import { processIdentity, type ProcessIdentity } from "../../src/runtime/process-identity";
 import { createEmbeddingProcess } from "../../src/runtime/embedding-process";
 import { resolveEmbeddingConfig } from "../../src/config/embedding";
 import { prepareEmbeddingResources } from "../../src/runtime/embedding-resources";
@@ -45,8 +46,21 @@ export function createNativeFixture(
     createRuntime(prepared) {
       const native = createEmbeddingProcess(
         { ...prepared!, ...runtimeSettings },
-        async (identity) => {
-          process = identity;
+        {
+          spawnProcess(executable, args, spawnOptions) {
+            const child = spawn(executable, args, spawnOptions);
+            child.once("spawn", () => {
+              if (child.pid !== undefined) {
+                void processIdentity(child.pid).then((id) => {
+                  process = id;
+                });
+              }
+            });
+            child.once("close", () => {
+              process = undefined;
+            });
+            return child;
+          },
         },
       );
       runtime = {

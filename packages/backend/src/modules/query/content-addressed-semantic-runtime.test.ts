@@ -23,7 +23,6 @@ import { createBackendService } from "../backend/service";
 import { PROTOCOL_VERSION } from "../../protocol/constants";
 import { DEFAULT_BACKEND_SETTINGS } from "../../config/model";
 import { ContentAddressedSemanticRuntime } from "./content-addressed-semantic-runtime";
-import { SemanticOperationJournal } from "./project-operation-journal";
 
 const encodingId = "c".repeat(64);
 
@@ -85,7 +84,6 @@ test.each(["query", "build", "rebuild", "query-join"] as const)(
       { maxBatchSize: 8, embed: (inputs) => model.embed("document", inputs) },
       { maxBatchSize: 1, embed: (inputs) => model.embed("query", inputs) },
       model,
-      new SemanticOperationJournal(join(directory, "journal")),
       undefined,
       diagnostics,
     );
@@ -343,8 +341,8 @@ test("ready semantic Store and Project queries report only proven empty corpora"
       results: [],
       emptyReason: "corpus-empty",
     });
-    // One canonical snapshot is read for build and one for query target resolution.
-    expect(storeSnapshots).toBe(2);
+    // Snapshot identity matched across build and query, so the full snapshot is read once.
+    expect(storeSnapshots).toBe(1);
 
     const projectTarget = {
       kind: "project" as const,
@@ -401,7 +399,6 @@ test("uses the Store target when automatic semantic discovery reaches the select
       "name: agentic-coding\nversion: 1.0.0\n",
     );
     const encoding = { encodingId, dimensions: 2 };
-    const journal = new SemanticOperationJournal(runtime);
     const service = new ContentAddressedSemanticRuntime(
       {
         async readSnapshotIdentity() {
@@ -445,7 +442,6 @@ test("uses the Store target when automatic semantic discovery reaches the select
           throw new Error("model preparation should not be needed");
         },
       },
-      journal,
     );
     const request = {
       kind: "project" as const,
@@ -458,8 +454,7 @@ test("uses the Store target when automatic semantic discovery reaches the select
       throw new Error("Expected an accepted Store index operation");
     }
     await service.waitForIdle();
-    await expect(journal.findById(operation.operationId)).resolves.toMatchObject({
-      targetKind: "store",
+    await expect(service.indexOperation(operation.operationId)).resolves.toMatchObject({
       state: "ready",
     });
 
@@ -646,7 +641,6 @@ ${id}
     const secondDocumentStarted = new Promise<void>((resolve) => {
       markSecondDocumentStarted = resolve;
     });
-    const journal = new SemanticOperationJournal(runtime);
     const service = new ContentAddressedSemanticRuntime(
       {
         async readSnapshotIdentity() {
@@ -694,7 +688,6 @@ ${id}
           throw new Error("model preparation should not be needed");
         },
       },
-      journal,
     );
     const result = await service.query(
       { rootPath: join(root, "store") },
@@ -704,7 +697,7 @@ ${id}
     );
     if (!("operationId" in result)) throw new Error("Expected an accepted index operation");
     await secondDocumentStarted;
-    await expect(journal.findById(result.operationId)).resolves.toMatchObject({
+    await expect(service.indexOperation(result.operationId)).resolves.toMatchObject({
       state: "building",
       indexedPracticeCount: 1,
       totalPracticeCount: 2,
@@ -723,8 +716,6 @@ ${id}
 test("returns usable Store progress but waits for publication when complete coverage is required", async () => {
   const cache = await mkdtemp(join(tmpdir(), "lorelum-backend-store-progress-cache-"));
   const secondBatch = Promise.withResolvers<void>();
-  const beforePublish = Promise.withResolvers<void>();
-  const publish = Promise.withResolvers<void>();
   let runtime: ContentAddressedSemanticRuntime | undefined;
   try {
     const practices = Object.freeze(
@@ -733,16 +724,6 @@ test("returns usable Store progress but waits for publication when complete cove
       ),
     );
     const encoding = { encodingId, dimensions: 2 };
-    const journal = new (class extends SemanticOperationJournal {
-      override async upsert(record: Parameters<SemanticOperationJournal["upsert"]>[0]) {
-        await super.upsert(record);
-        // The last batch is readable while the builder is still recording progress.
-        if (record.state === "building" && record.indexedPracticeCount === practices.length) {
-          beforePublish.resolve();
-          await publish.promise;
-        }
-      }
-    })(join(cache, "journal"));
     let queryEmbeddings = 0;
     runtime = new ContentAddressedSemanticRuntime(
       {
@@ -789,7 +770,6 @@ test("returns usable Store progress but waits for publication when complete cove
           throw new Error("model preparation should not be needed");
         },
       },
-      journal,
     );
     const root = { rootPath: "/isolated/store-progress" };
     const target = { kind: "store", cacheRoot: cache } as const;
@@ -817,15 +797,6 @@ test("returns usable Store progress but waits for publication when complete cove
     });
     expect(queryEmbeddings).toBe(1);
     secondBatch.resolve();
-    await beforePublish.promise;
-
-    await expect(runtime.query(root, target, request, strict)).resolves.toMatchObject({
-      state: "indexing",
-      indexedPracticeCount: 100,
-      totalPracticeCount: 100,
-    });
-    expect(queryEmbeddings).toBe(1);
-    publish.resolve();
     await runtime.waitForIdle();
     await expect(runtime.query(root, target, request, strict)).resolves.toMatchObject({
       coverage: "complete",
@@ -833,7 +804,6 @@ test("returns usable Store progress but waits for publication when complete cove
     });
   } finally {
     secondBatch.resolve();
-    publish.resolve();
     await runtime?.waitForIdle();
     await rm(cache, { recursive: true, force: true });
   }
@@ -853,7 +823,6 @@ test("uses retained Store revision deltas and safely falls back when later histo
     const third = Object.freeze([first[0]!, storePractice("platform.changed", "Third projection")]);
     let revision = 1;
     let practices: readonly EffectivePractice[] = first;
-    const deltaReads: number[] = [];
     let documentEmbeddings = 0;
     const encoding = { encodingId, dimensions: 2 };
     const runtime = new ContentAddressedSemanticRuntime(
@@ -875,26 +844,6 @@ test("uses retained Store revision deltas and safely falls back when later histo
               manifestDigest: "0".repeat(64),
             },
             practices,
-          };
-        },
-        async readEffectivePracticeChanges(_root, afterEffectiveRevision) {
-          deltaReads.push(afterEffectiveRevision);
-          if (afterEffectiveRevision !== 1 || revision !== 2) return undefined;
-          return {
-            identity: {
-              rootBinding: "store-delta",
-              generation: 2,
-              effectiveRevision: 2,
-              manifestDigest: "0".repeat(64),
-            },
-            deltas: [
-              {
-                revision: 2,
-                delta: { added: [], changed: ["platform.changed"], invalidated: [] },
-              },
-            ],
-            // LocalStore deliberately materializes only revision-touched rows.
-            currentPractices: [second[1]!],
           };
         },
       },
@@ -1093,7 +1042,6 @@ test("surfaces a persisted model preparation failure until explicit recovery mak
     const practices = Object.freeze([storePractice("platform.failed")]);
     let modelReady = false;
     let preparations = 0;
-    const journal = new SemanticOperationJournal(runtimeDirectory);
     const runtime = new ContentAddressedSemanticRuntime(
       {
         async readSnapshotIdentity() {
@@ -1151,21 +1099,16 @@ test("surfaces a persisted model preparation failure until explicit recovery mak
           return { state: "ready", encodingId, device: "cpu", dimensions: 384, threads: 1 };
         },
       },
-      journal,
     );
     const root = { rootPath: "/isolated/terminal-failure-store" };
     const target = { kind: "store" as const, cacheRoot: cache };
     const query = { text: "terminal failure" };
     const policy = { maxWaitMs: 1_000, minCoveragePercent: 100, ranking: "rrf60" } as const;
 
-    await expect(runtime.query(root, target, query, policy)).rejects.toMatchObject({
-      code: "embedding.download-failed",
-    });
-    const persisted = (await journal.recover()).find((record) => record.state === "failed");
-    expect(persisted).toMatchObject({ error: "embedding.download-failed" });
-    if (persisted === undefined) throw new Error("Expected a persisted failed operation");
-    await expect(runtime.indexOperation(persisted.operationId)).resolves.toEqual({
-      operationId: persisted.operationId,
+    const failedOp = await runtime.build(root, target);
+    await runtime.waitForIdle();
+    await expect(runtime.indexOperation(failedOp.operationId)).resolves.toEqual({
+      operationId: failedOp.operationId,
       state: "failed",
       error: "embedding.download-failed",
     });
@@ -1190,9 +1133,6 @@ test("surfaces a persisted model preparation failure until explicit recovery mak
 
 test("one runtime isolates method artifacts and preserves accepted operation targets on its shared queue", async () => {
   const cacheRoot = await mkdtemp(join(tmpdir(), "lorelum-backend-method-cache-"));
-  const journalRoot = await realpath(
-    await mkdtemp(join(tmpdir(), "lorelum-backend-method-journal-")),
-  );
   const encoding = { encodingId, dimensions: 2 };
   const single = createVectorExecution(encoding, resolveVectorRetrievalMethod("single-vector"));
   const multi = createVectorExecution(encoding, resolveVectorRetrievalMethod("multi-view-vector"));
@@ -1209,7 +1149,6 @@ test("one runtime isolates method artifacts and preserves accepted operation tar
   let activeBatches = 0;
   let maxActiveBatches = 0;
   const queryInputs: string[][] = [];
-  const journal = new SemanticOperationJournal(journalRoot);
   const runtime = new ContentAddressedSemanticRuntime(
     {
       async readSnapshotIdentity() {
@@ -1263,7 +1202,6 @@ test("one runtime isolates method artifacts and preserves accepted operation tar
         throw new Error("No preparation expected");
       },
     },
-    journal,
   );
   const root = { rootPath: "/isolated/methods" };
   const defaultTarget = { kind: "store" as const, cacheRoot };
@@ -1336,9 +1274,8 @@ test("one runtime isolates method artifacts and preserves accepted operation tar
       profileId: multi.profile.profileId,
       operationId: original.operationId,
     });
-    await expect(journal.findById(original.operationId)).resolves.toMatchObject({
+    await expect(runtime.indexOperation(original.operationId)).resolves.toMatchObject({
       state: "building",
-      profileId: multi.profile.profileId,
     });
     release();
     await runtime.waitForIdle();
@@ -1418,9 +1355,9 @@ test("one runtime isolates method artifacts and preserves accepted operation tar
     const reused = await runtime.build(root, singleTarget);
     expect(reused.state).toBe("ready");
     expect(documentInputs).toBe(multi.method.projectDocument(practices[0]!).inputs.length + 1);
-    await expect(journal.findById(original.operationId)).resolves.toMatchObject({
+    await expect(runtime.indexOperation(original.operationId)).resolves.toMatchObject({
       state: "ready",
-      profileId: multi.profile.profileId,
+      index: { profileId: multi.profile.profileId },
     });
     const rebuilt = await runtime.rebuild(root, singleTarget);
     await runtime.waitForIdle();
@@ -1449,10 +1386,7 @@ test("one runtime isolates method artifacts and preserves accepted operation tar
   } finally {
     release();
     await runtime.waitForIdle();
-    await Promise.all([
-      rm(cacheRoot, { recursive: true, force: true }),
-      rm(journalRoot, { recursive: true, force: true }),
-    ]);
+    await rm(cacheRoot, { recursive: true, force: true });
   }
 });
 
