@@ -435,14 +435,23 @@ async function readBlobs(
     ],
     { input: encodeObjectIds(fetchObjectIds) },
   );
+  return readBlobBatch(repositoryRoot, blobs, git, false);
+}
+
+async function readBlobBatch(
+  repositoryRoot: string,
+  blobs: readonly SourceBlob[],
+  git: MaterializeGitRunner,
+  strictSize = false,
+): Promise<Uint8Array[]> {
   const output = await git(
     ["-C", repositoryRoot, "cat-file", "--batch=%(objectname) %(objecttype) %(objectsize)"],
     {
-      input: encodeObjectIds(batchObjectIds),
+      input: encodeObjectIds(blobs.map((blob) => blob.objectId)),
       outputLimit: defaultPackDirectoryLimits.maxTotalBytes + blobs.length * 128,
     },
   );
-  return parseBlobBatch(output, blobs);
+  return parseBlobBatch(output, blobs, strictSize);
 }
 
 async function materializeBlobs(
@@ -452,15 +461,16 @@ async function materializeBlobs(
   git: MaterializeGitRunner,
   read: BlobReader = readBlobs,
 ): Promise<void> {
-  await mkdir(join(targetDirectory, "practices"), { recursive: true });
   const contents = await read(repositoryRoot, blobs, git);
-  for (const [index, blob] of blobs.entries()) {
-    const target = join(targetDirectory, ...blob.relativePath.split("/"));
-    // eslint-disable-next-line no-await-in-loop -- each validated blob has one deterministic target
-    await mkdir(dirname(target), { recursive: true });
-    // eslint-disable-next-line no-await-in-loop -- writes remain serial with the shared byte budget
-    await writeFile(target, contents[index]!, { flag: "wx", mode: 0o600 });
-  }
+  const targets = blobs.map((blob) => join(targetDirectory, ...blob.relativePath.split("/")));
+  const directories = new Set<string>([join(targetDirectory, "practices")]);
+  for (const target of targets) directories.add(dirname(target));
+  await Promise.all([...directories].map((dir) => mkdir(dir, { recursive: true })));
+  await Promise.all(
+    targets.map((target, index) =>
+      writeFile(target, contents[index]!, { flag: "wx", mode: 0o600 }),
+    ),
+  );
 }
 
 async function readLocalBlobs(
@@ -468,15 +478,7 @@ async function readLocalBlobs(
   blobs: readonly SourceBlob[],
   git: MaterializeGitRunner,
 ): Promise<Uint8Array[]> {
-  const batchObjectIds = blobs.map((blob) => blob.objectId);
-  const output = await git(
-    ["-C", repositoryRoot, "cat-file", "--batch=%(objectname) %(objecttype) %(objectsize)"],
-    {
-      input: encodeObjectIds(batchObjectIds),
-      outputLimit: defaultPackDirectoryLimits.maxTotalBytes + blobs.length * 128,
-    },
-  );
-  return parseBlobBatch(output, blobs, true);
+  return readBlobBatch(repositoryRoot, blobs, git, true);
 }
 
 /** Materialize only validated Pack blobs; no checkout or Git content filters run. */

@@ -1,7 +1,13 @@
 import { join } from "node:path";
-import { decodePackDirectory, PackValidationError, SnapshotFormatError } from "@lorelum/engine";
 import {
-  parseFrontmatter,
+  decodePackDirectory,
+  InvalidResourcePathError,
+  InvalidSourcePathError,
+  PackValidationError,
+  SnapshotFormatError,
+} from "@lorelum/engine";
+import {
+  computeLocalizationSourceDigest,
   serializeLocalizationManifest,
   validateLocalizationLocale,
   type LocalizationManifest,
@@ -14,7 +20,6 @@ import { discoverPackFiles, writeAtomic } from "./filesystem.js";
 import {
   assertCanonicalLocaleDirectories,
   assertLocalizedMarkdown,
-  canonicalDigests,
   loadManifest,
   localizedForLocale,
   visibleLocalizationError,
@@ -69,11 +74,19 @@ async function syncLocalization(
 ): Promise<JsonValue> {
   if (all === (practice !== undefined))
     throw new CliError(cliErrorCodes.usageInvalid, "Specify exactly one of --all or --practice.");
+  let decoded;
   try {
-    await decodePackDirectory(packRoot);
+    decoded = await decodePackDirectory(packRoot);
   } catch (error) {
-    if (error instanceof PackValidationError || error instanceof SnapshotFormatError)
-      throw new CliError(cliErrorCodes.packInvalid, "The selected Pack is invalid.");
+    if (
+      error instanceof PackValidationError ||
+      error instanceof SnapshotFormatError ||
+      error instanceof InvalidSourcePathError ||
+      error instanceof InvalidResourcePathError
+    )
+      throw new CliError(cliErrorCodes.packInvalid, "The selected Pack is invalid.", undefined, {
+        cause: error,
+      });
     throw error;
   }
   if (!validateLocalizationLocale(localeInput)) {
@@ -112,15 +125,8 @@ async function syncLocalization(
       "No localized Practices were found for this locale.",
     );
   if (practice !== undefined) {
-    for (const [path, raw] of files.canonical) {
-      try {
-        if (parseFrontmatter(raw).data.id === practice) selected.add(path);
-      } catch {
-        throw new CliError(
-          cliErrorCodes.localizationInvalid,
-          `Cannot parse canonical Practice ${path}.`,
-        );
-      }
+    for (const source of decoded.candidate.sources) {
+      if (source.practiceId === practice) selected.add(source.sourcePath);
     }
     if (selected.size === 0)
       throw new CliError(
@@ -142,23 +148,33 @@ async function syncLocalization(
   const updates = new Map(
     (manifest.locales[locale]?.entries ?? []).map((entry) => [entry.path, entry]),
   );
-  const digests = await canonicalDigests(files.canonical);
+  const selectedPaths = [...selected].sort();
+  const computed = await Promise.all(
+    selectedPaths.map(async (path) => {
+      const raw = files.canonical.get(path);
+      if (raw === undefined) {
+        throw new CliError(
+          cliErrorCodes.localizationInvalid,
+          `Canonical Practice ${path} is missing.`,
+        );
+      }
+      return { path, sourceDigest: await computeLocalizationSourceDigest(raw) };
+    }),
+  );
   const synchronized: { path: string; sourceDigest: string }[] = [];
-  for (const path of [...selected].sort()) {
-    const digest = digests[path];
-    if (digest === undefined)
-      throw new CliError(
-        cliErrorCodes.localizationInvalid,
-        `Canonical Practice ${path} is missing.`,
-      );
-    updates.set(path, asManifestEntry(path, digest));
-    synchronized.push({ path, sourceDigest: digest });
+  for (const item of computed) {
+    updates.set(item.path, asManifestEntry(item.path, item.sourceDigest));
+    synchronized.push(item);
   }
   const nextManifest: LocalizationManifest = {
     ...manifest,
     locales: {
       ...manifest.locales,
-      [locale]: { entries: [...updates.values()].sort((a, b) => a.path.localeCompare(b.path)) },
+      [locale]: {
+        entries: [...updates.values()].sort((a, b) =>
+          a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+        ),
+      },
     },
   };
   await writeAtomic(

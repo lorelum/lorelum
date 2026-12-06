@@ -1,3 +1,4 @@
+import type { TraceDiagnosticFact } from "@lorelum/backend/diagnostics";
 import type { LogLevel, LogRecord, TraceId } from "@lorelum/log";
 
 export const feedbackKinds = ["bug", "improvement"] as const;
@@ -20,9 +21,8 @@ export type FeedbackEvidence =
         | "native-output"
         | "raw-error"
         | "conversation-excerpt";
-      readonly source: "input" | "trace";
+      readonly source: "input";
       readonly text: string;
-      readonly traceId?: TraceId;
     }
   | {
       readonly type: "diagnostic-facts";
@@ -38,26 +38,7 @@ export type FeedbackEvidence =
       readonly records: readonly LogRecord[];
     };
 
-export interface FeedbackDiagnosticFact {
-  readonly event: string;
-  readonly time: string;
-  readonly requestId?: string;
-  readonly operationId?: string;
-  readonly preparationId?: string;
-  readonly nativeRunId?: string;
-  readonly route?: string;
-  readonly method?: "GET" | "POST";
-  readonly status?: number;
-  readonly buildIdentity?: string;
-  readonly readiness?: "pending" | "ready" | "failed";
-  readonly exitCode?: number;
-  readonly signal?: string;
-  readonly stdoutBytes?: number;
-  readonly stderrBytes?: number;
-  readonly durationMs?: number;
-  readonly count?: number;
-  readonly code?: string;
-}
+export type FeedbackDiagnosticFact = Omit<TraceDiagnosticFact, "traceId">;
 
 export interface FeedbackExternalReview {
   readonly required: boolean;
@@ -100,13 +81,4 @@ export interface FeedbackDraftInput {
     readonly conversationExcerpt?: string;
   };
   readonly suggestedDisposition?: FeedbackDisposition;
-}
-
-export interface FeedbackDraftResult {
-  readonly state: "draft";
-  readonly reportPath: string;
-  readonly markdownPath: string;
-  readonly summary: string;
-  readonly externalReview: FeedbackExternalReview;
-  readonly missingEvidence: readonly string[];
 }

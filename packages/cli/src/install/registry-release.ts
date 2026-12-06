@@ -101,7 +101,14 @@ export class RegistryReleases {
       return { registry, repository: repository.worktree };
     } catch (error) {
       if (error instanceof CliError && error.code === cliErrorCodes.registryUnavailable) {
-        throw new CliError(cliErrorCodes.sourceUnavailable, "The Pack source is unavailable.");
+        throw new CliError(
+          cliErrorCodes.sourceUnavailable,
+          "The Pack source is unavailable.",
+          undefined,
+          {
+            cause: error,
+          },
+        );
       }
       throw error;
     }

@@ -68,7 +68,7 @@ test("renders a default text error with every public error field", () => {
   const writer = new MemoryWriter();
   const resource = {
     kind: "native" as const,
-    file: "native/darwin-arm64/llama-server",
+    file: "native/darwin-arm64/lore-model",
     check: "missing" as const,
   };
 
@@ -86,7 +86,7 @@ test("renders a default text error with every public error field", () => {
   message: A different Lorelum build owns the local backend.
   resource:
     kind: native
-    file: native/darwin-arm64/llama-server
+    file: native/darwin-arm64/lore-model
     check: missing
 diagnostics:
   traceId: 00000000-0000-4000-8000-000000000002
@@ -161,4 +161,27 @@ test.each([
     }),
   ).toThrow(TypeError);
   expect(writer.value).toBe("");
+});
+
+test("keeps exact-length safe messages untruncated up to maxLength", () => {
+  const exact400 = "a".repeat(400);
+  const exact399 = "b".repeat(399);
+  const writer400 = new MemoryWriter();
+  const writer399 = new MemoryWriter();
+  renderResult(writer400, "json", {
+    kind: "failure",
+    command: "query",
+    code: "usage.invalid",
+    message: exact400,
+    diagnostics: { traceId: "00000000-0000-4000-8000-000000000005" as never },
+  });
+  renderResult(writer399, "json", {
+    kind: "failure",
+    command: "query",
+    code: "usage.invalid",
+    message: exact399,
+    diagnostics: { traceId: "00000000-0000-4000-8000-000000000006" as never },
+  });
+  expect(JSON.parse(writer400.value).error.message).toBe(exact400);
+  expect(JSON.parse(writer399.value).error.message).toBe(exact399);
 });

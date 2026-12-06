@@ -156,26 +156,8 @@ export function parseFeedbackDraftInput(value: unknown): FeedbackDraftInput {
 }
 
 function factForReport(fact: TraceDiagnosticFact): FeedbackDiagnosticFact {
-  return {
-    event: fact.event,
-    time: fact.time,
-    ...(fact.requestId === undefined ? {} : { requestId: fact.requestId }),
-    ...(fact.operationId === undefined ? {} : { operationId: fact.operationId }),
-    ...(fact.preparationId === undefined ? {} : { preparationId: fact.preparationId }),
-    ...(fact.nativeRunId === undefined ? {} : { nativeRunId: fact.nativeRunId }),
-    ...(fact.route === undefined ? {} : { route: fact.route }),
-    ...(fact.method === undefined ? {} : { method: fact.method }),
-    ...(fact.status === undefined ? {} : { status: fact.status }),
-    ...(fact.buildIdentity === undefined ? {} : { buildIdentity: fact.buildIdentity }),
-    ...(fact.readiness === undefined ? {} : { readiness: fact.readiness }),
-    ...(fact.exitCode === undefined ? {} : { exitCode: fact.exitCode }),
-    ...(fact.signal === undefined ? {} : { signal: fact.signal }),
-    ...(fact.stdoutBytes === undefined ? {} : { stdoutBytes: fact.stdoutBytes }),
-    ...(fact.stderrBytes === undefined ? {} : { stderrBytes: fact.stderrBytes }),
-    ...(fact.durationMs === undefined ? {} : { durationMs: fact.durationMs }),
-    ...(fact.count === undefined ? {} : { count: fact.count }),
-    ...(fact.code === undefined ? {} : { code: fact.code }),
-  };
+  const { traceId: _traceId, ...rest } = fact;
+  return rest;
 }
 
 function rawEvidence(
@@ -184,15 +166,8 @@ function rawEvidence(
     "query" | "practice-content" | "path" | "native-output" | "raw-error" | "conversation-excerpt"
   >,
   text: string,
-  source: "input" | "trace",
-  traceId?: TraceId,
 ): FeedbackEvidence {
-  return {
-    type,
-    source,
-    text,
-    ...(traceId === undefined ? {} : { traceId }),
-  };
+  return { type, source: "input", text };
 }
 
 const credentialPatterns: readonly [RegExp, string][] = [
@@ -257,16 +232,15 @@ export function reportFromInput(input: FeedbackDraftInput): FeedbackReport {
     { type: "user-observation", source: "input", text: input.observed },
   ];
   const selected = input.selected;
-  if (selected?.query !== undefined) evidence.push(rawEvidence("query", selected.query, "input"));
+  if (selected?.query !== undefined) evidence.push(rawEvidence("query", selected.query));
   if (selected?.practiceContent !== undefined)
-    evidence.push(rawEvidence("practice-content", selected.practiceContent, "input"));
-  for (const path of selected?.paths ?? []) evidence.push(rawEvidence("path", path, "input"));
+    evidence.push(rawEvidence("practice-content", selected.practiceContent));
+  for (const path of selected?.paths ?? []) evidence.push(rawEvidence("path", path));
   if (selected?.nativeOutput !== undefined)
-    evidence.push(rawEvidence("native-output", selected.nativeOutput, "input"));
-  if (selected?.rawError !== undefined)
-    evidence.push(rawEvidence("raw-error", selected.rawError, "input"));
+    evidence.push(rawEvidence("native-output", selected.nativeOutput));
+  if (selected?.rawError !== undefined) evidence.push(rawEvidence("raw-error", selected.rawError));
   if (selected?.conversationExcerpt !== undefined) {
-    evidence.push(rawEvidence("conversation-excerpt", selected.conversationExcerpt, "input"));
+    evidence.push(rawEvidence("conversation-excerpt", selected.conversationExcerpt));
   }
   return contextualReport(input, evidence);
 }
@@ -315,6 +289,15 @@ export function reportFromTrace(
   return report;
 }
 
+function fencedBlock(language: string, body: string): readonly string[] {
+  let longest = 0;
+  for (const match of body.matchAll(/`+/g)) {
+    if (match[0].length > longest) longest = match[0].length;
+  }
+  const fence = "`".repeat(Math.max(3, longest + 1));
+  return [`${fence}${language}`, body, fence];
+}
+
 export function renderReportMarkdown(report: FeedbackReport): string {
   const lines = [
     `# Lorelum ${report.kind} feedback draft`,
@@ -352,17 +335,19 @@ export function renderReportMarkdown(report: FeedbackReport): string {
     lines.push("No readable local evidence was available for this draft.");
   for (const item of report.evidence) {
     if (item.type === "diagnostic-facts") {
-      lines.push("### Diagnostic facts", "", "```json", JSON.stringify(item.facts, null, 2), "```");
+      lines.push(
+        "### Diagnostic facts",
+        "",
+        ...fencedBlock("json", JSON.stringify(item.facts, null, 2)),
+      );
     } else if (item.type === "detailed-logs") {
       lines.push(
         `### Detailed ${item.level} logs`,
         "",
-        "```json",
-        JSON.stringify(item.records, null, 2),
-        "```",
+        ...fencedBlock("json", JSON.stringify(item.records, null, 2)),
       );
     } else {
-      lines.push(`### ${item.type}`, "", "```text", item.text, "```");
+      lines.push(`### ${item.type}`, "", ...fencedBlock("text", item.text));
     }
   }
   lines.push("", "## Evidence limits", "");

@@ -22,17 +22,18 @@ logger 会自动排除明确的 credential key 和 Bearer-like 值：Authorizati
 
 日志入口创建并限制 `LogRecord`；受控 sink 的 `write` 与 `serializeLogRecord` 消费规范记录，不再重新脱敏、规范化或做完整 schema 检查。直接向 sink 写事件的调用者先使用 `createLogRecord(input)`；普通业务优先使用上面的 logger。保留入口的 transport byte bound 与 sink 的私有路径、编码、I/O 责任，不为减少编码增加持久标记或另一套事件类型。
 
-普通 CLI 只保留一套 `cli.command.started/completed` 生命周期证据；失败的 error/stack 是独立证据，不用完成摘要取代。`serializeError` 会沿 `.cause` 链有界序列化根因，Backend `PrivateJsonlSink` 也会对超大单条记录做有界截断；因此 Engine、Backend、CLI 在跨层转译错误（含 `CliError`、`invalidInvocationError`、`BackendError`、`StoreRecoveryRequiredError` 等）时必须传递 `{ cause }`，不得吞掉底层异常，对非致命降级（如批量更新单项失败、项目 Pack 加载跳过、Hook 配置回退）及子进程（如 omp extension subprocess）失败也应保留根因或有界 stderr 以便排查，同时保持面向用户的 `error.message` 简短安全。`collectTraceLogs` 单次扫描受管文件，分别保存 direct 与全局 relation 有界窗口，沿匿名原子关系收集 shared lifecycle；不得先截断全局窗口再寻找 direct，或穿越另一 trace 的 context。
+普通 CLI 业务命令保留一条 `cli.command.completed` 生命周期摘要（`--help`/`--version` 默认不落盘，`--debug` 时记录）；失败的 error/stack 作为独立 `command.failed` 证据，不用完成摘要取代。Hook 先读 stdin 解析真实 `event` 与 `sessionId`：默认 `info` 级别下高频无操作事件（返回 `{}`）不落盘，仅在产生实际动作、发生降级或开启 `--debug` / `logging.level: debug` 时记录 `hook.completed` / `hook.degraded`。`serializeError` 会沿 `.cause` 链有界序列化根因，Backend `PrivateJsonlSink` 也会对超大单条记录做有界截断；因此 Engine、Backend、CLI 在跨层转译错误（含 `CliError`、`invalidInvocationError`、`BackendError`、`StoreRecoveryRequiredError` 等）时必须传递 `{ cause }`，不得吞掉底层异常，对非致命降级（如批量更新单项失败、项目 Pack 加载跳过、Hook 配置回退）及子进程（如 omp extension subprocess）失败也应保留根因或有界 stderr 以便排查，同时保持面向用户的 `error.message` 简短安全。`collectTraceLogs` 单次扫描受管文件，分别保存 direct 与全局 relation 有界窗口，沿匿名原子关系收集 shared lifecycle；不得先截断全局窗口再寻找 direct，或穿越另一 trace 的 context。
 
 ## 文件、等级与查看
 
 用户级根目录是 `~/.lorelum/logs/`：
 
-- CLI：`cli/<date>/<traceId>.jsonl`
-- Hook：`hooks/<host>/<date>/<traceId>.jsonl`
+- 绑定会话的 Hook 与 CLI：`sessions/<host>/<sessionId>.jsonl`（同一场对话的 Hook 与 CLI 命令按时间顺序聚在同一个文件里，方便端到端排查）
+- 未绑定会话的独立 CLI：`cli/<date>.jsonl`
+- 无法解析会话 ID 的异常 Hook：`hooks/<host>/<date>.jsonl`
 - Backend：`backend/current.jsonl` 和有限轮转文件
 
-短命令与 Hook 使用各自的段文件，避免并发 append 混写；Backend 是长驻进程，使用轮转文件。自动创建的文件应为当前用户私有。普通写入、rotation、flush 或 cleanup I/O 故障只禁用对应 sink，不能改变已经完成的 query/index/model/Hook 结果；不安全的目标路径仍必须失败，不能写到未知位置。
+单条 JSONL 记录以 `O_APPEND` 原子追加到对应会话文件或按天文件，避免单次调用产生大量碎文件冲刷保留上限；Backend 是长驻进程，使用轮转文件。自动创建的文件应为当前用户私有。普通写入、rotation、flush 或 cleanup I/O 故障只禁用对应 sink，不能改变已经完成的 query/index/model/Hook 结果；不安全的目标路径仍必须失败，不能写到未知位置。
 
 用户和开发者不要直接依赖 JSONL 行结构。使用 CLI：
 

@@ -1,4 +1,5 @@
 export {
+  projectTraceDiagnosticFacts,
   readTraceDiagnosticFacts,
   type ReadTraceDiagnosticFactsOptions,
   type TraceDiagnosticFact,

@@ -1,9 +1,10 @@
 import {
+  projectTraceDiagnosticFacts,
   readTraceDiagnosticFacts,
   type TraceDiagnosticProjection,
 } from "@lorelum/backend/diagnostics";
-import { defaultFeedbackDirectory } from "@lorelum/config";
-import { isTraceId, type TraceId } from "@lorelum/log";
+import { defaultFeedbackDirectory, defaultLogDirectory } from "@lorelum/config";
+import { collectTraceLogs, isTraceId, type TraceId } from "@lorelum/log";
 
 import type { JsonSchema, JsonValue } from "../output/protocol.js";
 import type { CommandDefinition } from "../registry.js";
@@ -16,7 +17,12 @@ import {
   reportFromTrace,
 } from "./report.js";
 import { feedbackKinds, type FeedbackKind, type FeedbackReport } from "./types.js";
-import { readTraceLogs, type FeedbackLogLevel, type TraceLogSelection } from "./logs.js";
+import {
+  readTraceLogs,
+  selectTraceLogs,
+  type FeedbackLogLevel,
+  type TraceLogSelection,
+} from "./logs.js";
 
 export interface FeedbackCommandServices {
   readonly readTraceDiagnostics: (traceId: TraceId) => Promise<TraceDiagnosticProjection>;
@@ -146,11 +152,24 @@ export function createFeedbackCommand(
         if (typeof traceValue !== "string" || !isTraceId(traceValue) || !isKind(kindValue)) {
           throw invalidInvocationError("--trace-id must be a valid trace ID and requires --kind.");
         }
-        const projection = await services.readTraceDiagnostics(traceValue);
-        const detailed = await (services.readTraceLogs ?? readTraceLogs)(
-          traceValue,
-          includeLogs === "debug" ? "debug" : "info",
-        );
+        const level: FeedbackLogLevel = includeLogs === "debug" ? "debug" : "info";
+        let projection: TraceDiagnosticProjection;
+        let detailed: TraceLogSelection;
+        if (
+          services.readTraceDiagnostics === readTraceDiagnosticFacts &&
+          services.readTraceLogs === undefined
+        ) {
+          const collection = await collectTraceLogs({
+            rootDirectory: invocation.logDirectory ?? defaultLogDirectory(),
+            traceId: traceValue,
+            limit: 1_000,
+          });
+          projection = projectTraceDiagnosticFacts(traceValue, collection);
+          detailed = selectTraceLogs(traceValue, level, collection);
+        } else {
+          projection = await services.readTraceDiagnostics(traceValue);
+          detailed = await (services.readTraceLogs ?? readTraceLogs)(traceValue, level);
+        }
         report = reportFromTrace(traceValue, kindValue, projection, detailed);
       } else {
         if (typeof inputValue !== "string" || includeLogs !== undefined)

@@ -120,16 +120,28 @@ async function scanTranscriptForCheckpoint(
       const chunk = buffer.subarray(0, bytesRead);
       let segmentStart = 0;
 
-      while (segmentStart < chunk.length) {
-        const newlineIndex = chunk.indexOf(0x0a, segmentStart);
-        if (newlineIndex === -1) break;
-
+      // Finish any line carried across the previous chunk boundary before checking fast-skip.
+      if (pendingBytes > 0 || lineOverflow) {
+        const newlineIndex = chunk.indexOf(0x0a, 0);
+        if (newlineIndex === -1) {
+          if (!lineOverflow) {
+            if (pendingBytes + chunk.length <= maxLineBytes) {
+              pendingChunks.push(Buffer.from(chunk));
+              pendingBytes += chunk.length;
+            } else {
+              pendingChunks = [];
+              pendingBytes = 0;
+              lineOverflow = true;
+            }
+          }
+          position += bytesRead;
+          continue;
+        }
         lastCompleteOffset = position + newlineIndex + 1;
         if (!lineOverflow) {
-          const segment = chunk.subarray(segmentStart, newlineIndex);
+          const segment = chunk.subarray(0, newlineIndex);
           if (pendingBytes + segment.length <= maxLineBytes) {
-            const line =
-              pendingChunks.length === 0 ? segment : Buffer.concat([...pendingChunks, segment]);
+            const line = Buffer.concat([...pendingChunks, segment]);
             const step = parseCheckpointStep(line);
             if (step !== undefined) {
               maxStep = maxStep === undefined ? step : Math.max(maxStep, step);
@@ -142,14 +154,47 @@ async function scanTranscriptForCheckpoint(
         segmentStart = newlineIndex + 1;
       }
 
-      if (segmentStart < chunk.length && !lineOverflow) {
+      // Fast-path chunks that contain no `"CHECKPOINT"` bytes: jump straight to the last newline.
+      if (segmentStart < chunk.length && chunk.indexOf(CHECKPOINT_MARKER, segmentStart) === -1) {
+        const lastNewline = chunk.lastIndexOf(0x0a);
+        if (lastNewline >= segmentStart) {
+          lastCompleteOffset = position + lastNewline + 1;
+          segmentStart = lastNewline + 1;
+        }
+        if (segmentStart < chunk.length) {
+          const tail = chunk.subarray(segmentStart);
+          if (tail.length <= maxLineBytes) {
+            pendingChunks.push(Buffer.from(tail));
+            pendingBytes = tail.length;
+          } else {
+            lineOverflow = true;
+          }
+        }
+        position += bytesRead;
+        continue;
+      }
+
+      while (segmentStart < chunk.length) {
+        const newlineIndex = chunk.indexOf(0x0a, segmentStart);
+        if (newlineIndex === -1) break;
+
+        lastCompleteOffset = position + newlineIndex + 1;
+        const segment = chunk.subarray(segmentStart, newlineIndex);
+        if (segment.length <= maxLineBytes) {
+          const step = parseCheckpointStep(segment);
+          if (step !== undefined) {
+            maxStep = maxStep === undefined ? step : Math.max(maxStep, step);
+          }
+        }
+        segmentStart = newlineIndex + 1;
+      }
+
+      if (segmentStart < chunk.length) {
         const tail = chunk.subarray(segmentStart);
-        if (pendingBytes + tail.length <= maxLineBytes) {
+        if (tail.length <= maxLineBytes) {
           pendingChunks.push(Buffer.from(tail));
-          pendingBytes += tail.length;
+          pendingBytes = tail.length;
         } else {
-          pendingChunks = [];
-          pendingBytes = 0;
           lineOverflow = true;
         }
       }
@@ -248,9 +293,10 @@ export function createAgyCompactTracker(
           nextCursor: { offset: scan.nextOffset, lastCheckpointStep: scan.checkpointStep },
         };
       }
+      const baseOffset = existing?.offset ?? 0;
       if (
-        existing !== undefined &&
-        (scan.truncated || scan.nextOffset - existing.offset >= advanceThresholdBytes)
+        (existing !== undefined && scan.truncated) ||
+        scan.nextOffset - baseOffset >= advanceThresholdBytes
       ) {
         await commit(session, { offset: scan.nextOffset, lastCheckpointStep: lastStep }).catch(
           () => {},

@@ -14,12 +14,15 @@ export async function runHook(endpoint: HookEndpoint, io: HookIO): Promise<0> {
     }
     const response = await endpoint.handle(payload, { byteLength });
     io.stdout.write(`${JSON.stringify(response)}\n`);
+    io.onResult?.({ response, degraded: false });
   } catch (error) {
     io.log?.error("hook.degraded", { host: io.host }, error);
     io.stderr.write(
       `lore hook ${io.host} degraded: ${error instanceof Error ? error.message : String(error)}\n`,
     );
-    io.stdout.write(`${JSON.stringify(endpoint.fallback(payload))}\n`);
+    const fallback = endpoint.fallback(payload);
+    io.stdout.write(`${JSON.stringify(fallback)}\n`);
+    io.onResult?.({ response: fallback, degraded: true, error });
   }
   return 0;
 }

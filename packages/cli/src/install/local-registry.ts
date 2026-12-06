@@ -1,12 +1,10 @@
-import { lstat, realpath } from "node:fs/promises";
+import { realpath, stat } from "node:fs/promises";
 
 import type { Registry } from "@lorelum/format";
 
 import { CliError, cliErrorCodes } from "../runtime/errors.js";
-import { decodeRegistryDescriptor } from "./load-registry.js";
+import { decodeRegistryDescriptor, MAX_REGISTRY_BYTES } from "./load-registry.js";
 import { runLocalGit, type MaterializeGitRunner } from "./materialize-source.js";
-
-const MAX_REGISTRY_BYTES = 256 * 1024;
 
 export interface LocalRegistryRepository {
   readonly worktree: string;
@@ -30,8 +28,8 @@ async function canonicalWorktree(directory: string, git: MaterializeGitRunner): 
   let candidate: string;
   try {
     candidate = await realpath(directory);
-    const info = await lstat(candidate);
-    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("not a directory");
+    const info = await stat(candidate);
+    if (!info.isDirectory()) throw new Error("not a directory");
   } catch (error) {
     throw unavailable(error);
   }

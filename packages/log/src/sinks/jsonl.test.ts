@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
 import { createLogRecord } from "../record.js";
+import { readManagedLogs } from "../reader.js";
 import { JsonlFileSink } from "./jsonl.js";
 
 async function fixture(run: (root: string) => Promise<void>) {
@@ -225,3 +226,23 @@ test.skipIf(process.platform === "win32")(
       expect(await readFile(redirected, "utf8")).toBe("preserve me");
     }),
 );
+
+test("rotates before exceeding 1 MiB so appended records remain readable via readManagedLogs", async () =>
+  fixture(async (root) => {
+    const logRoot = join(root, "logs");
+    const path = join(logRoot, "cli", "2026-12-06.jsonl");
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    // Seed a near-cap log file (~949 KB) so the next append triggers rotation below 1 MiB.
+    const fillerLine = `${JSON.stringify(createLogRecord({ level: "info", source: "cli", message: "old", context: { pad: "x".repeat(900) } }))}\n`;
+    await writeFile(path, fillerLine.repeat(950), { mode: 0o600 });
+
+    const sink = new JsonlFileSink(path, logRoot, root);
+    await sink.write(
+      createLogRecord({ level: "info", source: "cli", message: "fresh-after-rotate" }),
+    );
+    await sink.close();
+    expect(sink.failure).toBeUndefined();
+
+    const read = await readManagedLogs({ rootDirectory: logRoot, limit: 10 });
+    expect(read.records.some((record) => record.message === "fresh-after-rotate")).toBe(true);
+  }));

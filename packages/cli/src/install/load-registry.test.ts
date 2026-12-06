@@ -7,7 +7,7 @@ import {
   gitRunnerMappingLocators,
   removeDescriptorRepository,
   runFixtureGit,
-} from "./git-test-support.js";
+} from "./git.test-helper.js";
 import type { MaterializeGitRunner } from "./materialize-source.js";
 import { loadRegistry, resolveRegistryRepository } from "./load-registry.js";
 
