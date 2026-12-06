@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import { mkdtemp, mkdir, rm, writeFile, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { ConfigError, loadConfig } from "./load";
+import { ConfigError } from "../failure";
+import { loadConfig } from "./load";
 
 async function fixture(run: (homeDirectory: string, filePath: string) => Promise<void>) {
   const home = await mkdtemp(join(tmpdir(), "lorelum-shared-config-"));

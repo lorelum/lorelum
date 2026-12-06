@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -54,6 +54,39 @@ test("prunes only expired managed JSONL files", async () => {
       maxAgeDays: 1,
     });
     expect(result.deletedFiles).toBe(2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("orders rotated siblings (.1 older than active .jsonl) when mtime matches", async () => {
+  const root = await mkdtemp(join(tmpdir(), "lorelum-log-rotate-order-"));
+  try {
+    const dir = join(root, "cli");
+    await mkdir(dir, { recursive: true });
+    const older = createLogRecord({
+      time: "2026-12-06T00:00:01.000Z",
+      level: "info",
+      source: "cli",
+      message: "older-rotated",
+    });
+    const newer = createLogRecord({
+      time: "2026-12-06T00:00:02.000Z",
+      level: "info",
+      source: "cli",
+      message: "newer-active",
+    });
+    const backup = join(dir, "2026-12-06.jsonl.1");
+    const active = join(dir, "2026-12-06.jsonl");
+    await writeFile(backup, `${JSON.stringify(older)}\n`);
+    await writeFile(active, `${JSON.stringify(newer)}\n`);
+    const sameTime = new Date("2026-12-06T00:00:02.000Z");
+    await utimes(backup, sameTime, sameTime);
+    await utimes(active, sameTime, sameTime);
+
+    const result = await readManagedLogs({ rootDirectory: root, limit: 1 });
+    expect(result.records.map((r) => r.message)).toEqual(["newer-active"]);
+    expect(result.truncated).toBe(true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

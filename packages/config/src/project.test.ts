@@ -38,6 +38,18 @@ test("loads an optional incremental project layer without writing files", () =>
         packs: { platform: { enabled: true, priority: 100 } },
       },
     });
+
+    await writeFile(paths.configFile, "# comment only\n\n  # indented comment\n");
+    expect(await loadProjectConfig(root)).toEqual({ state: "valid", config: {} });
+
+    await writeFile(paths.configFile, "null\n");
+    expect(await loadProjectConfig(root)).toEqual({ state: "invalid", config: {} });
+
+    await writeFile(paths.configFile, "# bad\u0000comment\n");
+    expect(await loadProjectConfig(root)).toEqual({ state: "invalid", config: {} });
+
+    await writeFile(paths.configFile, "\u00a0# nbsp before comment\n");
+    expect(await loadProjectConfig(root)).toEqual({ state: "invalid", config: {} });
   }));
 
 test("turns damaged or oversized project configuration into a recoverable invalid layer", () =>
@@ -107,3 +119,15 @@ test("project configuration is an immutable snapshot of caller-owned pack settin
     Object.assign(config.packs!, { another: { enabled: false } });
   }).toThrow(TypeError);
 });
+
+test.skipIf(process.platform === "win32")(
+  "rejects a FIFO at .lorelum/config.yaml without hanging",
+  () =>
+    fixture(async (root) => {
+      const paths = resolveProjectPaths(root);
+      await mkdir(paths.lorelumDirectory);
+      const mkfifo = Bun.spawnSync(["mkfifo", paths.configFile]);
+      if (mkfifo.exitCode !== 0) return;
+      expect(await loadProjectConfig(root)).toEqual({ state: "invalid", config: {} });
+    }),
+);

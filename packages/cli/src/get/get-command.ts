@@ -5,7 +5,7 @@ import {
   type LocalStore,
   type StorageRoot,
 } from "@lorelum/engine";
-import { ID_REGEX } from "@lorelum/format";
+import { ID_REGEX } from "@lorelum/format/primitives";
 import type { ReadHint } from "@lorelum/backend/client";
 
 import type { CommandDefinition } from "../registry.js";

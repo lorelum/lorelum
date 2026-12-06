@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { lstat, mkdir, open } from "node:fs/promises";
 import type { FileHandle } from "node:fs/promises";
-import { join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 /* eslint-disable no-await-in-loop -- Each path segment must be checked and tightened in order. */
 
 /** The two managed shapes a diagnostics target can have. */
@@ -33,6 +33,11 @@ export type ManagedTargetVerdict =
   | { readonly verdict: "safe" }
   | { readonly verdict: "repairable"; readonly mode: number }
   | { readonly verdict: "unsafe"; readonly reason: UnsafeTargetReason };
+
+export interface HandleInspection {
+  readonly verdict: ManagedTargetVerdict;
+  readonly size: number;
+}
 
 export interface EvaluateManagedTargetOptions {
   readonly platform?: NodeJS.Platform;
@@ -120,20 +125,19 @@ export class ManagedLogLocationError extends Error {
  */
 export async function inspectAndTightenHandle(
   handle: FileHandle,
-  path: string,
   kind: ManagedTargetKind,
-): Promise<ManagedTargetVerdict> {
+): Promise<HandleInspection> {
   const before = await handle.stat();
   const verdict = evaluateManagedTarget(factsFromStats(before), kind);
   if (verdict.verdict !== "repairable") {
-    return verdict;
+    return { verdict, size: before.size };
   }
   await handle.chmod(verdict.mode);
   const after = await handle.stat();
   if ((after.mode & GROUP_OTHER_BITS) !== 0) {
-    return { verdict: "unsafe", reason: "owner-bits-insufficient" };
+    return { verdict: { verdict: "unsafe", reason: "owner-bits-insufficient" }, size: after.size };
   }
-  return { verdict: "safe" };
+  return { verdict: { verdict: "safe" }, size: after.size };
 }
 
 const DIRECTORY_FLAGS = constants.O_RDONLY | constants.O_DIRECTORY | (constants.O_NOFOLLOW ?? 0);
@@ -167,20 +171,26 @@ export async function openFailureReason(path: string, error: unknown): Promise<U
  * private; privacy below the root is the subtree walk's job.
  */
 async function gateTrustedDirectory(trusted: string): Promise<void> {
-  await mkdir(trusted, { recursive: true, mode: 0o700 }).catch((error: unknown) => {
-    // An existing odd shape (symlink, plain file) must surface as the typed
-    // verdict below, not as a raw mkdir failure — including the platform
-    // specific codes Windows can report for such paths.
-    if (
-      !hasCode(error, "EEXIST") &&
-      !hasCode(error, "ENOTDIR") &&
-      !hasCode(error, "ELOOP") &&
-      !hasCode(error, "EPERM")
-    ) {
-      throw error;
-    }
+  let info = await lstat(trusted).catch((error: unknown) => {
+    if (isMissing(error)) return undefined;
+    throw error;
   });
-  const info = await lstat(trusted);
+  if (info === undefined) {
+    await mkdir(trusted, { recursive: true, mode: 0o700 }).catch((error: unknown) => {
+      // An existing odd shape (symlink, plain file) must surface as the typed
+      // verdict below, not as a raw mkdir failure — including the platform
+      // specific codes Windows can report for such paths.
+      if (
+        !hasCode(error, "EEXIST") &&
+        !hasCode(error, "ENOTDIR") &&
+        !hasCode(error, "ELOOP") &&
+        !hasCode(error, "EPERM")
+      ) {
+        throw error;
+      }
+    });
+    info = await lstat(trusted);
+  }
   if (info.isSymbolicLink()) throw new ManagedLogLocationError("symlink", trusted);
   if (!info.isDirectory()) throw new ManagedLogLocationError("wrong-type", trusted);
   const currentUid = process.getuid?.();
@@ -196,14 +206,16 @@ async function gateTrustedDirectory(trusted: string): Promise<void> {
  * descriptor it is then verified on (umask-proof, never path-chmodded).
  */
 async function ensureManagedSegment(directory: string): Promise<void> {
-  // One lstat keeps symlink refusal platform-independent: Windows has no
-  // O_NOFOLLOW, so the open below would follow a reparse point there.
-  const existing = await lstat(directory).catch((error: unknown) => {
-    if (isMissing(error)) return undefined;
-    throw error;
-  });
-  if (existing !== undefined && existing.isSymbolicLink()) {
-    throw new ManagedLogLocationError("symlink", directory);
+  // On Windows (no O_NOFOLLOW), pre-check lstat so open() cannot follow a reparse point.
+  // On POSIX, DIRECTORY_FLAGS includes O_NOFOLLOW and openFailureReason maps ELOOP/ENOTDIR.
+  if (constants.O_NOFOLLOW === undefined) {
+    const existing = await lstat(directory).catch((error: unknown) => {
+      if (isMissing(error)) return undefined;
+      throw error;
+    });
+    if (existing !== undefined && existing.isSymbolicLink()) {
+      throw new ManagedLogLocationError("symlink", directory);
+    }
   }
   let handle: FileHandle | undefined;
   let created = false;
@@ -233,7 +245,7 @@ async function ensureManagedSegment(directory: string): Promise<void> {
     // on a directory handle is EPERM there, so creating stays as-is (privacy
     // comes from the profile's ACL boundary).
     if (created && process.platform !== "win32") await handle.chmod(0o700);
-    const verdict = await inspectAndTightenHandle(handle, directory, "directory");
+    const { verdict } = await inspectAndTightenHandle(handle, "directory");
     if (verdict.verdict === "unsafe") {
       throw new ManagedLogLocationError(verdict.reason, directory);
     }
@@ -245,7 +257,7 @@ async function ensureManagedSegment(directory: string): Promise<void> {
 function relativeSegments(trusted: string, target: string): readonly string[] {
   const suffix = relative(trusted, target);
   if (suffix === "") return [];
-  if (suffix === ".." || suffix.startsWith(`..${sep}`)) {
+  if (isAbsolute(suffix) || suffix === ".." || suffix.startsWith(`..${sep}`)) {
     throw new Error("Managed log directory escaped its root.");
   }
   return suffix.split(sep).filter(Boolean);

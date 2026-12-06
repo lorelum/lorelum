@@ -5,7 +5,7 @@ import {
   type LocalStore,
   type StorageRoot,
 } from "@lorelum/engine";
-import { PACK_NAME_REGEX } from "@lorelum/format";
+import { PACK_NAME_REGEX } from "@lorelum/format/primitives";
 
 import type { JsonSchema, JsonValue } from "../output/protocol.js";
 import type { CommandDefinition } from "../registry.js";

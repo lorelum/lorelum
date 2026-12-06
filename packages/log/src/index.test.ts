@@ -120,4 +120,8 @@ test("captures logger context independently and normalizes each message context"
   expect(sink.records[1]?.context?.nested).toEqual({ path: "/child" });
   expect(sink.records[2]?.context?.nested).toEqual({ path: "/original" });
   expect(JSON.stringify(sink.records)).not.toContain("must-not-serialize");
+
+  const cleared = child.with({ requestId: "default-id" });
+  cleared.info("cleared-correlation", { requestId: undefined });
+  expect(sink.records[3]?.requestId).toBeUndefined();
 });

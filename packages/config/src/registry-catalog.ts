@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { lstat, mkdir, open, rename, unlink, type FileHandle } from "node:fs/promises";
+import { constants } from "node:fs";
+import { lstat, mkdir, open, rename, stat, unlink, type FileHandle } from "node:fs/promises";
 import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 
 import { dump, JSON_SCHEMA, load } from "js-yaml";
@@ -67,6 +68,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
+function createRegistryMap(
+  entries?: Readonly<Record<string, RegistryCatalogSource>>,
+): Record<string, RegistryCatalogSource> {
+  const map = Object.create(null) as Record<string, RegistryCatalogSource>;
+  if (entries !== undefined) {
+    Object.assign(map, entries);
+  }
+  return map;
+}
+
 /** Registry maps and their source nodes are frozen at their construction boundaries. */
 function freezeCatalog(
   defaultAlias: string | undefined,
@@ -78,13 +89,7 @@ function freezeCatalog(
   });
 }
 
-function emptyCatalog(): RegistryCatalog {
-  return freezeCatalog(undefined, Object.freeze({}));
-}
-
-function isMissing(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
-}
+const EMPTY_CATALOG: RegistryCatalog = freezeCatalog(undefined, Object.freeze(createRegistryMap()));
 
 function errorCode(error: unknown): string | undefined {
   return typeof error === "object" &&
@@ -145,7 +150,7 @@ export function validateRemoteLocator(locator: string): void {
 
   if (locator.startsWith("https://") || locator.startsWith("ssh://")) {
     const rawPathStart = locator.indexOf("/", locator.indexOf("://") + 3);
-    const rawPath = rawPathStart === -1 ? "" : locator.slice(rawPathStart).split(/[?#]/u, 1)[0]!;
+    const rawPath = rawPathStart === -1 ? "" : locator.slice(rawPathStart);
     validateRemoteRepositoryPath(rawPath);
     let url: URL;
     try {
@@ -158,8 +163,6 @@ export function validateRemoteLocator(locator: string): void {
     if (
       (!isHttps && !isSsh) ||
       url.hostname === "" ||
-      url.search !== "" ||
-      url.hash !== "" ||
       (isHttps && (url.username !== "" || url.password !== "")) ||
       (isSsh &&
         (url.password !== "" || (url.username !== "" && !/^[A-Za-z0-9._-]+$/u.test(url.username))))
@@ -193,8 +196,9 @@ function validateSource(source: RegistryCatalogSource): void {
   }
   if (
     source.kind !== "local-git" ||
-    !isAbsolute(source.worktree) ||
+    typeof source.worktree !== "string" ||
     source.worktree.length === 0 ||
+    !isAbsolute(source.worktree) ||
     hasForbiddenLocatorCharacters(source.worktree) ||
     resolve(source.worktree) !== source.worktree
   ) {
@@ -221,19 +225,12 @@ function parseCatalog(value: unknown): RegistryCatalog {
     throw new RegistryCatalogError();
   }
   const defaultAlias = value.default;
-  if (
-    defaultAlias !== undefined &&
-    (typeof defaultAlias !== "string" ||
-      defaultAlias === "official" ||
-      !ALIAS_PATTERN.test(defaultAlias))
-  ) {
-    throw new RegistryCatalogError();
+  if (defaultAlias !== undefined) {
+    if (typeof defaultAlias !== "string") throw new RegistryCatalogError();
+    validateAlias(defaultAlias);
   }
 
-  const registries: Record<string, RegistryCatalogSource> = Object.create(null) as Record<
-    string,
-    RegistryCatalogSource
-  >;
+  const registries = createRegistryMap();
   for (const [alias, rawSource] of Object.entries(value.registries)) {
     validateAlias(alias);
     if (!isPlainObject(rawSource) || typeof rawSource.kind !== "string") {
@@ -265,11 +262,17 @@ function parseCatalog(value: unknown): RegistryCatalog {
     }
     throw new RegistryCatalogError();
   }
-  if (defaultAlias !== undefined && registries[defaultAlias] === undefined)
+  if (defaultAlias !== undefined && !Object.hasOwn(registries, defaultAlias)) {
     throw new RegistryCatalogError();
+  }
   return freezeCatalog(defaultAlias, Object.freeze(registries));
 }
 
+/**
+ * Validate ancestors down to `~/.lorelum`: rejects user-owned symlink
+ * ancestors (including a symlinked `$HOME`) and any symlinked `.lorelum`,
+ * while allowing root-owned OS directory symlinks (e.g. macOS `/var`, `/tmp`).
+ */
 async function inspectParent(directory: string, create: boolean): Promise<void> {
   const absolute = resolve(directory);
   const root = parse(absolute).root;
@@ -281,23 +284,14 @@ async function inspectParent(directory: string, create: boolean): Promise<void> 
     .filter(Boolean)) {
     current = join(current, part);
     const info = await lstat(current).catch((error: unknown) => {
-      if (isMissing(error)) return undefined;
+      if (errorCode(error) === "ENOENT") return undefined;
       throw new RegistryCatalogError();
     });
     if (info === undefined) {
       if (!create) return;
       await mkdir(current, { mode: 0o700 }).catch((error: unknown) => {
-        if (
-          !isMissing(error) &&
-          !(
-            typeof error === "object" &&
-            error !== null &&
-            "code" in error &&
-            error.code === "EEXIST"
-          )
-        ) {
-          throw new RegistryCatalogError();
-        }
+        const code = errorCode(error);
+        if (code !== "ENOENT" && code !== "EEXIST") throw new RegistryCatalogError();
       });
       const created = await lstat(current).catch(() => undefined);
       if (created === undefined || !created.isDirectory() || created.isSymbolicLink()) {
@@ -305,7 +299,15 @@ async function inspectParent(directory: string, create: boolean): Promise<void> 
       }
       continue;
     }
-    if (!info.isDirectory() || info.isSymbolicLink()) {
+    if (info.isSymbolicLink()) {
+      if (current === absolute || process.platform === "win32" || info.uid !== 0) {
+        throw new RegistryCatalogError();
+      }
+      const target = await stat(current).catch(() => undefined);
+      if (target === undefined || !target.isDirectory()) throw new RegistryCatalogError();
+      continue;
+    }
+    if (!info.isDirectory()) {
       throw new RegistryCatalogError();
     }
   }
@@ -313,8 +315,34 @@ async function inspectParent(directory: string, create: boolean): Promise<void> 
 }
 
 async function openExistingCatalog(path: string): Promise<FileHandle | undefined> {
+  if (constants.O_NOFOLLOW !== undefined) {
+    let handle: FileHandle;
+    try {
+      // O_NONBLOCK prevents hanging if a FIFO is placed at the catalog path;
+      // regular files ignore O_NONBLOCK and handle.stat() rejects non-files.
+      handle = await open(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0),
+      );
+    } catch (error) {
+      if (errorCode(error) === "ENOENT") return undefined;
+      throw new RegistryCatalogError();
+    }
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > MAX_CONFIG_BYTES) {
+        throw new RegistryCatalogError();
+      }
+      return handle;
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      if (error instanceof RegistryCatalogError) throw error;
+      throw new RegistryCatalogError();
+    }
+  }
+
   const info = await lstat(path).catch((error: unknown) => {
-    if (isMissing(error)) return undefined;
+    if (errorCode(error) === "ENOENT") return undefined;
     throw new RegistryCatalogError();
   });
   if (info === undefined) return undefined;
@@ -328,10 +356,10 @@ async function openExistingCatalog(path: string): Promise<FileHandle | undefined
   }
 }
 
-async function readCatalogFile(path: string): Promise<RegistryCatalog> {
-  await inspectParent(dirname(path), false);
+async function readCatalogFile(path: string, skipParentCheck = false): Promise<RegistryCatalog> {
+  if (!skipParentCheck) await inspectParent(dirname(path), false);
   const file = await openExistingCatalog(path);
-  if (file === undefined) return emptyCatalog();
+  if (file === undefined) return EMPTY_CATALOG;
   try {
     const source = await file.readFile("utf8");
     if (Buffer.byteLength(source, "utf8") > MAX_CONFIG_BYTES) throw new RegistryCatalogError();
@@ -349,7 +377,7 @@ function serializeCatalog(catalog: RegistryCatalog): string {
   const document = {
     schema_version: SCHEMA_VERSION,
     ...(catalog.defaultAlias === undefined ? {} : { default: catalog.defaultAlias }),
-    registries: Object.fromEntries(Object.entries(catalog.registries)),
+    registries: catalog.registries,
   };
   try {
     const source = `${CATALOG_COMMENT}${dump(document, { noRefs: true, lineWidth: -1 })}`;
@@ -371,10 +399,7 @@ async function acquireLock(path: string): Promise<() => Promise<void>> {
       await lock.close();
       return async () => unlink(lockPath).catch(() => undefined);
     } catch (error) {
-      if (
-        !isMissing(error) &&
-        !(typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST")
-      ) {
+      if (errorCode(error) !== "EEXIST") {
         throw new RegistryCatalogError();
       }
       if (Date.now() >= deadline) throw new RegistryCatalogBusyError();
@@ -385,19 +410,20 @@ async function acquireLock(path: string): Promise<() => Promise<void>> {
 }
 
 async function writeCatalogFile(path: string, catalog: RegistryCatalog): Promise<void> {
+  const serialized = serializeCatalog(catalog);
   const temporary = `${path}.tmp-${randomUUID()}`;
   let created = false;
   try {
     const file = await open(temporary, "wx", 0o600);
     created = true;
     try {
-      await file.writeFile(serializeCatalog(catalog), "utf8");
+      await file.writeFile(serialized, "utf8");
       await file.sync();
     } finally {
-      await file.close();
+      await file.close().catch(() => undefined);
     }
     const existing = await lstat(path).catch((error: unknown) => {
-      if (isMissing(error)) return undefined;
+      if (errorCode(error) === "ENOENT") return undefined;
       throw new RegistryCatalogError();
     });
     if (existing !== undefined && (!existing.isFile() || existing.isSymbolicLink())) {
@@ -449,7 +475,7 @@ async function mutateCatalog<T>(
     await inspectParent(dirname(path), true);
     const release = await acquireLock(path);
     try {
-      const current = await readCatalogFile(path);
+      const current = await readCatalogFile(path, true);
       const next = mutate(current);
       if (next.catalog !== current) await writeCatalogFile(path, next.catalog);
       return next.result;
@@ -477,15 +503,16 @@ export async function addRegistryCatalogSource(
   const snapshot = Object.freeze({ ...source });
   validateSource(snapshot);
   return mutateCatalog<AddRegistryCatalogSourceResult>(options, (catalog) => {
-    const current = catalog.registries[alias];
+    const current = Object.hasOwn(catalog.registries, alias)
+      ? catalog.registries[alias]
+      : undefined;
     if (current !== undefined) {
       if (!sourcesEqual(current, snapshot)) throw new RegistryCatalogConflictError();
       return Object.freeze({ catalog, result: Object.freeze({ catalog, idempotent: true }) });
     }
-    const next = freezeCatalog(
-      catalog.defaultAlias,
-      Object.freeze({ ...catalog.registries, [alias]: snapshot }),
-    );
+    const registries = createRegistryMap(catalog.registries);
+    registries[alias] = snapshot;
+    const next = freezeCatalog(catalog.defaultAlias, Object.freeze(registries));
     return Object.freeze({
       catalog: next,
       result: Object.freeze({ catalog: next, idempotent: false }),
@@ -499,8 +526,8 @@ export async function removeRegistryCatalogSource(
 ): Promise<RegistryCatalog> {
   validateAlias(alias);
   return mutateCatalog(options, (catalog) => {
-    if (catalog.registries[alias] === undefined) throw new RegistryCatalogNotFoundError();
-    const registries = { ...catalog.registries };
+    if (!Object.hasOwn(catalog.registries, alias)) throw new RegistryCatalogNotFoundError();
+    const registries = createRegistryMap(catalog.registries);
     delete registries[alias];
     const next = freezeCatalog(
       catalog.defaultAlias === alias ? undefined : catalog.defaultAlias,
@@ -517,7 +544,7 @@ export async function setRegistryCatalogDefault(
   if (alias !== undefined && alias !== "official") validateAlias(alias);
   return mutateCatalog(options, (catalog) => {
     const defaultAlias = alias === undefined || alias === "official" ? undefined : alias;
-    if (defaultAlias !== undefined && catalog.registries[defaultAlias] === undefined) {
+    if (defaultAlias !== undefined && !Object.hasOwn(catalog.registries, defaultAlias)) {
       throw new RegistryCatalogNotFoundError();
     }
     const next = freezeCatalog(defaultAlias, catalog.registries);

@@ -22,6 +22,7 @@ import {
   RegistryCatalogBusyError,
   RegistryCatalogConflictError,
   RegistryCatalogError,
+  RegistryCatalogNotFoundError,
 } from "./index";
 
 async function fixture(run: (homeDirectory: string) => Promise<void>): Promise<void> {
@@ -371,3 +372,51 @@ test("a busy catalog does not queue writers to a different catalog", () =>
       expect(completionOrder).toEqual(["other", "busy"]);
     }),
   ));
+
+test("treats Object.prototype property names like constructor safely as ordinary aliases", () =>
+  fixture(async (homeDirectory) => {
+    const source = {
+      kind: "remote-git" as const,
+      locator: "https://git.example.com/team/packs.git",
+    };
+    await expect(setRegistryCatalogDefault("constructor", { homeDirectory })).rejects.toThrow(
+      RegistryCatalogNotFoundError,
+    );
+    await expect(removeRegistryCatalogSource("constructor", { homeDirectory })).rejects.toThrow(
+      RegistryCatalogNotFoundError,
+    );
+
+    const added = await addRegistryCatalogSource("constructor", source, { homeDirectory });
+    expect(added.idempotent).toBe(false);
+    expect(added.catalog.registries["constructor"]).toEqual(source);
+
+    const defaulted = await setRegistryCatalogDefault("constructor", { homeDirectory });
+    expect(defaulted.defaultAlias).toBe("constructor");
+    expect(await readRegistryCatalog({ homeDirectory })).toEqual(defaulted);
+
+    const removed = await removeRegistryCatalogSource("constructor", { homeDirectory });
+    expect(removed.defaultAlias).toBeUndefined();
+    expect(Object.hasOwn(removed.registries, "constructor")).toBe(false);
+  }));
+
+test("allows root-owned OS symlink ancestors while rejecting user-owned symlinked home directories", async () => {
+  const rawHome = await mkdtemp(join(tmpdir(), "lorelum-registry-raw-"));
+  const linkedParent = await realpath(await mkdtemp(join(tmpdir(), "lorelum-registry-link-")));
+  try {
+    expect(await readRegistryCatalog({ homeDirectory: rawHome })).toEqual({ registries: {} });
+    if (process.platform !== "win32") {
+      const symlinkedHome = join(linkedParent, "home-link");
+      await symlink(rawHome, symlinkedHome);
+      await expect(
+        addRegistryCatalogSource(
+          "team",
+          { kind: "remote-git", locator: "https://git.example.com/team/packs.git" },
+          { homeDirectory: symlinkedHome },
+        ),
+      ).rejects.toThrow(RegistryCatalogError);
+    }
+  } finally {
+    await rm(rawHome, { recursive: true, force: true });
+    await rm(linkedParent, { recursive: true, force: true });
+  }
+});

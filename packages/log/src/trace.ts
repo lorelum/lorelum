@@ -1,10 +1,6 @@
-import { DEFAULT_MAX_RECORDS, readManagedLogs } from "./reader.js";
+import { compareIsoTime, DEFAULT_MAX_RECORDS, readManagedLogs, RingBuffer } from "./reader.js";
 import type { LogRecord } from "./record.js";
-import type { TraceId } from "./context.js";
-
-const correlationFields = ["requestId", "operationId", "preparationId", "nativeRunId"] as const;
-
-type CorrelationField = (typeof correlationFields)[number];
+import { CORRELATION_RELATION_FIELDS, type TraceId } from "./context.js";
 
 export interface TraceLogCollection {
   readonly traceId: TraceId;
@@ -23,15 +19,26 @@ export interface CollectTraceLogsOptions {
   readonly limit?: number;
 }
 
-function relationKey(field: CorrelationField, value: string): string {
-  return `${field}:${value}`;
+function addRelations(record: LogRecord, relations: Set<string>): boolean {
+  let added = false;
+  for (const field of CORRELATION_RELATION_FIELDS) {
+    const value = record[field];
+    if (value === undefined) continue;
+    const key = `${field}:${value}`;
+    if (!relations.has(key)) {
+      relations.add(key);
+      added = true;
+    }
+  }
+  return added;
 }
 
-function relationKeys(record: LogRecord): readonly string[] {
-  return correlationFields.flatMap((field) => {
+function matchesRelation(record: LogRecord, relations: ReadonlySet<string>): boolean {
+  for (const field of CORRELATION_RELATION_FIELDS) {
     const value = record[field];
-    return value === undefined ? [] : [relationKey(field, value)];
-  });
+    if (value !== undefined && relations.has(`${field}:${value}`)) return true;
+  }
+  return false;
 }
 
 /**
@@ -43,55 +50,49 @@ export async function collectTraceLogs(
   options: CollectTraceLogsOptions,
 ): Promise<TraceLogCollection> {
   const limit = options.limit ?? DEFAULT_MAX_RECORDS;
-  const directRecords: LogRecord[] = [];
-  let directTruncated = false;
+  const directBuffer = new RingBuffer<LogRecord>(limit);
   const available = await readManagedLogs({
     rootDirectory: options.rootDirectory,
     limit,
     onRecord(record) {
       if (record.traceId !== options.traceId) return;
-      directRecords.push(record);
-      if (directRecords.length > limit) {
-        directRecords.shift();
-        directTruncated = true;
-      }
+      directBuffer.push(record);
     },
   });
-  directRecords.sort((left, right) => left.time.localeCompare(right.time));
-  const relations = new Set(directRecords.flatMap(relationKeys));
-  const shared: LogRecord[] = [];
-  const seen = new Set<string>();
-  let changed = true;
+  const directRecords = directBuffer.toArray().sort(compareIsoTime);
+  const relations = new Set<string>();
+  for (const record of directRecords) addRelations(record, relations);
 
-  while (changed) {
-    changed = false;
-    for (const record of available.records) {
-      if (record.traceId !== undefined || !relationKeys(record).some((key) => relations.has(key))) {
-        continue;
-      }
-      const identity = JSON.stringify(record);
-      if (!seen.has(identity)) {
-        seen.add(identity);
-        shared.push(record);
-      }
-      for (const key of relationKeys(record)) {
-        if (!relations.has(key)) {
-          relations.add(key);
-          changed = true;
+  const shared: LogRecord[] = [];
+  if (relations.size > 0) {
+    const anonymousCandidates = available.records.filter((record) => record.traceId === undefined);
+    const visited = new Set<LogRecord>();
+    const seenContent = new Set<string>();
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const record of anonymousCandidates) {
+        if (visited.has(record) || !matchesRelation(record, relations)) continue;
+        visited.add(record);
+        const identity = JSON.stringify(record);
+        if (!seenContent.has(identity)) {
+          seenContent.add(identity);
+          shared.push(record);
         }
+        if (addRelations(record, relations)) changed = true;
       }
     }
   }
 
-  const missing = [
-    ...available.missing,
-    ...(directTruncated || available.truncated ? ["trace-log-collection-truncated"] : []),
-  ];
+  const truncated = directBuffer.truncated || available.truncated;
+  const missing = truncated
+    ? [...new Set([...available.missing, "trace-log-collection-truncated"])]
+    : available.missing;
   return {
     traceId: options.traceId,
     directRecords,
-    sharedRecords: shared.sort((left, right) => left.time.localeCompare(right.time)),
-    missing: [...new Set(missing)],
-    truncated: directTruncated || available.truncated,
+    sharedRecords: shared.sort(compareIsoTime),
+    missing,
+    truncated,
   };
 }

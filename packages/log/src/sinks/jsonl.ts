@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, open, rename, unlink } from "node:fs/promises";
+import { lstat, open, rename, unlink, type FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import { serializeLogRecord, type LogRecord } from "../record.js";
@@ -14,9 +14,14 @@ import {
 } from "./safety.js";
 
 const APPEND_FLAGS = constants.O_APPEND | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
+const LOCK_FLAGS =
+  constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0);
 /** Rotate below reader's 1 MiB MAX_FILE_BYTES so daily/session logs always stay readable. */
 const MAX_SEGMENT_BYTES = 950_000;
 const MAX_ROTATED_FILES = 5;
+const ROTATE_LOCK_STALE_MS = 5_000;
+const ROTATE_LOCK_WAIT_ATTEMPTS = 20;
+const ROTATE_LOCK_RETRY_MS = 10;
 
 export type JsonlFileSinkFailureCategory = UnsafeTargetReason | "write-failed";
 
@@ -38,11 +43,10 @@ function failureFrom(error: unknown, path: string): JsonlFileSinkFailure {
   return { category: "write-failed", path, detail };
 }
 
-/** A best-effort append-only JSONL sink for one process-owned segment file. */
+/** A best-effort append-only JSONL sink for one managed segment file. */
 export class JsonlFileSink implements LogSink {
   private disabled = false;
   private queue: Promise<void> = Promise.resolve();
-  private preflightPromise: Promise<void> | undefined;
   private sinkFailure: JsonlFileSinkFailure | undefined;
 
   constructor(
@@ -54,12 +58,6 @@ export class JsonlFileSink implements LogSink {
   /** The first failure that disabled this sink, read after `close()` for the invocation notice. */
   get failure(): JsonlFileSinkFailure | undefined {
     return this.sinkFailure;
-  }
-
-  /** Safe paths are established once; a later replacement disables this sink. */
-  async preflight(): Promise<void> {
-    this.preflightPromise ??= this.prepareLocation();
-    await this.preflightPromise;
   }
 
   /**
@@ -92,62 +90,159 @@ export class JsonlFileSink implements LogSink {
     return operation;
   }
 
-  private async rotateIfOversized(existingSize: number, nextBytes: number): Promise<boolean> {
-    if (existingSize === 0 || existingSize + nextBytes <= MAX_SEGMENT_BYTES) return false;
-    for (let index = MAX_ROTATED_FILES; index >= 1; index -= 1) {
-      const source = index === 1 ? this.path : `${this.path}.${index - 1}`;
-      const destination = `${this.path}.${index}`;
-      if (index === MAX_ROTATED_FILES) {
-        // eslint-disable-next-line no-await-in-loop -- rotate oldest backup first
-        await unlink(destination).catch(() => undefined);
-      }
-      // eslint-disable-next-line no-await-in-loop -- ordered backup shift
-      await rename(source, destination).catch((error: unknown) => {
-        if (!hasCode(error, "ENOENT")) throw error;
+  private async openVerifiedHandle(): Promise<{
+    readonly handle: FileHandle;
+    readonly created: boolean;
+    readonly size: number;
+  }> {
+    if (constants.O_NOFOLLOW === undefined) {
+      const existing = await lstat(this.path).catch((error: unknown) => {
+        if (hasCode(error, "ENOENT")) return undefined;
+        throw error;
       });
+      if (existing !== undefined && existing.isSymbolicLink()) {
+        throw new ManagedLogLocationError("symlink", this.path);
+      }
     }
-    return true;
-  }
-
-  private async appendRecord(record: LogRecord): Promise<void> {
-    const serialized = serializeLogRecord(record);
-    const nextBytes = Buffer.byteLength(serialized, "utf8");
-    // One lstat keeps symlink refusal platform-independent: Windows has no
-    // O_NOFOLLOW, so the open below would follow a reparse point there.
-    const existing = await lstat(this.path).catch((error: unknown) => {
-      if (hasCode(error, "ENOENT")) return undefined;
-      throw error;
-    });
-    if (existing !== undefined && existing.isSymbolicLink()) {
-      throw new ManagedLogLocationError("symlink", this.path);
-    }
-    if (existing !== undefined && existing.isFile()) {
-      await this.rotateIfOversized(existing.size, nextBytes);
-    }
-    let file = await open(this.path, APPEND_FLAGS).catch(async (error: unknown) => {
+    let handle = await open(this.path, APPEND_FLAGS).catch(async (error: unknown) => {
       if (!hasCode(error, "ENOENT")) {
         throw new ManagedLogLocationError(await openFailureReason(this.path, error), this.path);
       }
       return undefined;
     });
     let created = false;
-    if (file === undefined) {
-      file = await open(this.path, APPEND_FLAGS | constants.O_CREAT, 0o600);
-      created = true;
+    if (handle === undefined) {
+      try {
+        handle = await open(this.path, APPEND_FLAGS | constants.O_CREAT, 0o600);
+        created = true;
+      } catch (error) {
+        throw new ManagedLogLocationError(await openFailureReason(this.path, error), this.path);
+      }
     }
     try {
       // A segment this process created is set to the intended mode regardless
       // of umask on platforms with mode semantics; an existing one is verified
       // and tightened on the same descriptor the record is written through.
-      // Windows has no mode semantics and no chmod on the design boundary.
-      if (created && process.platform !== "win32") await file.chmod(0o600);
-      const verdict = await inspectAndTightenHandle(file, this.path, "file");
+      if (created && process.platform !== "win32") await handle.chmod(0o600);
+      const { verdict, size } = await inspectAndTightenHandle(handle, "file");
       if (verdict.verdict === "unsafe") {
         throw new ManagedLogLocationError(verdict.reason, this.path);
       }
-      await file.writeFile(serialized, "utf8");
+      return { handle, created, size };
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  private async tryAcquireRotateLock(): Promise<(() => Promise<void>) | undefined> {
+    const lockPath = `${this.path}.rotate.lock`;
+    for (let attempt = 0; attempt < ROTATE_LOCK_WAIT_ATTEMPTS; attempt += 1) {
+      try {
+        // eslint-disable-next-line no-await-in-loop -- bounded wait for sibling rotation to finish
+        const lock = await open(lockPath, LOCK_FLAGS, 0o600);
+        // eslint-disable-next-line no-await-in-loop -- close newly created lock handle immediately
+        await lock.close().catch(() => undefined);
+        return async () => {
+          await unlink(lockPath).catch(() => undefined);
+        };
+      } catch (error) {
+        if (!hasCode(error, "EEXIST")) return undefined;
+        // eslint-disable-next-line no-await-in-loop -- stale lock check on EEXIST
+        const info = await lstat(lockPath).catch(() => undefined);
+        if (
+          info !== undefined &&
+          !info.isSymbolicLink() &&
+          info.isFile() &&
+          Date.now() - info.mtimeMs >= ROTATE_LOCK_STALE_MS
+        ) {
+          // eslint-disable-next-line no-await-in-loop -- remove stale lockfile
+          await unlink(lockPath).catch(() => undefined);
+          continue;
+        }
+        if (attempt + 1 < ROTATE_LOCK_WAIT_ATTEMPTS) {
+          // eslint-disable-next-line no-await-in-loop -- wait briefly for sibling rotator to finish
+          await new Promise<void>((done) => setTimeout(done, ROTATE_LOCK_RETRY_MS));
+        }
+      }
+    }
+    return undefined;
+  }
+
+  private async assertSafeBackupSlot(slotPath: string): Promise<void> {
+    const info = await lstat(slotPath).catch((error: unknown) => {
+      if (hasCode(error, "ENOENT")) return undefined;
+      throw error;
+    });
+    if (info === undefined) return;
+    if (info.isSymbolicLink()) throw new ManagedLogLocationError("symlink", slotPath);
+    if (!info.isFile()) throw new ManagedLogLocationError("wrong-type", slotPath);
+  }
+
+  private async rotateIfOversized(nextBytes: number): Promise<void> {
+    const release = await this.tryAcquireRotateLock();
+    if (release === undefined) return;
+    try {
+      // Re-check size under the lock so two processes crossing the threshold
+      // simultaneously never shift a freshly rotated file twice.
+      const current = await lstat(this.path).catch((error: unknown) => {
+        if (hasCode(error, "ENOENT")) return undefined;
+        throw error;
+      });
+      if (
+        current === undefined ||
+        current.isSymbolicLink() ||
+        !current.isFile() ||
+        current.nlink !== 1 ||
+        current.size === 0 ||
+        current.size + nextBytes <= MAX_SEGMENT_BYTES
+      ) {
+        return;
+      }
+      for (let index = MAX_ROTATED_FILES; index >= 1; index -= 1) {
+        const source = index === 1 ? this.path : `${this.path}.${index - 1}`;
+        const destination = `${this.path}.${index}`;
+        // eslint-disable-next-line no-await-in-loop -- verify each backup slot before modifying it
+        await this.assertSafeBackupSlot(destination);
+        if (index === MAX_ROTATED_FILES) {
+          // eslint-disable-next-line no-await-in-loop -- rotate oldest backup first
+          await unlink(destination).catch((error: unknown) => {
+            if (!hasCode(error, "ENOENT")) throw error;
+          });
+        }
+        // eslint-disable-next-line no-await-in-loop -- ordered backup shift
+        await rename(source, destination).catch((error: unknown) => {
+          if (!hasCode(error, "ENOENT")) throw error;
+        });
+      }
     } finally {
-      await file.close();
+      await release();
+    }
+  }
+
+  private async appendRecord(record: LogRecord): Promise<void> {
+    const serialized = serializeLogRecord(record);
+    const nextBytes = Buffer.byteLength(serialized, "utf8");
+    let opened = await this.openVerifiedHandle();
+    for (
+      let attempt = 0;
+      attempt < 2 &&
+      !opened.created &&
+      opened.size > 0 &&
+      opened.size + nextBytes > MAX_SEGMENT_BYTES;
+      attempt += 1
+    ) {
+      // eslint-disable-next-line no-await-in-loop -- close, serialize rotation, and reopen fresh segment
+      await opened.handle.close().catch(() => undefined);
+      // eslint-disable-next-line no-await-in-loop -- wait for or perform rotation
+      await this.rotateIfOversized(nextBytes);
+      // eslint-disable-next-line no-await-in-loop -- reopen verified segment after rotation
+      opened = await this.openVerifiedHandle();
+    }
+    try {
+      await opened.handle.writeFile(serialized, "utf8");
+    } finally {
+      await opened.handle.close();
     }
   }
 

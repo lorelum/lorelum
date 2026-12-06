@@ -1,33 +1,50 @@
+import type { Plugin } from "prettier";
 import yaml from "js-yaml";
-import markdownPlugin from "prettier/plugins/markdown";
-import { format } from "prettier/standalone";
 
-import { parseFrontmatter } from "../frontmatter";
+import { parseFrontmatter, splitFrontmatter } from "../frontmatter/parse";
 
-const PRETTIER_OPTIONS = {
-  parser: "markdown" as const,
-  plugins: [markdownPlugin],
-  endOfLine: "lf" as const,
-  proseWrap: "always" as const,
-  printWidth: 100,
-};
+interface PrettierMarkdown {
+  readonly format: typeof import("prettier/standalone").format;
+  readonly markdownPlugin: Plugin;
+}
+
+let prettierPromise: Promise<PrettierMarkdown> | undefined;
+
+function loadPrettier(): Promise<PrettierMarkdown> {
+  prettierPromise ??= Promise.all([
+    import("prettier/standalone"),
+    import("prettier/plugins/markdown"),
+  ])
+    .then(([standalone, markdown]) => ({
+      format: standalone.format,
+      markdownPlugin: ("default" in markdown ? markdown.default : markdown) as Plugin,
+    }))
+    .catch((error: unknown) => {
+      prettierPromise = undefined;
+      throw error;
+    });
+  return prettierPromise;
+}
 
 function trimBoundaryBlankLines(value: string): string {
-  const lines = value.replace(/\r\n?/g, "\n").split("\n");
-  while (lines.length > 0 && lines[0]!.trim() === "") lines.shift();
-  while (lines.length > 0 && lines[lines.length - 1]!.trim() === "") lines.pop();
-  return lines.join("\n");
+  const lines = value.split("\n");
+  let start = 0;
+  let end = lines.length;
+  while (start < end && lines[start]!.trim() === "") start += 1;
+  while (end > start && lines[end - 1]!.trim() === "") end -= 1;
+  return start === 0 && end === lines.length ? value : lines.slice(start, end).join("\n");
 }
 
 /**
  * Deterministically format a Pack Practice Markdown document. Frontmatter is
  * parsed and emitted with sorted YAML keys, then the complete document is
- * passed through oxfmt's Markdown formatter. Files without frontmatter stay
+ * passed through Prettier's Markdown formatter. Files without frontmatter stay
  * plain Markdown (localized files intentionally carry no runtime metadata).
  */
 export async function formatPracticeMarkdown(markdown: string): Promise<string> {
-  const normalized = markdown.replace(/\r\n?/g, "\n");
-  const hasFrontmatter = normalized.startsWith("---\n") || normalized === "---";
+  const withoutBom = markdown.charCodeAt(0) === 0xfeff ? markdown.slice(1) : markdown;
+  const normalized = withoutBom.replace(/\r\n?/g, "\n");
+  const hasFrontmatter = splitFrontmatter(normalized) !== undefined;
   const source = hasFrontmatter
     ? (() => {
         const parsed = parseFrontmatter(normalized);
@@ -41,6 +58,13 @@ export async function formatPracticeMarkdown(markdown: string): Promise<string> 
         return `---\n${frontmatter}---\n${body ? `\n${body}\n` : ""}`;
       })()
     : normalized;
-  const result = await format(source, PRETTIER_OPTIONS);
+  const { format, markdownPlugin } = await loadPrettier();
+  const result = await format(source, {
+    parser: "markdown",
+    plugins: [markdownPlugin],
+    endOfLine: "lf",
+    proseWrap: "always",
+    printWidth: 100,
+  });
   return result.endsWith("\n") ? result : `${result}\n`;
 }

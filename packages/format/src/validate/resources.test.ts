@@ -45,6 +45,42 @@ describe("parseResourceLinks", () => {
   test("keeps source locations correct after non-BMP text", () => {
     expect(parseResourceLinks("😀 [guide](resource:references/guide.md)")[0]?.column).toBe(4);
   });
+
+  test("handles stray backticks, double-backtick spans, fenced blocks, and escaped backslashes", () => {
+    const strayBeforeFence = [
+      "A stray ` backtick and [real](resource:references/real.md).",
+      "",
+      "```md",
+      "const x = `inside fence`;",
+      "```",
+    ].join("\n");
+    expect(parseResourceLinks(strayBeforeFence).map((l) => l.path)).toEqual(["references/real.md"]);
+
+    const strayBeforeDouble =
+      "A stray ` then [real](resource:references/real.md) then ``code [no](resource:references/no.md)``.";
+    expect(parseResourceLinks(strayBeforeDouble).map((l) => l.path)).toEqual([
+      "references/real.md",
+    ]);
+
+    const escapedBackslashBeforeCode =
+      "Path \\\\`[not-a-link](resource:references/no.md)` and [real](resource:references/yes.md).";
+    expect(parseResourceLinks(escapedBackslashBeforeCode).map((l) => l.path)).toEqual([
+      "references/yes.md",
+    ]);
+
+    const strayAcrossFence = [
+      "Stray ` before fence.",
+      "",
+      "```ts",
+      "const x = 1;",
+      "```",
+      "",
+      "See [guide](resource:references/guide.md) and another stray `.",
+    ].join("\n");
+    expect(parseResourceLinks(strayAcrossFence).map((l) => l.path)).toEqual([
+      "references/guide.md",
+    ]);
+  });
 });
 
 describe("validateResourcePath", () => {

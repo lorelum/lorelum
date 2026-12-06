@@ -1,7 +1,7 @@
 import { lstat, mkdir, readlink, realpath, symlink, unlink } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { isPortablePackName } from "@lorelum/format";
+import { isPortablePackName } from "@lorelum/format/primitives";
 
 import { StoreRecoveryRequiredError } from "../errors";
 import type { InstalledPackManifestEntry } from "../manifest/manifest-store";

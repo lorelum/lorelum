@@ -13,7 +13,6 @@ export {
   type ConfigRule,
   type ConfigSource,
 } from "./failure";
-export { resolveConfigWithFallback, type ConfigResolution } from "./fallback";
 export { initializeConfig, type InitializeConfigResult } from "./document/initialize";
 export {
   defaultFeedbackDirectory,

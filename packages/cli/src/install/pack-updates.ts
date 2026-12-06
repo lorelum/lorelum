@@ -1,5 +1,5 @@
 import type { InstalledPackVersion, StorageRoot } from "@lorelum/engine";
-import { PACK_NAME_REGEX } from "@lorelum/format";
+import { PACK_NAME_REGEX } from "@lorelum/format/primitives";
 import { CliError, cliErrorCodes, invalidInvocationError } from "../runtime/errors.js";
 import { visiblePackError, type ResolvedInstallCommandServices } from "./install-command.js";
 import { parsePackSpecifier, type PackSpecifier } from "./pack-specifier.js";

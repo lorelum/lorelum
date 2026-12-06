@@ -28,5 +28,13 @@ describe("Practice Markdown formatter and digest", () => {
     expect(await formatPracticeMarkdown("\r\n# Localized\r\n\r\nText\r\n")).toBe(
       "# Localized\n\nText\n",
     );
+    expect(await formatPracticeMarkdown("---")).toBe("---\n");
+  });
+
+  test("normalizes leading UTF-8 BOM consistently with parseFrontmatter", async () => {
+    const plain = "---\ntitle: B\nid: a.b\n---\n\n# Heading\n";
+    expect(await formatPracticeMarkdown(`\uFEFF${plain}`)).toBe(
+      await formatPracticeMarkdown(plain),
+    );
   });
 });

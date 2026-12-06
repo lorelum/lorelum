@@ -4,11 +4,11 @@
  * zod schemas for pack.yaml, Practice frontmatter, Decision Nodes, and
  * anti-patterns; validatePack / validatePractice for the authoring CI tool
  * (format checks, reference integrity, cycle detection, graded reporting);
- * parseFrontmatter thin wrapper over gray-matter; seed fixtures.
+ * YAML-only parseFrontmatter; localization helpers.
  */
 
+export * from "./primitives";
 export * from "./schema";
 export * from "./validate";
 export * from "./frontmatter";
-export * from "./fixtures";
 export * from "./localization";

@@ -1,7 +1,7 @@
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
-import { isPortablePackName, SEMVER_REGEX } from "@lorelum/format";
+import { isPortablePackName, SEMVER_REGEX } from "@lorelum/format/primitives";
 
 import { ManifestError } from "../errors";
 

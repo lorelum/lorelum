@@ -120,3 +120,59 @@ test("retains compact error summary on transport truncation and fits newline wit
   });
   expect(Buffer.byteLength(serializeLogRecord(record), "utf8")).toBeLessThanOrEqual(1_024);
 });
+
+test("never skips sanitization or diagnosticLevel stripping for raw objects with time/source/message", () => {
+  const record = createLogRecord({
+    time: "2026-12-06T00:00:00.000Z",
+    level: "info",
+    source: "cli.query",
+    message: "raw.input",
+    diagnosticLevel: "debug",
+    context: {
+      authorization: "Bearer raw-secret-value",
+      nested: { api_key: "secret-key", big: 42n },
+    },
+  });
+  const serialized = serializeLogRecord(record);
+  expect(serialized).not.toContain("raw-secret-value");
+  expect(serialized).not.toContain("secret-key");
+  expect(serialized).not.toContain("diagnosticLevel");
+  expect(record.context?.nested).toEqual({ big: "42" });
+});
+
+test("handles cyclic arrays without throwing during sanitization", () => {
+  const cyclic: unknown[] = ["ok"];
+  cyclic.push(cyclic);
+  const record = createLogRecord({
+    level: "info",
+    source: "cli.test",
+    message: "cyclic.array",
+    context: { cyclic },
+  });
+  expect(record.context?.cyclic).toEqual(["ok", "[circular]"]);
+});
+
+test("redacts Bearer tokens in plain error code, preserves truncated on reparse, and freezes records", () => {
+  const withPlainError = createLogRecord({
+    level: "error",
+    source: "cli.fetch",
+    message: "fetch.failed",
+    error: { name: "FetchFailure", message: "request failed", code: "Bearer synthetic-secret" },
+  });
+  expect(serializeLogRecord(withPlainError)).not.toContain("synthetic-secret");
+  expect(Object.isFrozen(withPlainError)).toBe(true);
+
+  const truncated = createLogRecord(
+    {
+      level: "info",
+      source: "backend",
+      message: "large",
+      context: { blob: "x".repeat(1_024) },
+    },
+    { maxBytes: 256 },
+  );
+  expect(truncated.truncated).toBe(true);
+  const reparsed = createLogRecord(JSON.parse(serializeLogRecord(truncated)) as never);
+  expect(reparsed.truncated).toBe(true);
+  expect(reparsed.context?.truncated).toBeUndefined();
+});

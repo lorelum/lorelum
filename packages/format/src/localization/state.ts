@@ -21,13 +21,12 @@ export function analyzeLocalizationState(input: LocalizationStateInput): Localiz
   const entryByPath = new Map<string, LocalizationManifestEntry>();
   const orphaned = new Set<string>();
   for (const entry of input.entries) {
-    if (entryByPath.has(entry.path)) orphaned.add(entry.path);
     entryByPath.set(entry.path, entry);
-    if (!(entry.path in input.canonicalDigests)) orphaned.add(entry.path);
+    if (!Object.hasOwn(input.canonicalDigests, entry.path)) orphaned.add(entry.path);
   }
   const localizedSet = new Set(input.localizedPaths);
   for (const path of input.localizedPaths) {
-    if (!(path in input.canonicalDigests)) orphaned.add(path);
+    if (!Object.hasOwn(input.canonicalDigests, path)) orphaned.add(path);
   }
 
   const current: string[] = [];

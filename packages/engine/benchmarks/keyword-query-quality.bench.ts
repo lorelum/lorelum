@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { reactPack } from "@lorelum/format";
+import { reactPack } from "@lorelum/format/fixtures";
 import { createLocalStore, decodePackDirectory } from "../src/local-store";
 import { createPackCandidate } from "../src/local-store/model";
 import { createQueryService } from "../src/query";

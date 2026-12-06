@@ -6,7 +6,6 @@ export {
   isTraceId,
   logLevels,
   pickCorrelation,
-  requireTraceId,
   sanitizeLogContext,
   type LogContext,
   type LogCorrelation,

@@ -1,9 +1,9 @@
-/* eslint-disable no-await-in-loop -- Validate each parent before creating its child directory. */
-import { lstat, link, mkdir, open, unlink } from "node:fs/promises";
-import { dirname, isAbsolute, parse, resolve } from "node:path";
+import { lstat, link, mkdir, open, stat, unlink } from "node:fs/promises";
+import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { randomUUID } from "node:crypto";
 import { dump } from "js-yaml";
-import { ConfigError, MAX_CONFIG_BYTES, type LoadConfigOptions } from "./load";
+import { ConfigError } from "../failure";
+import { MAX_CONFIG_BYTES, type LoadConfigOptions } from "./load";
 import { resolveLorelumPaths } from "../paths/lorelum";
 
 const INITIAL_COMMENT = "# Lorelum shared configuration. Edit sections as needed.\n";
@@ -22,11 +22,22 @@ export async function initializeConfig(
   if (!isAbsolute(filePath)) throw new ConfigError();
   const absoluteFilePath = resolve(filePath);
   const parent = dirname(absoluteFilePath);
-  await ensurePrivateDirectory(parent);
-  if (await inspectExistingTarget(absoluteFilePath))
+  // Check existing parent/target first so an existing config file is never
+  // disturbed even if initialDocument is irrelevant; validate before creating
+  // a missing parent directory so invalid input leaves no stray directory.
+  const parentExists = await inspectPrivateDirectory(parent);
+  if (parentExists && (await inspectExistingTarget(absoluteFilePath))) {
     return { created: false, filePath: absoluteFilePath };
+  }
 
   const source = serializeInitialDocument(initialDocument);
+  if (!parentExists) {
+    await createPrivateDirectory(parent);
+    if (await inspectExistingTarget(absoluteFilePath)) {
+      return { created: false, filePath: absoluteFilePath };
+    }
+  }
+
   const temporary = `${absoluteFilePath}.tmp-${randomUUID()}`;
   let temporaryCreated = false;
   try {
@@ -36,7 +47,7 @@ export async function initializeConfig(
       await file.writeFile(source, "utf8");
       await file.sync();
     } finally {
-      await file.close();
+      await file.close().catch(() => undefined);
     }
     try {
       await link(temporary, absoluteFilePath);
@@ -71,32 +82,76 @@ function serializeInitialDocument(document: Readonly<Record<string, unknown>>): 
   }
 }
 
-async function ensurePrivateDirectory(directory: string): Promise<void> {
+/**
+ * Walk ancestors to validate the config parent directory: rejects user-owned
+ * symlink ancestors (such as a symlinked `$HOME`) and any symlinked leaf
+ * `.lorelum`, while allowing root-owned OS directory symlinks (such as macOS
+ * `/var` -> `/private/var` or `/tmp` -> `/private/tmp`).
+ */
+async function inspectPrivateDirectory(directory: string): Promise<boolean> {
   const absolute = resolve(directory);
   const root = parse(absolute).root;
   let current = root;
+  /* eslint-disable no-await-in-loop -- each parent must be checked before its child. */
   for (const part of absolute
     .slice(root.length)
-    .split(/[\\/]+/)
+    .split(/[\\/]+/u)
     .filter(Boolean)) {
-    current = `${current}${current.endsWith("/") || current.endsWith("\\") ? "" : "/"}${part}`;
-    try {
-      const info = await lstat(current);
-      if (!info.isDirectory() || info.isSymbolicLink()) throw new ConfigError();
-    } catch (error) {
-      if (!hasCode(error, "ENOENT")) {
-        if (error instanceof ConfigError) throw error;
+    current = join(current, part);
+    const info = await lstat(current).catch((error: unknown) => {
+      if (hasCode(error, "ENOENT")) return undefined;
+      throw new ConfigError();
+    });
+    if (info === undefined) return false;
+    if (info.isSymbolicLink()) {
+      if (current === absolute || process.platform === "win32" || info.uid !== 0) {
         throw new ConfigError();
       }
+      const target = await stat(current).catch(() => undefined);
+      if (!target?.isDirectory()) throw new ConfigError();
+      continue;
+    }
+    if (!info.isDirectory()) throw new ConfigError();
+  }
+  /* eslint-enable no-await-in-loop */
+  return true;
+}
+
+async function createPrivateDirectory(directory: string): Promise<void> {
+  const absolute = resolve(directory);
+  const root = parse(absolute).root;
+  let current = root;
+  /* eslint-disable no-await-in-loop -- validate each parent before creating its child. */
+  for (const part of absolute
+    .slice(root.length)
+    .split(/[\\/]+/u)
+    .filter(Boolean)) {
+    current = join(current, part);
+    const info = await lstat(current).catch((error: unknown) => {
+      if (hasCode(error, "ENOENT")) return undefined;
+      throw new ConfigError();
+    });
+    if (info === undefined) {
       try {
         await mkdir(current, { mode: 0o700 });
       } catch (mkdirError) {
         if (!hasCode(mkdirError, "EEXIST")) throw new ConfigError();
       }
-      const info = await lstat(current).catch(() => undefined);
-      if (!info?.isDirectory() || info.isSymbolicLink()) throw new ConfigError();
+      const created = await lstat(current).catch(() => undefined);
+      if (!created?.isDirectory() || created.isSymbolicLink()) throw new ConfigError();
+      continue;
     }
+    if (info.isSymbolicLink()) {
+      if (current === absolute || process.platform === "win32" || info.uid !== 0) {
+        throw new ConfigError();
+      }
+      const target = await stat(current).catch(() => undefined);
+      if (!target?.isDirectory()) throw new ConfigError();
+      continue;
+    }
+    if (!info.isDirectory()) throw new ConfigError();
   }
+  /* eslint-enable no-await-in-loop */
 }
 
 async function inspectExistingTarget(path: string): Promise<boolean> {

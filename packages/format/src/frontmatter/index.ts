@@ -1,1 +1,1 @@
-export * from "./parse";
+export { parseFrontmatter, parseYaml, type ParsedFrontmatter } from "./parse";

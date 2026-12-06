@@ -1,4 +1,4 @@
-import { isPortablePackName, SEMVER_REGEX } from "@lorelum/format";
+import { isPortablePackName, SEMVER_REGEX } from "@lorelum/format/primitives";
 
 import { invalidInvocationError } from "../runtime/errors.js";
 

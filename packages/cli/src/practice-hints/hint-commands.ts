@@ -8,7 +8,7 @@ import {
   pinHintInWorkingSet,
   unpinHintInWorkingSet,
 } from "@lorelum/backend/client";
-import { ID_REGEX } from "@lorelum/format";
+import { ID_REGEX } from "@lorelum/format/primitives";
 
 import type { JsonSchema, JsonValue } from "../output/protocol.js";
 import type { TextRenderer } from "../output/render.js";

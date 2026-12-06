@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { constants } from "node:fs";
 import { link, lstat, mkdir, open, unlink, type FileHandle } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { dump, JSON_SCHEMA, load } from "js-yaml";
@@ -7,6 +8,22 @@ import { MAX_CONFIG_BYTES } from "./document/load";
 
 const PROJECT_COMMENT = "# Lorelum project configuration. Edit sections as needed.\n";
 const PACK_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
+// eslint-disable-next-line no-control-regex -- reject NUL/control chars and lone CR in comment-only shortcut
+const DISALLOWED_COMMENT_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|\r(?!\n)/;
+const HAS_YAML_CONTENT = /^[ \t]*[^ \t\r\n#]/m;
+const EMPTY_PROJECT_CONFIG: ProjectConfig = Object.freeze({});
+const MISSING_RESULT: ProjectConfigLoadResult = Object.freeze({
+  state: "missing",
+  config: EMPTY_PROJECT_CONFIG,
+});
+const INVALID_RESULT: ProjectConfigLoadResult = Object.freeze({
+  state: "invalid",
+  config: EMPTY_PROJECT_CONFIG,
+});
+const VALID_EMPTY_RESULT: ProjectConfigLoadResult = Object.freeze({
+  state: "valid",
+  config: EMPTY_PROJECT_CONFIG,
+});
 
 export class ProjectConfigError extends Error {
   constructor() {
@@ -113,13 +130,41 @@ export function resolveProjectPaths(rootDirectory: string): ProjectPaths {
   });
 }
 
-function isMissing(error: unknown): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT";
+function hasCode(error: unknown, code: string): boolean {
+  return typeof error === "object" && error !== null && "code" in error && error.code === code;
 }
 
-async function openRegularFile(path: string): Promise<FileHandle | undefined> {
+async function openRegularFile(
+  path: string,
+): Promise<{ readonly handle: FileHandle; readonly size: number } | undefined> {
+  if (constants.O_NOFOLLOW !== undefined) {
+    let handle: FileHandle;
+    try {
+      // O_NONBLOCK prevents hanging if a FIFO is placed at the config path;
+      // regular files ignore O_NONBLOCK and handle.stat() rejects non-files.
+      handle = await open(
+        path,
+        constants.O_RDONLY | constants.O_NOFOLLOW | (constants.O_NONBLOCK ?? 0),
+      );
+    } catch (error) {
+      if (hasCode(error, "ENOENT")) return undefined;
+      throw new ProjectConfigError();
+    }
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > MAX_CONFIG_BYTES) {
+        throw new ProjectConfigError();
+      }
+      return { handle, size: info.size };
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      if (error instanceof ProjectConfigError) throw error;
+      throw new ProjectConfigError();
+    }
+  }
+
   const info = await lstat(path).catch((error: unknown) => {
-    if (isMissing(error)) return undefined;
+    if (hasCode(error, "ENOENT")) return undefined;
     throw new ProjectConfigError();
   });
   if (info === undefined) return undefined;
@@ -127,7 +172,8 @@ async function openRegularFile(path: string): Promise<FileHandle | undefined> {
     throw new ProjectConfigError();
   }
   try {
-    return await open(path, "r");
+    const handle = await open(path, "r");
+    return { handle, size: info.size };
   } catch {
     throw new ProjectConfigError();
   }
@@ -143,22 +189,24 @@ export async function loadProjectConfig(rootDirectory: string): Promise<ProjectC
   let file: FileHandle | undefined;
   try {
     const parent = await lstat(paths.lorelumDirectory).catch((error: unknown) => {
-      if (isMissing(error)) return undefined;
+      if (hasCode(error, "ENOENT")) return undefined;
       throw new ProjectConfigError();
     });
-    if (parent === undefined) {
-      return Object.freeze({ state: "missing", config: Object.freeze({}) });
-    }
+    if (parent === undefined) return MISSING_RESULT;
     if (parent.isSymbolicLink() || !parent.isDirectory()) throw new ProjectConfigError();
-    file = await openRegularFile(paths.configFile);
-    if (file === undefined) return Object.freeze({ state: "missing", config: Object.freeze({}) });
+    const opened = await openRegularFile(paths.configFile);
+    if (opened === undefined) return MISSING_RESULT;
+    file = opened.handle;
+    if (opened.size === 0) return VALID_EMPTY_RESULT;
     const source = await file.readFile("utf8");
     if (Buffer.byteLength(source, "utf8") > MAX_CONFIG_BYTES) throw new ProjectConfigError();
+    if (!DISALLOWED_COMMENT_CHAR.test(source) && !HAS_YAML_CONTENT.test(source))
+      return VALID_EMPTY_RESULT;
     const document = load(source, { schema: JSON_SCHEMA });
-    const config = document === undefined ? Object.freeze({}) : parseProjectConfig(document);
+    const config = document === undefined ? EMPTY_PROJECT_CONFIG : parseProjectConfig(document);
     return Object.freeze({ state: "valid", config });
   } catch {
-    return Object.freeze({ state: "invalid", config: Object.freeze({}) });
+    return INVALID_RESULT;
   } finally {
     await file?.close().catch(() => undefined);
   }
@@ -172,7 +220,7 @@ async function requireProjectRoot(paths: ProjectPaths): Promise<void> {
 
 async function ensureProjectDirectory(paths: ProjectPaths): Promise<void> {
   const existing = await lstat(paths.lorelumDirectory).catch((error: unknown) => {
-    if (isMissing(error)) return undefined;
+    if (hasCode(error, "ENOENT")) return undefined;
     throw new ProjectConfigError();
   });
   if (existing !== undefined) {
@@ -182,10 +230,7 @@ async function ensureProjectDirectory(paths: ProjectPaths): Promise<void> {
   try {
     await mkdir(paths.lorelumDirectory, { mode: 0o755 });
   } catch (error) {
-    if (
-      !isMissing(error) &&
-      !(typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST")
-    ) {
+    if (!hasCode(error, "ENOENT") && !hasCode(error, "EEXIST")) {
       throw new ProjectConfigError();
     }
   }
@@ -193,6 +238,16 @@ async function ensureProjectDirectory(paths: ProjectPaths): Promise<void> {
   if (created === undefined || created.isSymbolicLink() || !created.isDirectory()) {
     throw new ProjectConfigError();
   }
+}
+
+async function inspectExistingConfigFile(path: string): Promise<boolean> {
+  const existing = await lstat(path).catch((error: unknown) => {
+    if (hasCode(error, "ENOENT")) return undefined;
+    throw new ProjectConfigError();
+  });
+  if (existing === undefined) return false;
+  if (existing.isSymbolicLink() || !existing.isFile()) throw new ProjectConfigError();
+  return true;
 }
 
 function serializeProjectConfig(document: ProjectConfig): string {
@@ -214,15 +269,24 @@ export async function initializeProjectConfig(
 ): Promise<InitializeProjectConfigResult> {
   const paths = resolveProjectPaths(rootDirectory);
   await requireProjectRoot(paths);
-  await ensureProjectDirectory(paths);
 
-  const existing = await lstat(paths.configFile).catch((error: unknown) => {
-    if (isMissing(error)) return undefined;
+  const existingDir = await lstat(paths.lorelumDirectory).catch((error: unknown) => {
+    if (hasCode(error, "ENOENT")) return undefined;
     throw new ProjectConfigError();
   });
-  if (existing !== undefined) {
-    if (existing.isSymbolicLink() || !existing.isFile()) throw new ProjectConfigError();
-    return Object.freeze({ created: false, filePath: paths.configFile });
+  if (existingDir !== undefined) {
+    if (existingDir.isSymbolicLink() || !existingDir.isDirectory()) throw new ProjectConfigError();
+    if (await inspectExistingConfigFile(paths.configFile)) {
+      return Object.freeze({ created: false, filePath: paths.configFile });
+    }
+  }
+
+  const serialized = serializeProjectConfig(document);
+  if (existingDir === undefined) {
+    await ensureProjectDirectory(paths);
+    if (await inspectExistingConfigFile(paths.configFile)) {
+      return Object.freeze({ created: false, filePath: paths.configFile });
+    }
   }
 
   const temporary = `${paths.configFile}.tmp-${randomUUID()}`;
@@ -231,21 +295,17 @@ export async function initializeProjectConfig(
     const file = await open(temporary, "wx", 0o644);
     created = true;
     try {
-      await file.writeFile(serializeProjectConfig(document), "utf8");
+      await file.writeFile(serialized, "utf8");
       await file.sync();
     } finally {
-      await file.close();
+      await file.close().catch(() => undefined);
     }
     try {
       await link(temporary, paths.configFile);
       return Object.freeze({ created: true, filePath: paths.configFile });
     } catch (error) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "EEXIST"
-      ) {
+      if (hasCode(error, "EEXIST")) {
+        await inspectExistingConfigFile(paths.configFile);
         return Object.freeze({ created: false, filePath: paths.configFile });
       }
       throw error;
