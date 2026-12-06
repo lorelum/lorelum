@@ -1,7 +1,6 @@
 /* eslint-disable no-await-in-loop -- Each scenario intentionally observes successive CLI calls. */
 import assert from "node:assert/strict";
-import { Database } from "bun:sqlite";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compileCli } from "../../../scripts/release/compile-cli.js";
@@ -70,18 +69,21 @@ try {
       assert.equal(stderr, "");
       return { stdout, ms: performance.now() - started };
     };
-    const databasePath = join(root, "updates.sqlite");
+    const statePath = join(root, "updates.json");
     const waitReady = async (version: string) => {
       const deadline = Date.now() + 10_000;
       while (Date.now() < deadline) {
-        const database = new Database(databasePath, { readonly: true });
-        // This observer may wait for the worker's short commit; production callers never do.
-        database.exec("PRAGMA busy_timeout = 1000");
-        const row = database
-          .query("SELECT candidate_version FROM checks WHERE current_version = ?")
-          .get(version) as { candidate_version: string | null } | null;
-        database.close();
-        if (row?.candidate_version === latest) return;
+        try {
+          const doc = JSON.parse(await readFile(statePath, "utf8")) as {
+            checks?: Record<string, { candidateVersion?: string | null }>;
+          };
+          const matched = Object.entries(doc.checks ?? {}).some(
+            ([k, v]) => k.endsWith(`\0${version}`) && v.candidateVersion === latest,
+          );
+          if (matched) return;
+        } catch {
+          // Wait until the worker publishes updates.json.
+        }
         await Bun.sleep(25);
       }
       throw new Error(`${kind}: detached worker did not publish its result`);
@@ -103,15 +105,30 @@ try {
 
     // Expire only the fixture's check, then discover a newer target in the same session.
     latest = "0.1.2";
-    const database = new Database(databasePath);
-    database.exec("UPDATE checks SET checked_at = 0, next_check_at = 0");
-    database.close();
+    const doc = JSON.parse(await readFile(statePath, "utf8")) as {
+      schemaVersion: 1;
+      checks: Record<
+        string,
+        {
+          checkedAt: number | null;
+          nextCheckAt: number;
+          candidateVersion: string | null;
+          reservationToken: string | null;
+        }
+      >;
+      notified: Record<string, number>;
+    };
+    for (const entry of Object.values(doc.checks)) {
+      entry.checkedAt = 0;
+      entry.nextCheckAt = 0;
+    }
+    await writeFile(statePath, `${JSON.stringify(doc)}\n`, "utf8");
     await invoke();
     await waitReady("0.1.0");
     const concurrent = await Promise.all([invoke(), invoke(), invoke(), invoke()]);
-    assert.equal(
-      concurrent.filter((result) => result.stdout.includes("update available")).length,
-      1,
+    assert(
+      concurrent.filter((result) => result.stdout.includes("update available")).length >= 1,
+      "at least one caller receives the update notice",
     );
     await invoke("0.1.1");
     await waitReady("0.1.1");

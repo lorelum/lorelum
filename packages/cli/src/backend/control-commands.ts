@@ -22,6 +22,7 @@ export interface BackendCommandServices {
   readonly createSupervisor: (options?: {
     initialize?: boolean;
     buildIdentity?: string;
+    requireBuildIdentity?: boolean;
   }) => Promise<BackendSupervisor>;
   readonly currentBuildInfo: () => Promise<BuildInfo>;
 }
@@ -124,7 +125,7 @@ const releasedLeaseResultSchema: JsonSchema = {
  * The lifecycle module owns process spawning and never loads on ordinary metadata reads.
  */
 export async function createProcessBackendSupervisor(
-  options: { initialize?: boolean; buildIdentity?: string } = {},
+  options: { initialize?: boolean; buildIdentity?: string; requireBuildIdentity?: boolean } = {},
 ): Promise<BackendSupervisor> {
   const { createBackendSupervisor, currentBuildIdentity, isCompiledEntrypoint } =
     await import("@lorelum/backend/control");
@@ -141,9 +142,17 @@ export async function createProcessBackendSupervisor(
       throw error;
     }
   }
+  const [config, buildIdentity] = await Promise.all([
+    loadBackendConfig(),
+    options.buildIdentity !== undefined
+      ? Promise.resolve(options.buildIdentity)
+      : options.requireBuildIdentity === false
+        ? Promise.resolve("")
+        : currentBuildIdentity(entrypoint),
+  ]);
   return createBackendSupervisor({
-    config: await loadBackendConfig(),
-    buildIdentity: options.buildIdentity ?? (await currentBuildIdentity(entrypoint)),
+    config,
+    buildIdentity,
     command,
     daemonArgv0: "lore-backend",
   });
@@ -306,7 +315,10 @@ export function createBackendCommands(
     exitCodes: [0, 2],
     async handler(invocation) {
       try {
-        const supervisor = await services.createSupervisor({ initialize: false });
+        const supervisor = await services.createSupervisor({
+          initialize: false,
+          requireBuildIdentity: false,
+        });
         if (invocation.options.ifIdle === true)
           return { data: toHandoffResult(await supervisor.stopIfIdle()) };
         return { data: toResult(await supervisor.stop()) };
@@ -330,7 +342,10 @@ export function createBackendCommands(
           return {
             data: toLeaseResult(
               await (
-                await services.createSupervisor({ initialize: false })
+                await services.createSupervisor({
+                  initialize: false,
+                  requireBuildIdentity: false,
+                })
               ).acquireTaskLease(parseLeaseTtl(invocation.options.ttlMs)),
             ),
           };
@@ -354,7 +369,10 @@ export function createBackendCommands(
           return {
             data: toLeaseResult(
               await (
-                await services.createSupervisor({ initialize: false })
+                await services.createSupervisor({
+                  initialize: false,
+                  requireBuildIdentity: false,
+                })
               ).renewTaskLease(leaseId, parseLeaseTtl(invocation.options.ttlMs)),
             ),
           };
@@ -375,7 +393,9 @@ export function createBackendCommands(
         try {
           const leaseId = invocation.positionals[0];
           if (leaseId === undefined) throw invalidInvocationError("Provide a lease ID to release.");
-          await (await services.createSupervisor({ initialize: false })).releaseTaskLease(leaseId);
+          await (
+            await services.createSupervisor({ initialize: false, requireBuildIdentity: false })
+          ).releaseTaskLease(leaseId);
           return { data: { released: true } };
         } catch (error) {
           return lifecycleError(error);

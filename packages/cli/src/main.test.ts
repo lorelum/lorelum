@@ -708,7 +708,7 @@ test("query keeps its method snapshot until the next run when config changes bet
 
 test.each([
   { args: ["--json", "describe"], failed: false },
-  { args: ["--json", "query", "--help"], failed: false },
+  { args: ["--json", "query", "--help", "--debug"], failed: false },
   { args: ["--json", "query", "text", "--top-k", "bad"], failed: true },
 ])("persists one lifecycle path for $args and retains failure stacks", async ({ args, failed }) => {
   const home = await mkdtemp(join(tmpdir(), "lorelum-command-lifecycle-"));
@@ -721,10 +721,13 @@ test.each([
       traceId: response.diagnostics.traceId,
     });
     expect(logs.missing).toEqual([]);
-    expect(logs.records.map((record) => record.message)).toEqual(
+    const messages = logs.records.map((record) => record.message);
+    expect(messages).toEqual(
       failed
-        ? ["cli.command.started", "cli.command.completed", "command.failed"]
-        : ["cli.command.started", "cli.command.completed"],
+        ? ["cli.command.completed", "command.failed"]
+        : (args as readonly string[]).includes("--debug")
+          ? ["command.debug-enabled", "cli.command.completed"]
+          : ["cli.command.completed"],
     );
     if (failed) {
       expect(
@@ -735,6 +738,34 @@ test.each([
     }
   } finally {
     await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("rejects inapplicable global options even when --help is present", async () => {
+  const stdout = new MemoryWriter();
+  const stderr = new MemoryWriter();
+  const exitCode = await run(["backend", "status", "--project-root", "/tmp/x", "--help"], {
+    stdout,
+    stderr,
+  });
+  expect(exitCode).toBe(2);
+  expect(stderr.value).toContain("--project-root is not available");
+});
+
+test("ignores --debug after -- positional delimiter", async () => {
+  const logDirectory = await mkdtemp(join(tmpdir(), "lorelum-debug-delimiter-"));
+  try {
+    const stdout = new MemoryWriter();
+    const stderr = new MemoryWriter();
+    await run(["query", "--", "--debug", "--mode", "keyword", "--store-root", logDirectory], {
+      stdout,
+      stderr,
+      logDirectory,
+    });
+    const logs = await readManagedLogs({ rootDirectory: logDirectory, limit: 20 });
+    expect(logs.records.some((record) => record.message === "command.debug-enabled")).toBe(false);
+  } finally {
+    await rm(logDirectory, { recursive: true, force: true });
   }
 });
 

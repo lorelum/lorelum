@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { run } from "../main.js";
 import { parseHookInvocation } from "./command.js";
+import { extractHookPayloadMeta } from "./parse-invocation.js";
 
 class MemoryWriter {
   value = "";
@@ -56,5 +57,34 @@ describe("Hook command selection", () => {
     });
     expect(exitCode).toBe(2);
     expect(inputRead).toBe(false);
+  });
+
+  test("extracts camelCase Antigravity event and conversationId for session log grouping", () => {
+    expect(
+      extractHookPayloadMeta("agy", {
+        hookEventName: "PreInvocation",
+        conversationId: "conv-123",
+      }),
+    ).toEqual({
+      event: "PreInvocation",
+      session: { hostKey: "agy", sessionId: "conv-123" },
+    });
+  });
+
+  test("keeps Hook stdin read errors fail-open with native fallback JSON and exit 0", async () => {
+    const stdout = new MemoryWriter();
+    const stderr = new MemoryWriter();
+    const exitCode = await run(["hook", "zcode"], {
+      stdin: {
+        async text() {
+          throw new Error("simulated EISDIR");
+        },
+      },
+      stdout,
+      stderr,
+    });
+    expect(exitCode).toBe(0);
+    expect(JSON.parse(stdout.value)).toEqual({ continue: true });
+    expect(stderr.value).toContain("simulated EISDIR");
   });
 });

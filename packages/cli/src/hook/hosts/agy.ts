@@ -1,5 +1,5 @@
-import { sessionRefSchema } from "@lorelum/backend/client";
 import type { Logger } from "@lorelum/log";
+import { parseSessionRef } from "../../runtime/session-ref.js";
 import type {
   AutoUpdatePoller,
   CatalogReader,
@@ -96,44 +96,46 @@ export function createAgyEndpoint(
         const isSubagent = isSubagentConversation(input);
 
         if (!isSubagent) {
-          const mainSession = sessionRefSchema.safeParse({
-            hostKey: "agy",
-            sessionId: input.conversationId,
-          });
-          const context = await readCatalogWithUpdateNotice(services, mainSession.success);
+          const mainSession = parseSessionRef("agy", input.conversationId);
+          const context = await readCatalogWithUpdateNotice(services, mainSession !== undefined);
           return { injectSteps: [systemMessageStep(context)] };
         }
 
-        let includeCatalog = false;
-        try {
-          includeCatalog = await services.isSubagentCatalogEnabled();
-        } catch (error) {
-          log?.error("hook.agy.subagent-catalog-config-failed", {}, error);
-        }
+        const rootSession = parseSessionRef("agy", input.rootConversationId);
+        const catalogPromise: Promise<
+          | { readonly kind: "ok"; readonly text: string }
+          | { readonly kind: "skip" }
+          | { readonly kind: "error"; readonly error: unknown }
+        > = services
+          .isSubagentCatalogEnabled()
+          .catch((error: unknown) => {
+            log?.error("hook.agy.subagent-catalog-config-failed", {}, error);
+            return false;
+          })
+          .then(async (includeCatalog) => {
+            if (!includeCatalog) return { kind: "skip" as const };
+            try {
+              return { kind: "ok" as const, text: await services.readCatalog() };
+            } catch (error) {
+              return { kind: "error" as const, error };
+            }
+          });
 
-        const rootSession = sessionRefSchema.safeParse({
-          hostKey: "agy",
-          sessionId: input.rootConversationId,
-        });
-        let hints: string | undefined;
-        if (rootSession.success) {
-          try {
-            hints = await services.readHintContext(rootSession.data);
-          } catch {
-            // Subagent read-Practice hints are optional, including when Backend is unavailable.
-          }
-        }
+        const hintsPromise =
+          rootSession === undefined
+            ? Promise.resolve(undefined)
+            : services.readHintContext(rootSession).catch(() => undefined);
+
+        const [catalogResult, hints] = await Promise.all([catalogPromise, hintsPromise]);
 
         const steps: AgySystemMessageStep[] = [];
-        if (includeCatalog) {
-          try {
-            steps.push(systemMessageStep(await services.readCatalog()));
-          } catch (error) {
-            if (hints === undefined) {
-              throw error;
-            }
-            log?.error("hook.agy.subagent-catalog-failed", {}, error);
+        if (catalogResult.kind === "ok") {
+          steps.push(systemMessageStep(catalogResult.text));
+        } else if (catalogResult.kind === "error") {
+          if (hints === undefined) {
+            throw catalogResult.error;
           }
+          log?.error("hook.agy.subagent-catalog-failed", {}, catalogResult.error);
         }
         if (hints !== undefined) {
           steps.push(systemMessageStep(hints));
@@ -150,19 +152,16 @@ export function createAgyEndpoint(
         ) {
           return {};
         }
-        const mainSession = sessionRefSchema.safeParse({
-          hostKey: "agy",
-          sessionId: input.conversationId,
-        });
-        if (!mainSession.success) {
+        const mainSession = parseSessionRef("agy", input.conversationId);
+        if (mainSession === undefined) {
           return {};
         }
-        const check = await services.compactTracker.check(mainSession.data, input.transcriptPath);
+        const check = await services.compactTracker.check(mainSession, input.transcriptPath);
         if (!check.needsRecovery || check.nextCursor === undefined) {
           return {};
         }
-        const context = await readCatalogWithReadHints(services, mainSession.data);
-        await services.compactTracker.commit(mainSession.data, check.nextCursor);
+        const context = await readCatalogWithReadHints(services, mainSession);
+        await services.compactTracker.commit(mainSession, check.nextCursor);
         return { injectSteps: [systemMessageStep(context)] };
       }
 
@@ -175,16 +174,13 @@ export function createAgyEndpoint(
         if (syntax === undefined) {
           return { decision: "allow" };
         }
-        const session = sessionRefSchema.safeParse({
-          hostKey: "agy",
-          sessionId: input.conversationId,
-        });
+        const session = parseSessionRef("agy", input.conversationId);
         const args = toolCall.args;
-        if (!session.success || !isRecord(args) || typeof args.CommandLine !== "string") {
+        if (session === undefined || !isRecord(args) || typeof args.CommandLine !== "string") {
           return { decision: "allow" };
         }
         const command = await services.associateShell({
-          session: session.data,
+          session,
           command: args.CommandLine,
           syntax,
         });

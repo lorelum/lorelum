@@ -1,4 +1,4 @@
-import { sessionRefSchema } from "@lorelum/backend/client";
+import { parseSessionRef } from "../runtime/session-ref.js";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CommandDefinition } from "../registry.js";
@@ -25,12 +25,9 @@ export function createDismissReminderCommand(): CommandDefinition {
       const scope = process.env.LORELUM_REMINDER_RECORD ?? "";
       const temporary = scope.startsWith("temp-");
       const record = temporary ? scope.slice(5) : scope;
-      const session = sessionRefSchema.safeParse({
-        hostKey: "omp",
-        sessionId: process.env.PI_SESSION_ID,
-      });
+      const session = parseSessionRef("omp", process.env.PI_SESSION_ID);
       const callId = process.env.PI_TOOL_CALL_ID;
-      if (!record || !reminderRecordId.test(record) || !session.success || !callId) {
+      if (!record || !reminderRecordId.test(record) || session === undefined || !callId) {
         throw new CliError(
           "reminder.inactive",
           "Run this command in the agent branch that owns the pending reminder.",
@@ -40,11 +37,11 @@ export function createDismissReminderCommand(): CommandDefinition {
       try {
         const directory = temporary
           ? join(tmpdir(), `lore-dismiss-${record}`)
-          : await ompReminderDirectory(session.data, "read");
+          : await ompReminderDirectory(session, "read");
         state = dismissReminder(directory, record, {
           callId,
           id,
-          ...(temporary && { sessionId: session.data.sessionId }),
+          ...(temporary && { sessionId: session.sessionId }),
         });
       } catch (cause) {
         throw new CliError(

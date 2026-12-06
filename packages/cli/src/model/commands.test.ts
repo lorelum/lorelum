@@ -85,9 +85,6 @@ function fakeClient(calls: string[]): BackendClient {
       state: "ready",
       index: { state: "ready", profileId: "a".repeat(64) },
     }),
-    routeToolEvent: async () => {
-      throw new Error("model command must not report Practice hints");
-    },
     recordSuccessfulGet: async () => {
       throw new Error("model command must not report Practice hints");
     },
@@ -150,7 +147,7 @@ test("model commands preserve embedding errors", async () => {
 test("model status and load preserve structured resource failures", async () => {
   const resource = {
     kind: "native",
-    file: "native/darwin-arm64/llama-server",
+    file: "native/darwin-arm64/lore-model",
     check: "missing",
   } as const;
   const failed: ModelStatus = {
@@ -208,5 +205,5 @@ test("model status and load preserve structured resource failures", async () => 
   expect(loadText.exitCode).toBe(2);
   expect(loadText.stderr).toContain(`message: ${message}`);
   expect(loadText.stderr).toContain("resource:");
-  expect(loadText.stderr).toContain("file: native/darwin-arm64/llama-server");
+  expect(loadText.stderr).toContain("file: native/darwin-arm64/lore-model");
 });

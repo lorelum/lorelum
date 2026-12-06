@@ -17,7 +17,6 @@ import {
   successfulGetReportSchema,
   type PersistedReadHint,
   type ReadHint,
-  type ShellToolEvent,
 } from "./model";
 import { loadActiveHintsFromDirectory, READS_FILENAME, STATE_FILENAME } from "./working-set";
 
@@ -25,7 +24,6 @@ const maxRecentHints = 100;
 const MAX_CACHED_SESSIONS = 64;
 
 export interface PracticeHintService {
-  routeToolEvent(event: ShellToolEvent): Promise<void>;
   recordSuccessfulGet(cwd: string, hint: ReadHint, session?: SessionRef): Promise<void>;
   readRecentHints(hostKey: string, sessionId: string): Promise<ReadHint[]>;
 }
@@ -72,12 +70,11 @@ export function createPracticeHintService(
 ): PracticeHintService {
   const sessions =
     options.sessions ??
-    createSessionService({
-      ...(options.sessionsDirectory === undefined
+    createSessionService(
+      options.sessionsDirectory === undefined
         ? {}
-        : { sessionsDirectory: options.sessionsDirectory }),
-      ...(options.now === undefined ? {} : { now: options.now }),
-    });
+        : { sessionsDirectory: options.sessionsDirectory },
+    );
   const now = options.now ?? Date.now;
   const recentCache = new Map<string, CachedRecentHints>();
 
@@ -123,10 +120,6 @@ export function createPracticeHintService(
   }
 
   return {
-    async routeToolEvent(event) {
-      sessions.routeToolEvent(event);
-    },
-
     async recordSuccessfulGet(cwd, hint, session) {
       const parsed = successfulGetReportSchema.safeParse({
         cwd,
@@ -134,11 +127,11 @@ export function createPracticeHintService(
         ...(session === undefined ? {} : { session }),
       });
       if (!parsed.success) throw new BackendError("backend.invalid-request");
-      const reportTime = now();
-      const workingDirectory = resolve(parsed.data.cwd);
-      const associated = sessions.resolve(workingDirectory, parsed.data.session);
+      const associated = sessions.resolve(parsed.data.session);
       if (associated === undefined) return;
 
+      const reportTime = now();
+      const workingDirectory = resolve(parsed.data.cwd);
       const record: PersistedReadHint = {
         ...associated,
         cwd: workingDirectory,

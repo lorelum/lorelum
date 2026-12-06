@@ -1,5 +1,6 @@
 import type { ConfigReader } from "@lorelum/config";
 import {
+  InvalidResourcePathError,
   InvalidSourcePathError,
   PackNotInstalledError,
   PackUpdateSourceChangedError,
@@ -17,7 +18,7 @@ import {
 } from "@lorelum/engine";
 import type { RegistryRelease } from "@lorelum/format";
 import type { IndexRuntimeClient } from "@lorelum/backend/coordination";
-import { lstat, opendir, realpath } from "node:fs/promises";
+import { opendir, realpath, stat } from "node:fs/promises";
 
 import type { JsonSchema } from "../output/protocol.js";
 import type { OutputWriter } from "../output/protocol.js";
@@ -281,8 +282,8 @@ export function optionString(
 async function resolveLocalPackDirectory(directory: string): Promise<string> {
   try {
     const resolved = await realpath(directory);
-    const info = await lstat(resolved);
-    if (!info.isDirectory() || info.isSymbolicLink()) throw new Error("not a directory");
+    const info = await stat(resolved);
+    if (!info.isDirectory()) throw new Error("not a directory");
     const handle = await opendir(resolved);
     await handle.close();
     return resolved;
@@ -308,7 +309,8 @@ export function visiblePackError(error: unknown, command: string): CliError {
   if (
     error instanceof SnapshotFormatError ||
     error instanceof PackValidationError ||
-    error instanceof InvalidSourcePathError
+    error instanceof InvalidSourcePathError ||
+    error instanceof InvalidResourcePathError
   ) {
     return new CliError(cliErrorCodes.packInvalid, "The selected Pack is invalid.", undefined, {
       cause: error,

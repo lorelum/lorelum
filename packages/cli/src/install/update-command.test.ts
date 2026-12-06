@@ -18,7 +18,7 @@ import {
 import { run } from "../main.js";
 import { validateJsonSchema } from "../output/protocol-schema.test-helper.js";
 import { Logger } from "../runtime/logger.js";
-import { createDescriptorRepository, gitRunnerMappingLocators } from "./git-test-support.js";
+import { createDescriptorRepository, gitRunnerMappingLocators } from "./git.test-helper.js";
 import type { InstallCommandServices } from "./install-command.js";
 import { loadRegistry, resolveRegistryRepository } from "./load-registry.js";
 import { loadLocalRegistry } from "./local-registry.js";

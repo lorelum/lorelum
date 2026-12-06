@@ -1,5 +1,5 @@
-import { sessionRefSchema } from "@lorelum/backend/client";
 import type { Logger } from "@lorelum/log";
+import { isValidSessionId, parseSessionRef } from "../../runtime/session-ref.js";
 import { ompReminderDirectory } from "../../reminder/store.js";
 import type {
   AutoUpdatePoller,
@@ -74,7 +74,7 @@ function isOmpBridgeRequest(value: unknown): value is OmpBridgeRequest {
           input.syntax !== "unknown")))
   )
     return false;
-  return sessionRefSchema.safeParse({ hostKey: "omp", sessionId: input.sessionId }).success;
+  return isValidSessionId(input.sessionId);
 }
 
 /** The extension bridge retains its own request contract, not a native Hook payload. */
@@ -107,19 +107,13 @@ export function createOmpEndpoint(
           };
         case "catalog":
           if (payload.agentKind !== "sub" || (await services.isSubagentCatalogEnabled())) {
-            response = { additionalContext: await services.readCatalog() };
-            const session = sessionRefSchema.safeParse({
-              hostKey: "omp",
-              sessionId: payload.sessionId,
-            });
-            if (payload.agentKind === "main" && payload.checkUpdates === true && session.success) {
-              try {
-                const updateNotice = await services.autoUpdate.poll(true);
-                if (updateNotice) response = { ...response, updateNotice };
-              } catch {
-                // Update discovery cannot degrade the ordinary Catalog bridge.
-              }
-            }
+            const additionalContext = await services.readCatalog();
+            const session = parseSessionRef("omp", payload.sessionId);
+            const updateNotice =
+              payload.agentKind === "main" && payload.checkUpdates === true && session !== undefined
+                ? await services.autoUpdate.poll(true).catch(() => undefined)
+                : undefined;
+            response = updateNotice ? { additionalContext, updateNotice } : { additionalContext };
           }
           break;
         case "shell": {

@@ -11,13 +11,10 @@ import {
 import { commandHelpView, groupHelpView, rootHelpView, type HelpMenuEntry } from "./catalog.js";
 
 /** Renders compact, runnable terminal Help for root, namespace group, or leaf command targets. */
-export function renderHelpText(
-  target: HelpTarget,
-  definitions: readonly CommandDefinition[],
-): string {
+function renderHelpText(target: HelpTarget, definitions: readonly CommandDefinition[]): string {
   if (target.kind === "root") return renderRootHelp(definitions);
   if (target.kind === "group") return renderGroupHelp(target.prefix, definitions);
-  return renderCommandHelp(target.definition, definitions);
+  return renderCommandHelp(target.definition);
 }
 
 /** Single output boundary for static text Help and full JSON discovery Help responses. */
@@ -93,11 +90,8 @@ function renderGroupHelp(prefix: string, definitions: readonly CommandDefinition
   ].join("\n\n");
 }
 
-function renderCommandHelp(
-  definition: CommandDefinition,
-  definitions: readonly CommandDefinition[],
-): string {
-  const view = commandHelpView(definition, definitions);
+function renderCommandHelp(definition: CommandDefinition): string {
+  const view = commandHelpView(definition);
   const blocks: string[] = [`Usage: ${view.usage}\n${view.summary}`];
 
   const allOptions = [...view.commandOptions, ...view.contextOptions];

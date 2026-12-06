@@ -113,6 +113,7 @@ export async function runInstaller(
   version: string,
   platform = process.platform,
   environment: NodeJS.ProcessEnv = process.env,
+  progress: { write(chunk: string): void } = process.stderr,
 ): Promise<boolean> {
   const command =
     platform === "win32"
@@ -135,7 +136,7 @@ export async function runInstaller(
         ) ||
         /^lore install: downloaded archive: \d+\.\d MiB$/.test(line)
       ) {
-        process.stderr.write(`${line}\n`);
+        progress.write(`${line}\n`);
       } else {
         diagnostic = (diagnostic + line + "\n").slice(-65536);
       }

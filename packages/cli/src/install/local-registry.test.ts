@@ -3,7 +3,7 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createDescriptorRepository, removeDescriptorRepository } from "./git-test-support.js";
+import { createDescriptorRepository, removeDescriptorRepository } from "./git.test-helper.js";
 import { loadLocalRegistry } from "./local-registry.js";
 
 const validRegistry = `schema_version: 1

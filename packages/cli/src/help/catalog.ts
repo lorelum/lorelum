@@ -97,7 +97,7 @@ const contextOptionBehaviors: ReadonlySet<NonNullable<CommandOption["behavior"]>
 ]);
 
 /** Formats one shell command invocation with safe quoting shared by CLI Help and docs generation. */
-export function formatShellExample(commandId: string, args: readonly string[]): string {
+function formatShellExample(commandId: string, args: readonly string[]): string {
   const parts = ["lore", ...commandSegments(commandId), ...args.map(formatShellArgument)];
   return parts.join(" ");
 }
@@ -257,10 +257,7 @@ export function groupHelpView(
 }
 
 /** Projects one executable command's Help facts without touching runtime state or JSON schemas. */
-export function commandHelpView(
-  definition: CommandDefinition,
-  _definitions: readonly CommandDefinition[],
-): CommandHelpView {
+export function commandHelpView(definition: CommandDefinition): CommandHelpView {
   const shellPath = commandShellPath(definition.name);
   const usageBase = commandUsageLine(definition.name, definition.positionals);
   const argumentsView: HelpArgumentView[] = definition.positionals.map((positional) => {
@@ -317,7 +314,7 @@ export function buildHelpCatalog(definitions: readonly CommandDefinition[]): Hel
     root: rootHelpView(definitions),
     globalOptions: rootCommand.options.map(toHelpOptionView),
     groups,
-    commands: definitions.map((definition) => commandHelpView(definition, definitions)),
+    commands: definitions.map((definition) => commandHelpView(definition)),
   };
 }
 

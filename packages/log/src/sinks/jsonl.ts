@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { lstat, open } from "node:fs/promises";
+import { lstat, open, rename, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 
 import { serializeLogRecord, type LogRecord } from "../record.js";
@@ -14,6 +14,9 @@ import {
 } from "./safety.js";
 
 const APPEND_FLAGS = constants.O_APPEND | constants.O_WRONLY | (constants.O_NOFOLLOW ?? 0);
+/** Rotate below reader's 1 MiB MAX_FILE_BYTES so daily/session logs always stay readable. */
+const MAX_SEGMENT_BYTES = 950_000;
+const MAX_ROTATED_FILES = 5;
 
 export type JsonlFileSinkFailureCategory = UnsafeTargetReason | "write-failed";
 
@@ -74,8 +77,7 @@ export class JsonlFileSink implements LogSink {
     const operation = this.queue.then(async () => {
       if (this.disabled) return;
       try {
-        await this.preflight();
-        // Re-verify on every write so a replaced managed segment cannot be
+        // Verify on every write so a replaced managed segment cannot be
         // followed after a successful startup.
         await this.prepareLocation();
         await this.appendRecord(record);
@@ -90,7 +92,26 @@ export class JsonlFileSink implements LogSink {
     return operation;
   }
 
+  private async rotateIfOversized(existingSize: number, nextBytes: number): Promise<boolean> {
+    if (existingSize === 0 || existingSize + nextBytes <= MAX_SEGMENT_BYTES) return false;
+    for (let index = MAX_ROTATED_FILES; index >= 1; index -= 1) {
+      const source = index === 1 ? this.path : `${this.path}.${index - 1}`;
+      const destination = `${this.path}.${index}`;
+      if (index === MAX_ROTATED_FILES) {
+        // eslint-disable-next-line no-await-in-loop -- rotate oldest backup first
+        await unlink(destination).catch(() => undefined);
+      }
+      // eslint-disable-next-line no-await-in-loop -- ordered backup shift
+      await rename(source, destination).catch((error: unknown) => {
+        if (!hasCode(error, "ENOENT")) throw error;
+      });
+    }
+    return true;
+  }
+
   private async appendRecord(record: LogRecord): Promise<void> {
+    const serialized = serializeLogRecord(record);
+    const nextBytes = Buffer.byteLength(serialized, "utf8");
     // One lstat keeps symlink refusal platform-independent: Windows has no
     // O_NOFOLLOW, so the open below would follow a reparse point there.
     const existing = await lstat(this.path).catch((error: unknown) => {
@@ -99,6 +120,9 @@ export class JsonlFileSink implements LogSink {
     });
     if (existing !== undefined && existing.isSymbolicLink()) {
       throw new ManagedLogLocationError("symlink", this.path);
+    }
+    if (existing !== undefined && existing.isFile()) {
+      await this.rotateIfOversized(existing.size, nextBytes);
     }
     let file = await open(this.path, APPEND_FLAGS).catch(async (error: unknown) => {
       if (!hasCode(error, "ENOENT")) {
@@ -121,8 +145,7 @@ export class JsonlFileSink implements LogSink {
       if (verdict.verdict === "unsafe") {
         throw new ManagedLogLocationError(verdict.reason, this.path);
       }
-      await file.writeFile(serializeLogRecord(record), "utf8");
-      await file.sync();
+      await file.writeFile(serialized, "utf8");
     } finally {
       await file.close();
     }

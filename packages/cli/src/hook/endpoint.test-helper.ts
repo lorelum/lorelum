@@ -4,7 +4,7 @@ import { runHook } from "./runner.js";
 import type { HookHost, HookIO } from "./types.js";
 
 /** Exercise the production composition and transport without a process-wide main runtime. */
-export function invokeHook(
+export async function invokeHook(
   host: HookHost,
   options: Omit<HookIO, "host"> & {
     readonly services?: Partial<HookServiceOverrides>;
@@ -12,6 +12,6 @@ export function invokeHook(
     readonly log?: Logger;
   },
 ): Promise<0> {
-  const endpoint = createHookEndpoint(host, options.services, options.storeRoot, options.log);
+  const endpoint = await createHookEndpoint(host, options.services, options.storeRoot, options.log);
   return runHook(endpoint, { ...options, host });
 }

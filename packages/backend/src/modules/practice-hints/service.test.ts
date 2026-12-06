@@ -5,7 +5,6 @@ import { join } from "node:path";
 
 import { createPracticeHintService } from "./service";
 import { createSessionService } from "../sessions/service";
-import type { ShellToolEvent } from "../sessions/model";
 import type { ReadHint } from "./model";
 
 function hint(id: string, title = `Title for ${id}`): ReadHint {
@@ -17,90 +16,22 @@ function hint(id: string, title = `Title for ${id}`): ReadHint {
   };
 }
 
-function event(overrides: Partial<ShellToolEvent> = {}): ShellToolEvent {
-  return {
-    hostKey: "codex",
-    event: "pre",
-    toolKind: "shell",
-    sessionId: "parent-session",
-    toolUseId: "tool-1",
-    cwd: "/workspace",
-    ...overrides,
-  };
-}
+const defaultSession = { hostKey: "codex", sessionId: "parent-session" } as const;
 
 async function temporaryDirectory(): Promise<string> {
   return realpath(await mkdtemp(join(tmpdir(), "lorelum-practice-hints-")));
 }
 
-test("records only inside active shell windows and closes them on PostToolUse", async () => {
+test("records only when an explicit session identity is supplied", async () => {
   const directory = await temporaryDirectory();
   try {
     const service = createPracticeHintService({ sessionsDirectory: join(directory, "sessions") });
 
-    await service.recordSuccessfulGet("/workspace", hint("without-window"));
-    await service.routeToolEvent(event({ toolKind: "other" }));
-    await service.recordSuccessfulGet("/workspace", hint("non-shell-window"));
+    await service.recordSuccessfulGet("/workspace", hint("unbound"));
     expect(await service.readRecentHints("codex", "parent-session")).toEqual([]);
 
-    await service.routeToolEvent(event());
-    await service.recordSuccessfulGet("/workspace/packages", hint("recorded"));
-    await service.routeToolEvent(event({ event: "post" }));
-    await service.recordSuccessfulGet("/workspace", hint("after-post"));
-
+    await service.recordSuccessfulGet("/workspace/packages", hint("recorded"), defaultSession);
     expect(await service.readRecentHints("codex", "parent-session")).toEqual([hint("recorded")]);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
-test("expires lost windows and resolves overlapping workspaces by specificity then activity", async () => {
-  const directory = await temporaryDirectory();
-  try {
-    let time = 1_000;
-    const service = createPracticeHintService({
-      sessionsDirectory: join(directory, "sessions"),
-      now: () => time,
-    });
-    await service.routeToolEvent(event({ sessionId: "root", toolUseId: "root-tool" }));
-    await service.routeToolEvent(
-      event({ sessionId: "nested", toolUseId: "nested-tool", cwd: "/workspace/packages" }),
-    );
-    await service.recordSuccessfulGet("/workspace/packages/cli", hint("specific"));
-    expect(await service.readRecentHints("codex", "nested")).toEqual([hint("specific")]);
-    expect(await service.readRecentHints("codex", "root")).toEqual([]);
-
-    time += 1;
-    await service.routeToolEvent(event({ sessionId: "older", toolUseId: "older-tool" }));
-    time += 1;
-    await service.routeToolEvent(event({ sessionId: "newer", toolUseId: "newer-tool" }));
-    await service.recordSuccessfulGet("/workspace", hint("most-recent"));
-    expect(await service.readRecentHints("codex", "older")).toEqual([]);
-    expect(await service.readRecentHints("codex", "newer")).toEqual([hint("most-recent")]);
-
-    time += 30 * 60 * 1_000;
-    await service.recordSuccessfulGet("/workspace", hint("expired"));
-    expect(await service.readRecentHints("codex", "newer")).toEqual([hint("most-recent")]);
-  } finally {
-    await rm(directory, { recursive: true, force: true });
-  }
-});
-
-test("uses explicit session identity ahead of a conflicting window", async () => {
-  const directory = await temporaryDirectory();
-  try {
-    const sessions = createSessionService({ sessionsDirectory: join(directory, "sessions") });
-    const service = createPracticeHintService({ sessions });
-    const explicit = { hostKey: "codex", sessionId: "explicit-session" } as const;
-
-    await service.routeToolEvent(event({ sessionId: "window-session" }));
-    await service.recordSuccessfulGet("/different/worktree", hint("explicit"), explicit);
-    await service.recordSuccessfulGet("/workspace", hint("window"));
-
-    expect(await service.readRecentHints(explicit.hostKey, explicit.sessionId)).toEqual([
-      hint("explicit"),
-    ]);
-    expect(await service.readRecentHints("codex", "window-session")).toEqual([hint("window")]);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
@@ -117,14 +48,6 @@ test("isolates parallel explicit sessions sharing the same workspace", async () 
     const firstSession = { hostKey: "codex", sessionId: "parallel-session-a" } as const;
     const secondSession = { hostKey: "codex", sessionId: "parallel-session-b" } as const;
 
-    await Promise.all([
-      service.routeToolEvent(
-        event({ sessionId: firstSession.sessionId, toolUseId: "parallel-tool-a", cwd: workspace }),
-      ),
-      service.routeToolEvent(
-        event({ sessionId: secondSession.sessionId, toolUseId: "parallel-tool-b", cwd: workspace }),
-      ),
-    ]);
     await Promise.all([
       service.recordSuccessfulGet(workspace, hint("read-by-a"), firstSession),
       service.recordSuccessfulGet(workspace, hint("read-by-b"), secondSession),
@@ -149,13 +72,13 @@ test("persists raw host session directories across service restart and workspace
   const sessionsDirectory = join(directory, "sessions");
   const worktree = join(directory, "worktree");
   const sessionId = "codex-session-raw-id";
+  const session = { hostKey: "codex", sessionId } as const;
   try {
     await mkdir(worktree, { mode: 0o700 });
     const service = createPracticeHintService({
       sessions: createSessionService({ sessionsDirectory }),
     });
-    await service.routeToolEvent(event({ sessionId, cwd: worktree }));
-    await service.recordSuccessfulGet(worktree, hint("persistent"));
+    await service.recordSuccessfulGet(worktree, hint("persistent"), session);
 
     const file = join(sessionsDirectory, "codex", sessionId, "practice-reads.jsonl");
     const raw = await readFile(file, "utf8");
@@ -193,10 +116,13 @@ test("appends hundreds of reads without a fixed-size cutoff", async () => {
   try {
     const sessionsDirectory = join(directory, "sessions");
     const service = createPracticeHintService({ sessionsDirectory });
-    await service.routeToolEvent(event());
     for (let index = 0; index < 300; index += 1) {
       // eslint-disable-next-line no-await-in-loop -- Keep this multi-hundred-turn persistence probe sequential.
-      await service.recordSuccessfulGet("/workspace", hint(`practice-${index}`, "x".repeat(1_200)));
+      await service.recordSuccessfulGet(
+        "/workspace",
+        hint(`practice-${index}`, "x".repeat(1_200)),
+        defaultSession,
+      );
     }
 
     const path = join(sessionsDirectory, "codex", "parent-session", "practice-reads.jsonl");
@@ -215,18 +141,21 @@ test("keeps oversized metadata within the authenticated client response bound", 
   const directory = await temporaryDirectory();
   try {
     const service = createPracticeHintService({ sessionsDirectory: join(directory, "sessions") });
-    await service.routeToolEvent(event());
     const ids: string[] = [];
     for (let index = 0; index < 120; index += 1) {
       const id = `${String(index).padStart(3, "0")}-${"😀".repeat(510)}`;
       ids.push(id);
       // eslint-disable-next-line no-await-in-loop -- Exercise the bounded read after sequential successful reports.
-      await service.recordSuccessfulGet("/workspace", {
-        id,
-        digest: "d".repeat(256),
-        title: "t".repeat(100),
-        appliesWhen: "a".repeat(120),
-      });
+      await service.recordSuccessfulGet(
+        "/workspace",
+        {
+          id,
+          digest: "d".repeat(256),
+          title: "t".repeat(100),
+          appliesWhen: "a".repeat(120),
+        },
+        defaultSession,
+      );
     }
 
     const recent = await service.readRecentHints("codex", "parent-session");
@@ -244,15 +173,14 @@ test("skips a damaged trailing line and keeps later appends readable", async () 
   try {
     const sessionsDirectory = join(directory, "sessions");
     const service = createPracticeHintService({ sessionsDirectory });
-    await service.routeToolEvent(event());
-    await service.recordSuccessfulGet("/workspace", hint("before-corruption"));
+    await service.recordSuccessfulGet("/workspace", hint("before-corruption"), defaultSession);
     const path = join(sessionsDirectory, "codex", "parent-session", "practice-reads.jsonl");
     await appendFile(path, '{"incomplete":', "utf8");
 
     expect(await service.readRecentHints("codex", "parent-session")).toEqual([
       hint("before-corruption"),
     ]);
-    await service.recordSuccessfulGet("/workspace", hint("after-corruption"));
+    await service.recordSuccessfulGet("/workspace", hint("after-corruption"), defaultSession);
     expect(await service.readRecentHints("codex", "parent-session")).toEqual([
       hint("after-corruption"),
       hint("before-corruption"),

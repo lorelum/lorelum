@@ -40,29 +40,20 @@ export interface RenderPackCatalogOptions {
 
 /** Replace control characters with spaces and collapse whitespace runs. */
 function normalizeText(value: string): string {
-  return value
-    .split("")
-    .map((character) => {
-      const code = character.charCodeAt(0);
-      return code >= 0x20 && code !== 0x7f ? character : " ";
-    })
-    .join("")
-    .replace(/\s+/g, " ")
-    .trim();
+  // eslint-disable-next-line no-control-regex -- strip ASCII control characters intentionally
+  return value.replace(/[\u0000-\u001f\u007f\s]+/g, " ").trim();
 }
 
 function comparePacks(left: InstalledPackCatalogEntry, right: InstalledPackCatalogEntry): number {
   return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
 }
 
-function renderPack(pack: InstalledPackCatalogEntry, includeSummary = true): string {
-  const lines = [`- ${normalizeText(pack.name)}`];
+function renderNormalizedPack(pack: InstalledPackCatalogEntry, includeSummary = true): string {
+  const lines = [`- ${pack.name}`];
   if (includeSummary) {
-    const appliesTo = pack.appliesTo.map(normalizeText).filter(Boolean);
-    if (appliesTo.length > 0) lines.push(`  Stack scope: ${appliesTo.join(", ")}`);
-    if (pack.description !== undefined) {
-      const description = normalizeText(pack.description);
-      if (description !== "") lines.push(`  Description: ${description}`);
+    if (pack.appliesTo.length > 0) lines.push(`  Stack scope: ${pack.appliesTo.join(", ")}`);
+    if (pack.description !== undefined && pack.description !== "") {
+      lines.push(`  Description: ${pack.description}`);
     }
   }
   return lines.join("\n");
@@ -108,7 +99,7 @@ export function renderPackCatalog(
   const body =
     sortedPacks.length === 0
       ? "No installed Knowledge Packs are currently available."
-      : sortedPacks.map((pack) => renderPack(pack)).join("\n");
+      : sortedPacks.map((pack) => renderNormalizedPack(pack)).join("\n");
   const complete = renderContext(body);
   if (complete.length <= maxCharacters) return complete;
 
@@ -119,19 +110,22 @@ export function renderPackCatalog(
 
   const bodyBudget = Math.max(0, maxCharacters - preservedContext.length - 2);
   const compactEntries: string[] = [];
+  let usedLength = 0;
   for (const pack of sortedPacks) {
     const separatorLength = compactEntries.length === 0 ? 0 : 1;
-    const full = renderPack(pack);
-    const required = renderPack(pack, false);
-    const available = bodyBudget - compactEntries.join("\n").length - separatorLength;
+    const full = renderNormalizedPack(pack);
+    const required = renderNormalizedPack(pack, false);
+    const available = bodyBudget - usedLength - separatorLength;
     if (full.length <= available) {
       compactEntries.push(full);
+      usedLength += separatorLength + full.length;
       continue;
     }
     if (required.length <= available) {
       // Preserve the complete Pack name even when its summary no longer fits
       // in the bounded SessionStart context.
       compactEntries.push(required);
+      usedLength += separatorLength + required.length;
       continue;
     }
     break;

@@ -1,5 +1,9 @@
 import { join } from "node:path";
-import { formatPracticeMarkdown, serializeLocalizationManifest } from "@lorelum/format";
+import {
+  formatPracticeMarkdown,
+  parseLocalizationManifest,
+  serializeLocalizationManifest,
+} from "@lorelum/format";
 import type { CommandDefinition } from "../registry.js";
 import type { JsonSchema, JsonValue } from "../output/protocol.js";
 import { frameworkErrorCodes, cliErrorCodes } from "../runtime/errors.js";
@@ -7,8 +11,6 @@ import { discoverPackFiles, readOptionalFile, writeAtomic } from "./filesystem.j
 import {
   assertCanonicalLocaleDirectories,
   assertLocalizedMarkdown,
-  loadManifest,
-  mirrorPath,
   visibleLocalizationError,
 } from "./common.js";
 
@@ -38,11 +40,11 @@ async function formatPack(packRoot: string): Promise<JsonValue> {
       formattedFiles.push(path);
     }
   }
-  for (const [locale, localized] of files.localized) {
+  for (const localized of files.localized.values()) {
     for (const [path, raw] of localized) {
       // eslint-disable-next-line no-await-in-loop -- formatter ordering is deterministic
       const content = await formatPracticeMarkdown(raw);
-      if (content !== raw && mirrorPath(locale, path) !== undefined) {
+      if (content !== raw) {
         writes.push({ path: join(packRoot, path), content });
         formattedFiles.push(path);
       }
@@ -50,17 +52,13 @@ async function formatPack(packRoot: string): Promise<JsonValue> {
   }
   let manifestFormatted = false;
   const manifestPath = join(packRoot, "i18n", "manifest.yaml");
-  const manifest = await loadManifest(packRoot);
-  if (manifest !== undefined) {
-    const raw = await readOptionalFile(manifestPath);
-    const content = serializeLocalizationManifest(manifest);
-    manifestFormatted = raw !== content;
+  const rawManifest = await readOptionalFile(manifestPath);
+  if (rawManifest !== undefined) {
+    const content = serializeLocalizationManifest(parseLocalizationManifest(rawManifest));
+    manifestFormatted = rawManifest !== content;
     if (manifestFormatted) writes.push({ path: manifestPath, content });
   }
-  for (const write of writes) {
-    // eslint-disable-next-line no-await-in-loop -- avoid concurrent replacement races
-    await writeAtomic(write.path, write.content);
-  }
+  await Promise.all(writes.map((write) => writeAtomic(write.path, write.content)));
   return { formattedFiles: formattedFiles.sort(), manifestFormatted };
 }
 

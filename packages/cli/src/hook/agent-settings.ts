@@ -4,6 +4,7 @@ import {
   loadConfig,
   resolveLorelumPaths,
   type ConfigFailure,
+  type ConfigReader,
   type ConfigRule,
   type ConfigSource,
   type LoadConfigOptions,
@@ -56,8 +57,9 @@ function failSetting(
 export async function loadAgentHookSettings(
   options: LoadConfigOptions = {},
   host?: "omp",
+  readConfig?: ConfigReader,
 ): Promise<AgentHookSettings> {
-  const document = await loadConfig(options);
+  const document = await (readConfig ?? (() => loadConfig(options)))();
   if (document.agent === undefined) return DEFAULT_AGENT_HOOK_SETTINGS;
   const source = fileSource(options);
   if (!isRecord(document.agent)) {
@@ -114,8 +116,9 @@ export async function loadAgentHookSettings(
 /** Reads only the opt-in subagent Pack metadata setting, independently of shell policy. */
 export async function loadSubagentPackCatalogSetting(
   options: LoadConfigOptions = {},
+  readConfig?: ConfigReader,
 ): Promise<boolean> {
-  const document = await loadConfig(options);
+  const document = await (readConfig ?? (() => loadConfig(options)))();
   if (document.agent === undefined) return false;
   const source = fileSource(options);
   if (!isRecord(document.agent)) {

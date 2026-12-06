@@ -63,7 +63,7 @@ catalog 不等价于“没有 catalog”，因此 CLI 不会静默切回 `offici
 
 CLI 的 `update/update-settings.ts` 独立读取用户级 `updates.autoCheck`，默认 true；无效配置或文档不可读只跳过自动 sidecar。关闭发生在更新状态 I/O 和 worker 调度之前；它不影响显式 `lore update`。用户设置与交互见[配置指南](https://lorelum.com/zh/docs/configuration#自动更新检查)。
 
-`~/.lorelum/updates.sqlite` 由 CLI update 模块所有，不属于 LocalStore、项目或 Backend，`--store-root` 不重定位它。检查状态按频道、平台和当前运行版本分区，成功间隔 1 小时，失败冷却 15 分钟；提醒记录按去除 build metadata 的当前版本／目标版本组合原子领取。新版本首次运行无需等待旧版本冷却，也不使用旧版本的缓存作为首次检查结果；不同版本进程不互相清空历史。
+`~/.lorelum/updates.json` 由 CLI update 模块所有，不属于 LocalStore、项目或 Backend，`--store-root` 不重定位它。检查状态按频道、平台和当前运行版本分区，成功间隔 1 小时，失败冷却 15 分钟；提醒记录按去除 build metadata 的当前版本／目标版本组合去重。新版本首次运行无需等待旧版本冷却，也不使用旧版本的缓存作为首次检查结果；不同版本进程不互相清空历史。
 
 调度只在短事务领取额度后启动 stdio 隔离的 detached worker，普通进程不等待网络。worker 使用总 deadline 读取完整发行列表，只提交本次 reservation 的成功结果；它不领取提醒、不安装、不产生宿主输出。后续可投递入口才读取有效结果、准备固定文本并领取提醒记录。数据库繁忙、损坏、未知 schema 或不可写时跳过，不通过删库重建恢复空提醒历史。显式版本命令与自动状态完全分离，始终现查。原生 Hook 和 extension 的输出边界见 [Hook ABI](../cli/hook.md#自动版本提醒)。
 

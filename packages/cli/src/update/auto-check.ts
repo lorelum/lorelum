@@ -202,7 +202,7 @@ function parseWorkerPayload(raw: string | undefined): UpdateWorkerPayload | unde
     if (value === null || typeof value !== "object" || Array.isArray(value)) return undefined;
     const record = value as Record<string, unknown>;
     if (
-      typeof record.channel !== "string" ||
+      (record.channel !== "stable" && record.channel !== "prerelease") ||
       typeof record.target !== "string" ||
       typeof record.currentVersion !== "string" ||
       typeof record.token !== "string"
@@ -210,7 +210,7 @@ function parseWorkerPayload(raw: string | undefined): UpdateWorkerPayload | unde
       return undefined;
     // The parent owns version/channel policy; the stored reservation identifies this job.
     return {
-      channel: record.channel as UpdateChannel,
+      channel: record.channel,
       target: record.target,
       currentVersion: record.currentVersion,
       token: record.token,

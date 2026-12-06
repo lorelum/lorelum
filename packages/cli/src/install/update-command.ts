@@ -74,13 +74,11 @@ async function updateBatch(
   log?: Logger,
 ) {
   const releases = new RegistryReleases(services);
-  const previews: CheckedUpdate[] = [];
-  if (interactive) {
-    for (const target of targets) {
-      // eslint-disable-next-line no-await-in-loop -- reuse each preview at commit time, without parallel Git processes.
-      previews.push(await checkUpdate(releases, target, selector, "pack.update"));
-    }
-  }
+  const previews: CheckedUpdate[] = interactive
+    ? await Promise.all(
+        targets.map((target) => checkUpdate(releases, target, selector, "pack.update")),
+      )
+    : [];
   const selection = interactive ? await selectInteractive(previews) : undefined;
   const items: ReportItem[] = [];
   let stopped = false;

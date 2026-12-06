@@ -1,4 +1,4 @@
-import type { SessionRef } from "@lorelum/backend/client";
+import type { SessionRef } from "../../runtime/session-ref.js";
 import type { ListService, StorageRoot } from "@lorelum/engine";
 import { resolveInvocationStorageRoot } from "../../store/storage-root.js";
 import { DEFAULT_MAX_CHARACTERS, renderInstalledPackCatalog } from "../pack-catalog.js";
@@ -7,15 +7,19 @@ import type { AutoUpdatePoller, CatalogReader, ReadHintReader } from "../types.j
 /** Read installed Pack metadata without querying Practices or connecting to the Backend. */
 export function createCatalogReader(
   dependencies: {
-    readonly list: Pick<ListService, "listPackDetails">;
-    readonly storageRoot: StorageRoot;
+    readonly getList: () => Promise<Pick<ListService, "listPackDetails">>;
+    readonly getStorageRoot: () => Promise<StorageRoot>;
   },
   storeRoot?: string,
 ): CatalogReader {
   return {
     async readCatalog(options) {
-      const storageRoot = resolveInvocationStorageRoot(storeRoot, dependencies.storageRoot);
-      const details = await dependencies.list.listPackDetails({ storageRoot });
+      const [list, defaultRoot] = await Promise.all([
+        dependencies.getList(),
+        dependencies.getStorageRoot(),
+      ]);
+      const storageRoot = resolveInvocationStorageRoot(storeRoot, defaultRoot);
+      const details = await list.listPackDetails({ storageRoot });
       return renderInstalledPackCatalog(details, options);
     },
   };
@@ -45,10 +49,6 @@ export async function readCatalogWithUpdateNotice(
 ): Promise<string> {
   const context = await services.readCatalog();
   if (!eligible) return context;
-  try {
-    const notice = await services.autoUpdate.poll(true);
-    return notice ? `${context}\n\n${notice}` : context;
-  } catch {
-    return context;
-  }
+  const notice = await services.autoUpdate.poll(true).catch(() => undefined);
+  return notice ? `${context}\n\n${notice}` : context;
 }

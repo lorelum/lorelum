@@ -28,7 +28,7 @@ import { createBackendClient } from "./client";
 import { createContentAddressedSemanticRuntimeStub } from "../modules/query/content-addressed-semantic-runtime.test-helper";
 import type { ContentAddressedSemanticRuntimePort } from "../modules/query/content-addressed-semantic-runtime";
 import { createPracticeHintService } from "../modules/practice-hints/service";
-import type { ReadHint, ShellToolEvent } from "../modules/practice-hints/model";
+import type { ReadHint } from "../modules/practice-hints/model";
 
 const identity = Object.freeze({
   instanceId: "test-instance",
@@ -992,14 +992,7 @@ describe("createBackendClient", () => {
         baseUrl: url,
       });
       const cwd = join(root, "workspace");
-      const event: ShellToolEvent = {
-        hostKey: "codex",
-        event: "pre",
-        toolKind: "shell",
-        sessionId: "client-test-session",
-        toolUseId: "tool-1",
-        cwd,
-      };
+      const bulkSession = { hostKey: "codex", sessionId: "client-test-session" } as const;
       const hint: ReadHint = {
         id: "api.boundary",
         digest: "a".repeat(64),
@@ -1008,12 +1001,6 @@ describe("createBackendClient", () => {
       };
       const authority = new URL(url).host;
 
-      const unauthorized = await fetch(`${url}/internal/v1/practice-hints/tool-events`, {
-        method: "POST",
-        headers: { host: authority, "content-type": "application/json" },
-        body: JSON.stringify(event),
-      });
-      expect(unauthorized.status).toBe(401);
       const unauthorizedRead = await fetch(
         `${url}/internal/v1/practice-hints/sessions?hostKey=codex&sessionId=client-test-session`,
         { headers: { host: authority } },
@@ -1030,16 +1017,15 @@ describe("createBackendClient", () => {
         await client.readRecentHints(unauthorizedSession.hostKey, unauthorizedSession.sessionId),
       ).toEqual([]);
 
-      await client.routeToolEvent({ ...event, toolKind: "other" });
       await client.recordSuccessfulGet(cwd, hint);
-      expect(await client.readRecentHints("codex", event.sessionId)).toEqual([]);
+      expect(await client.readRecentHints("codex", bulkSession.sessionId)).toEqual([]);
 
       const explicitSession = { hostKey: "codex", sessionId: "explicit-client-session" } as const;
       await client.recordSuccessfulGet(cwd, hint, explicitSession);
       expect(await client.readRecentHints("codex", explicitSession.sessionId)).toEqual([hint]);
-      expect(await client.readRecentHints("codex", event.sessionId)).toEqual([]);
+      expect(await client.readRecentHints("codex", bulkSession.sessionId)).toEqual([]);
 
-      // Explicit session reporting and authenticated hint reads accept omp without shell windows.
+      // Explicit session reporting and authenticated hint reads accept all hosts.
       await Promise.all(
         (["agy", "omp", "claude", "cursor", "workbuddy", "zcode"] as const).map(async (hostKey) => {
           const session = { hostKey, sessionId: "explicit-host-session" };
@@ -1048,26 +1034,22 @@ describe("createBackendClient", () => {
         }),
       );
 
-      await client.routeToolEvent(event);
-      await client.recordSuccessfulGet(cwd, hint);
-      expect(await client.readRecentHints("codex", event.sessionId)).toEqual([hint]);
-
       for (let index = 0; index < 300; index += 1) {
         // eslint-disable-next-line no-await-in-loop -- Populate a long session before testing the bounded HTTP read.
-        await practiceHints.recordSuccessfulGet(cwd, {
-          ...hint,
-          id: `bulk-${index}`,
-          title: "x".repeat(1_200),
-        });
+        await practiceHints.recordSuccessfulGet(
+          cwd,
+          {
+            ...hint,
+            id: `bulk-${index}`,
+            title: "x".repeat(1_200),
+          },
+          bulkSession,
+        );
       }
-      const recent = await client.readRecentHints("codex", event.sessionId);
+      const recent = await client.readRecentHints("codex", bulkSession.sessionId);
       expect(recent).toHaveLength(100);
       expect(recent[0]?.id).toBe("bulk-299");
       expect(Buffer.byteLength(JSON.stringify(recent), "utf8")).toBeLessThanOrEqual(262_144);
-
-      await client.routeToolEvent({ ...event, event: "post" });
-      await client.recordSuccessfulGet(cwd, { ...hint, id: "after-post" });
-      expect((await client.readRecentHints("codex", event.sessionId))[0]?.id).toBe("bulk-299");
     } finally {
       await rm(root, { recursive: true, force: true });
     }

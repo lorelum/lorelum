@@ -1,6 +1,6 @@
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import type { MaterializeGitRunner } from "./materialize-source.js";
@@ -98,7 +98,7 @@ export async function createDescriptorRepository(
 export async function removeDescriptorRepository(
   fixture: DescriptorRepositoryFixture,
 ): Promise<void> {
-  await rm(fixture.path, { force: true, recursive: true });
+  await rm(dirname(fixture.path), { force: true, recursive: true });
 }
 
 /**

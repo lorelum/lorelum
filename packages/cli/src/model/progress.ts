@@ -1,8 +1,28 @@
 import type { ModelStatus } from "@lorelum/backend/protocol";
 import type { OutputWriter } from "../output/protocol";
 
+const guardedStreams = new WeakSet<object>();
+
+function guardClosedPipe(writer: OutputWriter): void {
+  if (typeof writer !== "object" || writer === null || guardedStreams.has(writer)) return;
+  const emitter = writer as {
+    on?: (event: string, listener: (error: unknown) => void) => unknown;
+  };
+  if (typeof emitter.on !== "function") return;
+  guardedStreams.add(writer);
+  emitter.on("error", (error: unknown) => {
+    const code =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: unknown }).code
+        : undefined;
+    if (code === "EPIPE" || code === "ERR_STREAM_DESTROYED") return;
+    throw error;
+  });
+}
+
 /** Keep stdout's single-result contract; emit only changed phase, percent or retry attempt. */
 export function createModelProgressReporter(writer: OutputWriter) {
+  guardClosedPipe(writer);
   let previous = "";
   return (status: ModelStatus) => {
     const progress = status.progress;
@@ -13,7 +33,11 @@ export function createModelProgressReporter(writer: OutputWriter) {
         : undefined;
     const message = `model: ${progress.phase}${percent === undefined ? "" : ` ${percent}%`}${progress.attempt ? ` (attempt ${progress.attempt})` : ""}`;
     if (message !== previous) {
-      writer.write(`${message}\n`);
+      try {
+        writer.write(`${message}\n`);
+      } catch {
+        // Closed stderr must never abort shared model preparation polling.
+      }
       previous = message;
     }
   };

@@ -156,6 +156,8 @@ function catalogListData(catalog: RegistryCatalog): JsonValue {
       throw new CliError(
         cliErrorCodes.registryCatalogInvalid,
         "The Registry source catalog is invalid or unreadable.",
+        undefined,
+        { cause: error },
       );
     }
     throw error;

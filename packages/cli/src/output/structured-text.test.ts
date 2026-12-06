@@ -47,6 +47,7 @@ test("renders every JSON-safe shape in a readable tree", () => {
 test("keeps root scalar and empty collection values visible", () => {
   expect(renderStructuredText(null)).toBe("null");
   expect(renderStructuredText("line")).toBe("line");
+  expect(renderStructuredText("line1\nline2")).toBe("line1\nline2");
   expect(renderStructuredText([])).toBe("[]");
   expect(renderStructuredText({})).toBe("{}");
 });

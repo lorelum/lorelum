@@ -1,9 +1,7 @@
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAutoUpdateService } from "./auto-check.js";
 import {
   openUpdateState,
   UPDATE_FAILURE_COOLDOWN_MS,
@@ -40,7 +38,7 @@ test("caches successful candidates for one hour and keeps a new current version 
   }
 });
 
-test("failed checks cool down for fifteen minutes and notice pairs are atomically unique", async () => {
+test("failed checks cool down for fifteen minutes and notice pairs are unique", async () => {
   const root = await mkdtemp(join(tmpdir(), "lore-update-state-"));
   const now = 2_000_000;
   const first = await openUpdateState(root);
@@ -70,59 +68,6 @@ test("failed checks cool down for fifteen minutes and notice pairs are atomicall
   }
 });
 
-test("a database reservation remains busy/nonblocking and always closes the sidecar", async () => {
-  const root = await mkdtemp(join(tmpdir(), "lore-update-state-busy-"));
-  const initialized = await openUpdateState(root);
-  initialized.close();
-  const blocker = new Database(join(root, "updates.sqlite"));
-  blocker.exec("BEGIN IMMEDIATE");
-  let started = 0;
-  let closed = 0;
-  const service = createAutoUpdateService({
-    rootDirectory: root,
-    now: () => 3_000_000,
-    currentVersion: key.currentVersion,
-    target: () => key.target,
-    readConfig: async () => ({ updates: { autoCheck: true } }),
-    startWorker() {
-      started++;
-    },
-    async openState(directory) {
-      const state = await openUpdateState(directory);
-      return {
-        ...state,
-        close() {
-          closed++;
-          state.close();
-        },
-      };
-    },
-  });
-  let locked = true;
-  try {
-    const startedAt = performance.now();
-    await expect(service.poll(true)).resolves.toBeUndefined();
-    expect(performance.now() - startedAt).toBeLessThan(250);
-    expect(started).toBe(0);
-    expect(closed).toBe(1);
-    blocker.exec("ROLLBACK");
-    locked = false;
-    const observer = new Database(join(root, "updates.sqlite"), { readonly: true });
-    try {
-      const row = observer.query("SELECT count(*) AS count FROM notified_pairs").get() as {
-        count: number;
-      };
-      expect(row.count).toBe(0);
-    } finally {
-      observer.close();
-    }
-  } finally {
-    if (locked) blocker.exec("ROLLBACK");
-    blocker.close();
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("a notified version pair stays deduplicated after reopening the user state", async () => {
   const root = await mkdtemp(join(tmpdir(), "lore-update-state-persistent-"));
   const first = await openUpdateState(root);
@@ -143,28 +88,20 @@ test("a notified version pair stays deduplicated after reopening the user state"
 test("unknown and damaged state files are rejected without replacing their contents", async () => {
   const root = await mkdtemp(join(tmpdir(), "lore-update-state-"));
   try {
-    const unknownPath = join(root, "updates.sqlite");
-    const unknown = new Database(unknownPath);
-    unknown.exec("PRAGMA user_version = 99");
-    unknown.close();
+    const unknownPath = join(root, "updates.json");
+    const unknownRaw = JSON.stringify({ schemaVersion: 99, checks: {}, notified: {} });
+    await writeFile(unknownPath, unknownRaw, "utf8");
     await chmod(unknownPath, 0o600);
     await expect(openUpdateState(root)).rejects.toThrow("schema version is not recognized");
-    const observer = new Database(unknownPath, { readonly: true });
-    try {
-      expect(
-        (observer.query("PRAGMA user_version").get() as { user_version: number }).user_version,
-      ).toBe(99);
-    } finally {
-      observer.close();
-    }
+    expect(await readFile(unknownPath, "utf8")).toBe(unknownRaw);
 
     const damagedRoot = await mkdtemp(join(tmpdir(), "lore-update-damaged-"));
-    const damagedPath = join(damagedRoot, "updates.sqlite");
-    await writeFile(damagedPath, "not a sqlite database");
+    const damagedPath = join(damagedRoot, "updates.json");
+    await writeFile(damagedPath, "not json at all");
     await chmod(damagedPath, 0o600);
-    const original = await readFile(damagedPath);
+    const original = await readFile(damagedPath, "utf8");
     await expect(openUpdateState(damagedRoot)).rejects.toThrow();
-    expect(await readFile(damagedPath)).toEqual(original);
+    expect(await readFile(damagedPath, "utf8")).toBe(original);
     await rm(damagedRoot, { recursive: true, force: true });
   } finally {
     await rm(root, { recursive: true, force: true });

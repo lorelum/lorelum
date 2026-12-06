@@ -9,7 +9,7 @@ import { CliError, cliErrorCodes } from "../runtime/errors.js";
 import { runGit, type MaterializeGitRunner } from "./materialize-source.js";
 
 const OFFICIAL_REGISTRY_REPOSITORY = "lorelum/lorelum-packs";
-const MAX_REGISTRY_BYTES = 256 * 1024;
+export const MAX_REGISTRY_BYTES = 256 * 1024;
 const GITHUB_SLUG_PATTERN =
   /^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})\/[A-Za-z0-9](?:[A-Za-z0-9._-]{0,99})$/;
 const SCP_PATTERN = /^(?:([A-Za-z0-9._-]+)@)?([A-Za-z0-9._-]+):(.+)$/u;
@@ -160,6 +160,7 @@ async function fetchRawDescriptor(
   }
   const declaredSize = Number(response.headers.get("content-length"));
   if (Number.isFinite(declaredSize) && declaredSize > MAX_REGISTRY_BYTES) {
+    await response.body?.cancel().catch(() => undefined);
     throw invalidRegistry(
       undefined,
       new Error(
@@ -167,7 +168,30 @@ async function fetchRawDescriptor(
       ),
     );
   }
-  return response.text();
+  const reader = response.body?.getReader();
+  if (reader === undefined) return response.text();
+  const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      totalBytes += value.byteLength;
+      if (totalBytes > MAX_REGISTRY_BYTES) {
+        await reader.cancel().catch(() => undefined);
+        throw invalidRegistry(
+          undefined,
+          new Error(
+            `Pack Registry descriptor size ${totalBytes} exceeds limit ${MAX_REGISTRY_BYTES}`,
+          ),
+        );
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, totalBytes).toString("utf8");
 }
 
 function gitUnavailableMessage(repository: RegistryRepository): string {

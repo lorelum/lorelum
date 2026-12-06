@@ -174,8 +174,9 @@ async function executeCommand(
   readConfig: ConfigReader | undefined,
 ): Promise<void> {
   lifecycle.selectCommand(definition);
-  const helpOption = enabledFrameworkOption(command, definition, "help");
-  const versionOption = enabledFrameworkOption(command, definition, "version");
+  const parsedOptions = command.optsWithGlobals();
+  const helpOption = enabledFrameworkOption(parsedOptions, definition, "help");
+  const versionOption = enabledFrameworkOption(parsedOptions, definition, "version");
 
   if (helpOption !== undefined && versionOption !== undefined) {
     throw invalidInvocationError("Use --help or --version, not both.");
@@ -193,6 +194,7 @@ async function executeCommand(
     });
     return;
   }
+  assertApplicableFrameworkOptions(parsedOptions, definition);
   if (helpOption !== undefined) {
     writeHelpResponse(
       output,
@@ -203,13 +205,12 @@ async function executeCommand(
     );
     return;
   }
-  assertApplicableFrameworkOptions(command, definition);
   if (definition === rootCommand && outputFormat === "text") {
     writeHelpResponse(output, "text", { kind: "root" }, definitions, traceId);
     return;
   }
   for (const option of definition.options) {
-    if (option.optionRequired && !hasParsedOption(command, option)) {
+    if (option.optionRequired && parsedOptions[commandOptionKey(option)] === undefined) {
       throw invalidInvocationError(
         `${option.longFlag} is required for lore ${commandShellPath(definition.name)}.`,
       );
@@ -217,7 +218,7 @@ async function executeCommand(
   }
 
   const result = await definition.handler({
-    options: command.optsWithGlobals(),
+    options: parsedOptions,
     positionals,
     describeCommand: describeFromRegistry,
     traceId,
@@ -233,7 +234,7 @@ async function executeCommand(
   const textRenderer = result.textRenderer ?? definition.textRenderer;
   const notice =
     exitCode === 0
-      ? await lifecycle.updateNotice?.(definition.name, outputFormat, command.optsWithGlobals())
+      ? await lifecycle.updateNotice?.(definition.name, outputFormat, parsedOptions)
       : undefined;
   const noticeRenderer =
     outputFormat === "text" && notice !== undefined
@@ -250,12 +251,12 @@ async function executeCommand(
   if (exitCode === 1) lifecycle.setExitCode(1);
 }
 
-function assertApplicableFrameworkOptions(command: Command, definition: CommandDefinition): void {
+function assertApplicableFrameworkOptions(
+  parsedOptions: Record<string, unknown>,
+  definition: CommandDefinition,
+): void {
   for (const option of rootCommand.options) {
-    if (
-      option.scope !== "global" ||
-      command.optsWithGlobals()[commandOptionKey(option)] === undefined
-    ) {
+    if (option.scope !== "global" || parsedOptions[commandOptionKey(option)] === undefined) {
       continue;
     }
     if (!commandOptionAppliesTo(option, definition))
@@ -285,11 +286,6 @@ function commandForDefinition(
   return parent;
 }
 
-function hasParsedOption(command: Command, option: CommandDefinition["options"][number]): boolean {
-  const key = commandOptionKey(option);
-  return command.optsWithGlobals()[key] !== undefined;
-}
-
 function toCommanderOption(option: CommandDefinition["options"][number], command: string): Option {
   const commanderOption = new Option(commandOptionDeclaration(option), option.description);
   if (option.values !== undefined) {
@@ -314,19 +310,31 @@ function invalidChoiceError(subject: string, values: readonly string[], command:
   );
 }
 
+const frameworkOptionsByBehavior: ReadonlyMap<
+  NonNullable<CommandOption["behavior"]>,
+  CommandOption
+> = new Map(
+  rootCommand.options
+    .filter(
+      (option): option is CommandOption & { behavior: NonNullable<CommandOption["behavior"]> } =>
+        option.behavior !== undefined,
+    )
+    .map((option) => [option.behavior, option]),
+);
+
 function frameworkOption(behavior: NonNullable<CommandOption["behavior"]>): CommandOption {
-  const option = rootCommand.options.find((candidate) => candidate.behavior === behavior);
+  const option = frameworkOptionsByBehavior.get(behavior);
   if (option === undefined) throw new Error(`The ${behavior} registry option is missing.`);
   return option;
 }
 
 function enabledFrameworkOption(
-  command: Command,
+  parsedOptions: Record<string, unknown>,
   definition: CommandDefinition,
   behavior: NonNullable<CommandOption["behavior"]>,
 ): CommandOption | undefined {
   const option = frameworkOption(behavior);
-  if (command.optsWithGlobals()[commandOptionKey(option)] !== true) return undefined;
+  if (parsedOptions[commandOptionKey(option)] !== true) return undefined;
   if (!commandOptionAppliesTo(option, definition))
     throw invalidInvocationError(
       `${option.longFlag} is not available for lore ${commandShellPath(definition.name)}.`,

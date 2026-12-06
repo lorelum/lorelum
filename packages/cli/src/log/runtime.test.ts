@@ -5,7 +5,29 @@ import { join } from "node:path";
 
 import { createTraceId } from "@lorelum/log";
 
-import { createProcessLogRuntime, sinkFailureNotice } from "./runtime.js";
+import { createProcessLogRuntime, resolveManagedLogFile, sinkFailureNotice } from "./runtime.js";
+
+describe("resolveManagedLogFile", () => {
+  test("groups session-bound CLI and Hook logs under sessions/<host>/<sessionId>.jsonl", () => {
+    const session = { hostKey: "codex" as const, sessionId: "sess-1" };
+    expect(resolveManagedLogFile("/logs", "cli", session)).toBe(
+      "/logs/sessions/codex/sess-1.jsonl",
+    );
+    expect(resolveManagedLogFile("/logs", "hook", session, "codex")).toBe(
+      "/logs/sessions/codex/sess-1.jsonl",
+    );
+  });
+
+  test("falls back to daily files for unbound CLI and sessionless Hooks", () => {
+    const fixedDate = new Date("2026-12-06T12:00:00.000Z");
+    expect(resolveManagedLogFile("/logs", "cli", undefined, undefined, fixedDate)).toBe(
+      "/logs/cli/2026-12-06.jsonl",
+    );
+    expect(resolveManagedLogFile("/logs", "hook", undefined, "agy", fixedDate)).toBe(
+      "/logs/hooks/agy/2026-12-06.jsonl",
+    );
+  });
+});
 
 describe("sinkFailureNotice", () => {
   test("a foreign-owned Lorelum root gets the focused non-recursive ownership fix", () => {

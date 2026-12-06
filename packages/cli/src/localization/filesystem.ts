@@ -30,14 +30,18 @@ async function assertDirectory(path: string, label: string): Promise<void> {
 interface Budget {
   entries: number;
   directories: number;
-  files: number;
   bytes: number;
+}
+
+interface TreeBudget {
+  files: number;
 }
 
 async function discoverMarkdown(
   root: string,
   directory: string,
   budget: Budget,
+  treeBudget: TreeBudget = { files: 0 },
   depth = 0,
 ): Promise<Map<string, string>> {
   if (depth > limits.maxDirectoryDepth) fail("Pack directory exceeds the depth budget.");
@@ -56,15 +60,21 @@ async function discoverMarkdown(
     const path = join(directory, entry.name);
     if (entry.isSymbolicLink()) fail("Symbolic links are not allowed in localization sources.");
     if (entry.isDirectory()) {
-      for (const [name, text] of await discoverMarkdown(root, path, budget, depth + 1)) {
+      for (const [name, text] of await discoverMarkdown(
+        root,
+        path,
+        budget,
+        treeBudget,
+        depth + 1,
+      )) {
         if (output.has(name)) fail(`Duplicate source path ${name}.`);
         output.set(name, text);
       }
       continue;
     }
     if (!entry.isFile() || !entry.name.endsWith(".md")) continue;
-    budget.files += 1;
-    if (budget.files > limits.maxPracticeFiles) fail("Pack exceeds the Practice file budget.");
+    treeBudget.files += 1;
+    if (treeBudget.files > limits.maxPracticeFiles) fail("Pack exceeds the Practice file budget.");
     const metadata = await lstat(path);
     if (metadata.isSymbolicLink() || !metadata.isFile())
       fail("Localization source is not a regular file.");
@@ -80,7 +90,7 @@ async function discoverMarkdown(
 
 export async function discoverPackFiles(packRoot: string): Promise<DiscoveredPackFiles> {
   await assertDirectory(packRoot, "Pack root");
-  const budget: Budget = { entries: 0, directories: 0, files: 0, bytes: 0 };
+  const budget: Budget = { entries: 0, directories: 0, bytes: 0 };
   const canonicalRoot = join(packRoot, "practices");
   const canonical = await discoverMarkdown(packRoot, canonicalRoot, budget);
   const localized = new Map<string, ReadonlyMap<string, string>>();

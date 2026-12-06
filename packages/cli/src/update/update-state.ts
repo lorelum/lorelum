@@ -1,5 +1,16 @@
-import { Database } from "bun:sqlite";
-import { mkdir, open } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import type { UpdateChannel } from "./version-catalog.js";
 
@@ -28,197 +39,289 @@ export interface AutoUpdateState {
   close(): void;
 }
 
-interface CheckRow {
-  readonly checked_at: number | null;
-  readonly next_check_at: number;
-  readonly candidate_version: string | null;
-  readonly reservation_token: string | null;
+interface StoredCheckEntry {
+  checkedAt: number | null;
+  nextCheckAt: number;
+  candidateVersion: string | null;
+  reservationToken: string | null;
 }
 
-type CheckBindings = Record<string, string | number | null>;
+interface StoredUpdateDocument {
+  schemaVersion: 1;
+  checks: Record<string, StoredCheckEntry>;
+  notified: Record<string, number>;
+}
 
-const schemaVersion = 1;
-const checkColumns = "channel, target, current_version";
+const MAX_STATE_BYTES = 64 * 1024;
+const STATE_FILENAME = "updates.json";
+const LOCK_FILENAME = "updates.json.lock";
+const STALE_LOCK_MS = 10_000;
+const READ_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 
-/** Opens the user's update ledger. Existing unreadable or foreign schemas are never repaired. */
-export async function openUpdateState(rootDirectory: string): Promise<AutoUpdateState> {
-  await mkdir(rootDirectory, { recursive: true, mode: 0o700 });
-  const path = join(rootDirectory, "updates.sqlite");
-  try {
-    const file = await open(path, "wx", 0o600);
-    await file.close();
-  } catch (error) {
-    if (!hasCode(error, "EEXIST")) throw error;
+function checkKeyString(key: UpdateCheckKey): string {
+  return `${key.channel}\0${key.target}\0${key.currentVersion}`;
+}
+
+function noticeKeyString(currentVersion: string, targetVersion: string): string {
+  return `${currentVersion}\0${targetVersion}`;
+}
+
+function emptyDocument(): StoredUpdateDocument {
+  return { schemaVersion: 1, checks: {}, notified: {} };
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isFiniteInt(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value);
+}
+
+function parseDocument(raw: string): StoredUpdateDocument {
+  const parsed: unknown = JSON.parse(raw);
+  if (!isPlainObject(parsed)) throw new Error("update state is not a JSON object");
+  if (parsed.schemaVersion !== 1) throw new Error("update state schema version is not recognized");
+  if (!isPlainObject(parsed.checks) || !isPlainObject(parsed.notified)) {
+    throw new Error("update state shape is invalid");
   }
-  const database = new Database(path, { create: true, strict: true });
+  const checks: Record<string, StoredCheckEntry> = {};
+  for (const [k, entry] of Object.entries(parsed.checks)) {
+    if (
+      !isPlainObject(entry) ||
+      (entry.checkedAt !== null && !isFiniteInt(entry.checkedAt)) ||
+      !isFiniteInt(entry.nextCheckAt) ||
+      (entry.candidateVersion !== null && typeof entry.candidateVersion !== "string") ||
+      (entry.reservationToken !== null && typeof entry.reservationToken !== "string")
+    ) {
+      throw new Error("update state check entry is invalid");
+    }
+    checks[k] = {
+      checkedAt: entry.checkedAt,
+      nextCheckAt: entry.nextCheckAt,
+      candidateVersion: entry.candidateVersion,
+      reservationToken: entry.reservationToken,
+    };
+  }
+  const notified: Record<string, number> = {};
+  for (const [k, claimedAt] of Object.entries(parsed.notified)) {
+    if (!isFiniteInt(claimedAt)) throw new Error("update state notified entry is invalid");
+    notified[k] = claimedAt;
+  }
+  return { schemaVersion: 1, checks, notified };
+}
+
+function readDocumentSync(path: string): StoredUpdateDocument {
+  let fd: number;
   try {
-    database.exec("PRAGMA busy_timeout = 0");
-    initializeOrVerifySchema(database);
-    return createState(database);
+    fd = openSync(path, READ_FLAGS);
   } catch (error) {
-    database.close(true);
+    if (hasCode(error, "ENOENT")) return emptyDocument();
+    throw error;
+  }
+  try {
+    const info = fstatSync(fd);
+    if (!info.isFile() || info.size > MAX_STATE_BYTES) {
+      throw new Error("update state file is invalid or oversized");
+    }
+    const raw = readFileSync(fd, "utf8");
+    return parseDocument(raw);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function writeDocumentAtomicSync(
+  rootDirectory: string,
+  path: string,
+  doc: StoredUpdateDocument,
+): void {
+  mkdirSync(rootDirectory, { recursive: true, mode: 0o700 });
+  const tempPath = join(rootDirectory, `${STATE_FILENAME}.${process.pid}.${randomUUID()}.tmp`);
+  const serialized = `${JSON.stringify(doc)}\n`;
+  if (Buffer.byteLength(serialized, "utf8") > MAX_STATE_BYTES) {
+    throw new Error("update state exceeds size limit");
+  }
+  const fd = openSync(tempPath, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL, 0o600);
+  try {
+    writeFileSync(fd, serialized, "utf8");
+  } catch (error) {
+    try {
+      closeSync(fd);
+    } catch {
+      // ignore
+    }
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // ignore
+    }
+    throw error;
+  }
+  closeSync(fd);
+  try {
+    renameSync(tempPath, path);
+  } catch (error) {
+    try {
+      unlinkSync(tempPath);
+    } catch {
+      // ignore
+    }
     throw error;
   }
 }
 
-function initializeOrVerifySchema(database: Database): void {
-  const row = database.query("PRAGMA user_version").get() as { user_version: number };
-  if (row.user_version === schemaVersion) return;
-  if (row.user_version !== 0) throw new Error("update state schema version is not recognized");
-  const tables = database
-    .query("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
-    .all();
-  if (tables.length !== 0) throw new Error("unversioned update state is not empty");
-
-  transaction(database, () => {
-    database.exec(`
-      CREATE TABLE checks (
-        channel TEXT NOT NULL,
-        target TEXT NOT NULL,
-        current_version TEXT NOT NULL,
-        checked_at INTEGER,
-        next_check_at INTEGER NOT NULL,
-        candidate_version TEXT,
-        reservation_token TEXT,
-        PRIMARY KEY (channel, target, current_version)
-      ) STRICT;
-      CREATE TABLE notified_pairs (
-        current_version TEXT NOT NULL,
-        target_version TEXT NOT NULL,
-        claimed_at INTEGER NOT NULL,
-        PRIMARY KEY (current_version, target_version)
-      ) STRICT;
-      PRAGMA user_version = 1;
-    `);
-  });
+/** Non-blocking O_EXCL lockfile around JSON mutations; clears abandoned locks older than 10s. */
+function acquireMutationLock(rootDirectory: string): (() => void) | undefined {
+  mkdirSync(rootDirectory, { recursive: true, mode: 0o700 });
+  const lockPath = join(rootDirectory, LOCK_FILENAME);
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const fd = openSync(
+        lockPath,
+        constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL,
+        0o600,
+      );
+      closeSync(fd);
+      return () => {
+        try {
+          unlinkSync(lockPath);
+        } catch {
+          // ignore
+        }
+      };
+    } catch (error) {
+      if (!hasCode(error, "EEXIST")) throw error;
+      if (attempt === 0) {
+        try {
+          const info = lstatSync(lockPath);
+          if (info.isFile() && Date.now() - info.mtimeMs >= STALE_LOCK_MS) {
+            unlinkSync(lockPath);
+            continue;
+          }
+        } catch {
+          // Contended or already unlinked; fall through as busy.
+        }
+      }
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
-function createState(database: Database): AutoUpdateState {
-  const selectCheck = database.query<CheckRow, CheckBindings>(
-    `SELECT checked_at, next_check_at, candidate_version, reservation_token
-     FROM checks WHERE channel = $channel AND target = $target AND current_version = $currentVersion`,
-  );
-  const readReady = (key: UpdateCheckKey, now: number): string | null | undefined => {
-    const row = selectCheck.get(bindKey(key));
-    if (row === null) return undefined;
-    if (
-      row.checked_at === null ||
-      now < row.checked_at ||
-      now - row.checked_at >= UPDATE_SUCCESS_TTL_MS
-    )
-      return undefined;
-    return row.candidate_version;
+/** Opens the user's private JSON update state. Unknown or damaged files are never overwritten. */
+export async function openUpdateState(rootDirectory: string): Promise<AutoUpdateState> {
+  const path = join(rootDirectory, STATE_FILENAME);
+  // Validate eagerly on open so damaged/unknown schema files are rejected before any mutation.
+  readDocumentSync(path);
+
+  const readLatest = () => readDocumentSync(path);
+  const mutate = (
+    operation: (doc: StoredUpdateDocument) => {
+      readonly changed: boolean;
+      readonly result: boolean;
+    },
+  ): boolean => {
+    const release = acquireMutationLock(rootDirectory);
+    if (release === undefined) return false;
+    try {
+      const doc = readLatest();
+      const { changed, result } = operation(doc);
+      if (changed) writeDocumentAtomicSync(rootDirectory, path, doc);
+      return result;
+    } finally {
+      release();
+    }
   };
 
   return {
-    readReady,
+    readReady(key, now) {
+      const row = readLatest().checks[checkKeyString(key)];
+      if (row === undefined) return undefined;
+      if (
+        row.checkedAt === null ||
+        now < row.checkedAt ||
+        now - row.checkedAt >= UPDATE_SUCCESS_TTL_MS
+      ) {
+        return undefined;
+      }
+      return row.candidateVersion;
+    },
+
     reserveCheck(key, now, token) {
-      return transaction(database, () => {
-        const row = selectCheck.get(bindKey(key));
-        if (row !== null) {
-          if (now < row.next_check_at) return false;
-          database
-            .query(
-              `UPDATE checks SET next_check_at = $nextCheckAt, reservation_token = $token
-               WHERE channel = $channel AND target = $target AND current_version = $currentVersion`,
-            )
-            .run({
-              ...bindKey(key),
-              nextCheckAt: now + UPDATE_FAILURE_COOLDOWN_MS,
-              token,
-            });
-          return true;
+      return mutate((doc) => {
+        const k = checkKeyString(key);
+        const existing = doc.checks[k];
+        if (existing !== undefined && now < existing.nextCheckAt) {
+          return { changed: false, result: false };
         }
-        database
-          .query(
-            `INSERT INTO checks (${checkColumns}, checked_at, next_check_at, candidate_version, reservation_token)
-             VALUES ($channel, $target, $currentVersion, NULL, $nextCheckAt, NULL, $token)`,
-          )
-          .run({
-            ...bindKey(key),
-            nextCheckAt: now + UPDATE_FAILURE_COOLDOWN_MS,
-            token,
-          });
-        return true;
+        doc.checks[k] = {
+          checkedAt: existing?.checkedAt ?? null,
+          nextCheckAt: now + UPDATE_FAILURE_COOLDOWN_MS,
+          candidateVersion: existing?.candidateVersion ?? null,
+          reservationToken: token,
+        };
+        return { changed: true, result: true };
       });
     },
+
     reservationMatches(key, token) {
-      const row = selectCheck.get(bindKey(key));
-      if (row === null) return false;
-      return row.reservation_token === token;
+      return readLatest().checks[checkKeyString(key)]?.reservationToken === token;
     },
+
     finishCheck(key, token, candidateVersion, checkedAt) {
-      const result = database
-        .query(
-          `UPDATE checks
-           SET checked_at = $checkedAt, next_check_at = $nextCheckAt,
-               candidate_version = $candidateVersion, reservation_token = NULL
-           WHERE channel = $channel AND target = $target AND current_version = $currentVersion
-             AND reservation_token = $token`,
-        )
-        .run({
-          ...bindKey(key),
+      return mutate((doc) => {
+        const k = checkKeyString(key);
+        const existing = doc.checks[k];
+        if (existing === undefined || existing.reservationToken !== token) {
+          return { changed: false, result: false };
+        }
+        doc.checks[k] = {
           checkedAt,
           nextCheckAt: checkedAt + UPDATE_SUCCESS_TTL_MS,
           candidateVersion,
-          token,
-        });
-      return result.changes === 1;
+          reservationToken: null,
+        };
+        return { changed: true, result: true };
+      });
     },
-    failCheck(key, token, failedAt) {
-      const result = database
-        .query(
-          `UPDATE checks SET next_check_at = $nextCheckAt, reservation_token = NULL
-           WHERE channel = $channel AND target = $target AND current_version = $currentVersion
-             AND reservation_token = $token`,
-        )
-        .run({
-          ...bindKey(key),
-          nextCheckAt: failedAt + UPDATE_FAILURE_COOLDOWN_MS,
-          token,
-        });
-      return result.changes === 1;
-    },
-    claimNotice(currentVersion, targetVersion, claimedAt) {
-      const result = database
-        .query(
-          `INSERT INTO notified_pairs (current_version, target_version, claimed_at)
-           VALUES ($currentVersion, $targetVersion, $claimedAt)
-           ON CONFLICT(current_version, target_version) DO NOTHING`,
-        )
-        .run({ currentVersion, targetVersion, claimedAt });
-      return result.changes === 1;
-    },
-    close() {
-      database.close(true);
-    },
-  };
-}
 
-function bindKey(key: UpdateCheckKey): CheckBindings {
-  return {
-    channel: key.channel,
-    target: key.target,
-    currentVersion: key.currentVersion,
+    failCheck(key, token, failedAt) {
+      return mutate((doc) => {
+        const k = checkKeyString(key);
+        const existing = doc.checks[k];
+        if (existing === undefined || existing.reservationToken !== token) {
+          return { changed: false, result: false };
+        }
+        doc.checks[k] = {
+          ...existing,
+          nextCheckAt: failedAt + UPDATE_FAILURE_COOLDOWN_MS,
+          reservationToken: null,
+        };
+        return { changed: true, result: true };
+      });
+    },
+
+    claimNotice(currentVersion, targetVersion, claimedAt) {
+      return mutate((doc) => {
+        const k = noticeKeyString(currentVersion, targetVersion);
+        if (Object.hasOwn(doc.notified, k)) return { changed: false, result: false };
+        doc.notified[k] = claimedAt;
+        return { changed: true, result: true };
+      });
+    },
+
+    close() {
+      // No persistent handle to close for JSON state.
+    },
   };
 }
 
 function hasCode(error: unknown, code: string): boolean {
-  return typeof error === "object" && error !== null && "code" in error && error.code === code;
-}
-
-function transaction<T>(database: Database, operation: () => T): T {
-  database.exec("BEGIN IMMEDIATE");
-  try {
-    const result = operation();
-    database.exec("COMMIT");
-    return result;
-  } catch (error) {
-    try {
-      database.exec("ROLLBACK");
-    } catch {
-      // The connection will be closed by its owner; preserve the original failure.
-    }
-    throw error;
-  }
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code?: unknown }).code === code
+  );
 }

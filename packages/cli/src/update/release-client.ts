@@ -51,6 +51,8 @@ function defaultGitHubToken(): string | undefined {
 }
 
 /** An incomplete page is a failed check, never an empty or partial catalog. */
+const MAX_RELEASE_PAGES = 3;
+
 export async function listReleases(
   channel: UpdateChannel,
   target: string,
@@ -61,8 +63,9 @@ export async function listReleases(
   const candidates: Release[] = [];
   let next: string | undefined = firstPage;
   const seen = new Set<string>();
+  const firstOrigin = new URL(firstPage).origin;
   let authToken = options.token ?? (request === fetch ? defaultGitHubToken() : undefined);
-  while (next !== undefined) {
+  while (next !== undefined && seen.size < MAX_RELEASE_PAGES) {
     options.signal?.throwIfAborted();
     if (seen.has(next)) {
       throw new ReleaseCheckError("invalid-response", "release pagination cycle");
@@ -84,7 +87,7 @@ export async function listReleases(
               : baseHeaders,
             signal,
           }),
-        options.signal,
+        signal,
       );
       // A stale env token should not break public release checks; fall back once anonymously.
       if (useAuth && response.status === 401) {
@@ -92,7 +95,7 @@ export async function listReleases(
         authToken = undefined;
         response = await awaitWithAbort(
           () => request(next!, { headers: baseHeaders, signal }),
-          options.signal,
+          signal,
         );
       }
     } catch (error) {
@@ -121,7 +124,7 @@ export async function listReleases(
     }
     let body: unknown;
     try {
-      body = await awaitWithAbort(() => response.json(), options.signal);
+      body = await awaitWithAbort(() => response.json(), signal);
     } catch (error) {
       if (options.signal?.aborted) throw error;
       throw new ReleaseCheckError("invalid-response", "invalid release JSON", {}, { cause: error });
@@ -156,11 +159,29 @@ export async function listReleases(
       throw new ReleaseCheckError("invalid-response", "invalid release pagination link");
     }
     next = match?.[1];
-    if (next !== undefined && new URL(next).origin !== new URL(firstPage).origin) {
-      throw new ReleaseCheckError("invalid-response", "invalid release pagination URL");
+    if (next !== undefined) {
+      let nextOrigin: string;
+      try {
+        nextOrigin = new URL(next).origin;
+      } catch (error) {
+        throw new ReleaseCheckError(
+          "invalid-response",
+          "invalid release pagination URL",
+          {},
+          {
+            cause: error,
+          },
+        );
+      }
+      if (nextOrigin !== firstOrigin) {
+        throw new ReleaseCheckError("invalid-response", "invalid release pagination URL");
+      }
     }
   }
   options.signal?.throwIfAborted();
+  if (next !== undefined && candidates.length === 0) {
+    throw new ReleaseCheckError("invalid-response", "release list exceeded pagination limit");
+  }
   return candidates;
 }
 

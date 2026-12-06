@@ -29,6 +29,10 @@ function appendRoot(lines: string[], value: JsonValue): void {
     appendArray(lines, value, 0);
     return;
   }
+  if (isMultilineString(value)) {
+    appendMultiline(lines, value, 0);
+    return;
+  }
   appendScalar(lines, value, 0, "");
 }
 

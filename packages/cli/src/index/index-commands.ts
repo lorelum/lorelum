@@ -138,11 +138,6 @@ function toOperation(value: IndexOperation): JsonValue {
       ),
     });
   }
-  if (value.index === undefined) {
-    throw new BackendError("backend.failed", {
-      cause: new Error(`Index operation ${value.operationId} completed without index status`),
-    });
-  }
   return { operationId: value.operationId, state: value.state, index: toStatus(value.index) };
 }
 
@@ -170,31 +165,34 @@ function command(
     ...(isOperation ? {} : { usesStoreRoot: true as const }),
     async handler(invocation) {
       try {
+        if (isOperation) {
+          const client = await services.createClient(
+            invocation.traceId,
+            invocation.options.debug === true,
+          );
+          const operationId = invocation.positionals[0];
+          if (operationId === undefined) throw new BackendError("backend.invalid-request");
+          return { data: toOperation(await client.indexOperation(operationId)) };
+        }
         const root = resolveInvocationStorageRoot(
           invocation.options.storeRoot,
           services.storageRoot,
         );
         const projectOptions = resolveProjectInvocationOptions(invocation.options);
-        const indexOptions = isOperation
-          ? undefined
-          : {
-              ...backendProjectTargetOptions(projectOptions),
-              ...(await (services.loadSemanticSettings === undefined
-                ? loadSemanticRetrievalSettings({}, invocation.readConfig)
-                : services.loadSemanticSettings(invocation.readConfig))),
-            };
-        if (isStatus || isOperation) {
+        const indexOptions = {
+          ...backendProjectTargetOptions(projectOptions),
+          ...(await (services.loadSemanticSettings === undefined
+            ? loadSemanticRetrievalSettings({}, invocation.readConfig)
+            : services.loadSemanticSettings(invocation.readConfig))),
+        };
+        if (isStatus) {
           const client = await services.createClient(
             invocation.traceId,
             invocation.options.debug === true,
           );
-          if (isStatus)
-            return {
-              data: toStatus(await client.indexStatus(root, indexOptions)),
-            };
-          const operationId = invocation.positionals[0];
-          if (operationId === undefined) throw new BackendError("backend.invalid-request");
-          return { data: toOperation(await client.indexOperation(operationId)) };
+          return {
+            data: toStatus(await client.indexStatus(root, indexOptions)),
+          };
         }
         const client = await services.createRuntimeClient(
           invocation.traceId,

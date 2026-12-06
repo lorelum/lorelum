@@ -53,15 +53,24 @@ const uninstallErrorCodes = Object.freeze([
 function throwVisibleUninstallError(error: unknown): never {
   if (error instanceof CliError) throw error;
   if (error instanceof PackNotInstalledError) {
-    throw new CliError(cliErrorCodes.packNotInstalled, "The specified Pack is not installed.");
+    throw new CliError(
+      cliErrorCodes.packNotInstalled,
+      "The specified Pack is not installed.",
+      undefined,
+      { cause: error },
+    );
   }
   if (error instanceof StoreBusyError) {
-    throw new CliError(cliErrorCodes.storeBusy, "The local Pack store is busy.");
+    throw new CliError(cliErrorCodes.storeBusy, "The local Pack store is busy.", undefined, {
+      cause: error,
+    });
   }
   if (error instanceof StoreRecoveryRequiredError) {
     throw new CliError(
       cliErrorCodes.storeRecoveryRequired,
       "The local Pack store requires recovery.",
+      undefined,
+      { cause: error },
     );
   }
   throw error;

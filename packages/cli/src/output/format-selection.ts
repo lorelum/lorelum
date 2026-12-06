@@ -1,5 +1,6 @@
 import { commandSegments } from "../command-path.js";
 import {
+  commandOptionAppliesTo,
   commandOptionFlags,
   rootCommand,
   type CommandDefinition,
@@ -15,6 +16,7 @@ export type HelpTarget =
 export interface OutputFormatSelection {
   readonly commandName: string | "unknown";
   readonly format: OutputFormat;
+  readonly debugRequested: boolean;
   readonly logLevel?: string;
   readonly helpTarget?: HelpTarget;
   readonly helpRequested: boolean;
@@ -33,12 +35,12 @@ interface ParsedOption {
 interface PathResolution {
   readonly definition?: CommandDefinition;
   readonly groupPrefix?: string;
-  readonly consumedWords: number;
   readonly hasAnyWord: boolean;
 }
 
 const rootOptionMap = buildOptionMap(rootCommand.options);
 const helpFlagSet = frameworkFlagSet("help");
+const debugFlagSet = frameworkFlagSet("debug");
 const versionOption = rootCommand.options.find((option) => option.behavior === "version");
 const versionFlagSet = frameworkFlagSet("version");
 
@@ -57,9 +59,13 @@ export function resolveOutputFormat(
   const optionMap =
     definition === undefined || definition === rootCommand
       ? rootOptionMap
-      : buildOptionMap([...rootCommand.options, ...definition.options]);
+      : buildOptionMap([
+          ...rootCommand.options.filter((option) => commandOptionAppliesTo(option, definition)),
+          ...definition.options,
+        ]);
 
   let jsonRequested = false;
+  let debugRequested = false;
   let helpRequested = false;
   let versionRequested = false;
   let hasUnexpectedHelpArgs = false;
@@ -75,6 +81,7 @@ export function resolveOutputFormat(
     const parsed = parseOption(argument);
     if (parsed !== undefined) {
       if (parsed.flag === "--json" && !parsed.hasInlineValue) jsonRequested = true;
+      if (debugFlagSet.has(parsed.flag) && !parsed.hasInlineValue) debugRequested = true;
       if (helpFlagSet.has(parsed.flag) && !parsed.hasInlineValue) helpRequested = true;
       if (versionFlagSet.has(parsed.flag) && !parsed.hasInlineValue) versionRequested = true;
 
@@ -128,6 +135,7 @@ export function resolveOutputFormat(
   return {
     commandName: response?.command ?? definition?.name ?? "unknown",
     format,
+    debugRequested,
     ...(logLevel === undefined ? {} : { logLevel }),
     ...(helpTarget === undefined ? {} : { helpTarget }),
     helpRequested,
@@ -162,7 +170,6 @@ function resolvePath(
   const words: string[] = [];
   let matchedDefinition: CommandDefinition | undefined;
   let matchedGroupPrefix: string | undefined;
-  let consumedWords = 0;
 
   for (let index = 0; index < arguments_.length; index += 1) {
     const argument = arguments_[index]!;
@@ -180,20 +187,17 @@ function resolvePath(
     if (exact !== undefined) {
       matchedDefinition = exact.definition;
       matchedGroupPrefix = undefined;
-      consumedWords = words.length;
       if (!hasChildren) break;
       continue;
     }
     if (hasChildren) {
       matchedGroupPrefix = words.join(".");
-      consumedWords = words.length;
       continue;
     }
     // If we only matched a group prefix so far and the next word is not a valid child,
     // clear the group match so `lore pack unknown --help` fails as an invalid command path.
     if (matchedDefinition === undefined) {
       matchedGroupPrefix = undefined;
-      consumedWords = 0;
     }
     break;
   }
@@ -201,7 +205,6 @@ function resolvePath(
   return {
     ...(matchedDefinition === undefined ? {} : { definition: matchedDefinition }),
     ...(matchedGroupPrefix === undefined ? {} : { groupPrefix: matchedGroupPrefix }),
-    consumedWords,
     hasAnyWord: words.length > 0,
   };
 }

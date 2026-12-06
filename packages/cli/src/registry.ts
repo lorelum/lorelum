@@ -384,16 +384,19 @@ const discoveryCommandDefinition = {
 } satisfies CommandDefinition;
 
 /** Root parser metadata is separate because it is not an invokable child command. */
-export const rootCommand = snapshotCommandDefinition({
-  name: "lore",
-  summary: "Engineering knowledge tooling for AI coding agents.",
-  positionals: [],
-  options: globalOptions,
-  resultSchema: rootCapabilitySchema,
-  errorCodes: frameworkErrorCodes,
-  exitCodes: [0, 2],
-  handler: (invocation) => ({ data: requireCommandDescription(invocation.describeCommand) }),
-});
+export const rootCommand = snapshotCommandDefinition(
+  {
+    name: "lore",
+    summary: "Engineering knowledge tooling for AI coding agents.",
+    positionals: [],
+    options: globalOptions,
+    resultSchema: rootCapabilitySchema,
+    errorCodes: frameworkErrorCodes,
+    exitCodes: [0, 2],
+    handler: (invocation) => ({ data: requireCommandDescription(invocation.describeCommand) }),
+  },
+  false,
+);
 
 /** Tracks arrays already validated and deeply frozen by `snapshotCommandDefinitions`. */
 const validatedRegistrySnapshots = new WeakSet<readonly CommandDefinition[]>();
@@ -415,7 +418,7 @@ const sharedInstallServices = {
 };
 
 /** Immutable child-command registry used unless a complete replacement is supplied. */
-export const commandRegistry = snapshotCommandDefinitions([
+export const commandRegistry = snapshotBuiltInCommandDefinitions([
   discoveryCommandDefinition,
   createInstallCommand(sharedInstallServices),
   createUpdateCommand(sharedInstallServices),
@@ -509,24 +512,6 @@ interface CommandOptionDescription {
   readonly response?: Readonly<{ command: string; resultSchema: JsonSchema }>;
   readonly defaultValue?: string;
   readonly values?: readonly string[];
-  /** Compact invocation hint shown only in Help and generated docs, never in `describe --json`. */
-  readonly helpHint?: string;
-}
-
-export interface CommandExample {
-  /** Optional stable ID referenced by root Help navigation so examples are declared once. */
-  readonly id?: string;
-  /** Arguments after the command path, shell-escaped when rendered. */
-  readonly args: readonly string[];
-}
-
-export interface CommandHelp {
-  /** Short invocation notes keyed by positional argument name. */
-  readonly argumentNotes?: Readonly<Record<string, string>>;
-  /** Concise constraints or prerequisites shown in leaf Help and generated docs. */
-  readonly notes?: readonly string[];
-  /** Minimal copy-pasteable invocation examples for this command. */
-  readonly examples?: readonly CommandExample[];
 }
 
 type CommandDescription = Omit<CommandDefinition, "handler" | "options"> & {
@@ -581,7 +566,20 @@ export function snapshotCommandDefinitions(
 ): readonly CommandDefinition[] {
   if (validatedRegistrySnapshots.has(definitions)) return definitions;
   assertRegistryMetadata(definitions);
-  const frozen = Object.freeze(definitions.map(snapshotCommandDefinition));
+  const frozen = Object.freeze(
+    definitions.map((definition) => snapshotCommandDefinition(definition, true)),
+  );
+  validatedRegistrySnapshots.add(frozen);
+  return frozen;
+}
+
+function snapshotBuiltInCommandDefinitions(
+  definitions: readonly CommandDefinition[],
+): readonly CommandDefinition[] {
+  assertRegistryMetadata(definitions);
+  const frozen = Object.freeze(
+    definitions.map((definition) => snapshotCommandDefinition(definition, false)),
+  );
   validatedRegistrySnapshots.add(frozen);
   return frozen;
 }
@@ -607,8 +605,13 @@ export function commandOptionAppliesTo(
   return option.appliesTo === undefined || option.appliesTo.includes(definition.name);
 }
 
-function snapshotCommandDefinition(definition: CommandDefinition): CommandDefinition {
+function snapshotCommandDefinition(
+  definition: CommandDefinition,
+  cloneSchemas = true,
+): CommandDefinition {
   assertFrameworkMetadata(definition);
+  const freezeSchema = (schema: JsonSchema): JsonSchema =>
+    deepFreeze(cloneSchemas ? structuredClone(schema) : schema);
   return Object.freeze({
     ...definition,
     positionals: Object.freeze(
@@ -631,7 +634,7 @@ function snapshotCommandDefinition(definition: CommandDefinition): CommandDefini
             : {
                 response: deepFreeze({
                   command: option.response.command,
-                  resultSchema: structuredClone(option.response.resultSchema),
+                  resultSchema: freezeSchema(option.response.resultSchema),
                   ...(option.response.textRenderer === undefined
                     ? {}
                     : { textRenderer: option.response.textRenderer }),
@@ -646,7 +649,7 @@ function snapshotCommandDefinition(definition: CommandDefinition): CommandDefini
     ),
     ...(definition.textRenderer === undefined ? {} : { textRenderer: definition.textRenderer }),
     ...(definition.help === undefined ? {} : { help: freezeCommandHelp(definition.help) }),
-    resultSchema: deepFreeze(structuredClone(definition.resultSchema)),
+    resultSchema: freezeSchema(definition.resultSchema),
     errorCodes: Object.freeze([...definition.errorCodes]),
     exitCodes: Object.freeze([...definition.exitCodes]),
   });

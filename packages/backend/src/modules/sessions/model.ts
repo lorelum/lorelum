@@ -1,4 +1,3 @@
-import { isAbsolute } from "node:path";
 import { z } from "zod";
 
 export const hostKeySchema = z.enum([
@@ -35,16 +34,3 @@ export const sessionRefSchema = z.strictObject({
   sessionId: sessionIdSchema,
 });
 export type SessionRef = z.infer<typeof sessionRefSchema>;
-
-const absolutePathSchema = z.string().min(1).max(4_096).refine(isAbsolute);
-
-/** Host-neutral Hook input. Only shell tools establish Backend activity windows. */
-export const shellToolEventSchema = z.strictObject({
-  hostKey: hostKeySchema,
-  event: z.enum(["pre", "post"]),
-  toolKind: z.enum(["shell", "other"]),
-  sessionId: sessionIdSchema,
-  toolUseId: z.string().min(1).max(256),
-  cwd: absolutePathSchema,
-});
-export type ShellToolEvent = z.infer<typeof shellToolEventSchema>;

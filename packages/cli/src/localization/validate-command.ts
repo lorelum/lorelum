@@ -4,6 +4,8 @@ import { join, relative, sep } from "node:path";
 import {
   decodePackDirectory,
   InvalidProjectRootError,
+  InvalidResourcePathError,
+  InvalidSourcePathError,
   PackValidationError,
   resolveProjectContext,
   SnapshotFormatError,
@@ -11,7 +13,7 @@ import {
 import { analyzeLocalizationState, type ValidationIssue } from "@lorelum/format";
 import type { CommandDefinition, CommandResult } from "../registry.js";
 import type { JsonSchema, JsonValue } from "../output/protocol.js";
-import { frameworkErrorCodes, cliErrorCodes } from "../runtime/errors.js";
+import { frameworkErrorCodes, cliErrorCodes, CliError } from "../runtime/errors.js";
 import { discoverPackFiles } from "./filesystem.js";
 import {
   assertCanonicalLocaleDirectories,
@@ -127,7 +129,11 @@ async function validatePack(packRoot: string): Promise<CommandResult<JsonValue>>
         },
         exitCode: 1,
       };
-    if (error instanceof SnapshotFormatError)
+    if (
+      error instanceof SnapshotFormatError ||
+      error instanceof InvalidSourcePathError ||
+      error instanceof InvalidResourcePathError
+    )
       return {
         data: {
           pack: {
@@ -136,7 +142,10 @@ async function validatePack(packRoot: string): Promise<CommandResult<JsonValue>>
               {
                 level: "error",
                 code: "snapshot.invalid",
-                path: diagnosticSnapshotPath(packRoot, error.snapshotPath),
+                path:
+                  error instanceof SnapshotFormatError
+                    ? diagnosticSnapshotPath(packRoot, error.snapshotPath)
+                    : ".",
                 message: "Pack directory structure is invalid.",
               },
             ],
@@ -147,6 +156,22 @@ async function validatePack(packRoot: string): Promise<CommandResult<JsonValue>>
       };
     throw error;
   }
+  const i18nMeta = await lstat(join(packRoot, "i18n")).catch(() => undefined);
+  if (i18nMeta?.isSymbolicLink()) {
+    throw new CliError(cliErrorCodes.localizationInvalid, "i18n must not be a symbolic link.");
+  }
+  if (i18nMeta === undefined || !i18nMeta.isDirectory()) {
+    return {
+      data: {
+        pack: {
+          valid: true,
+          diagnostics: decoded.diagnostics.map((diagnostic) => ({ ...diagnostic })),
+        },
+        localization: { locales: [] },
+      },
+      exitCode: 0,
+    };
+  }
   const files = await discoverPackFiles(packRoot);
   assertCanonicalLocaleDirectories(files);
   assertLocalizedMarkdown(files);
@@ -155,23 +180,26 @@ async function validatePack(packRoot: string): Promise<CommandResult<JsonValue>>
     ...files.localized.keys(),
     ...(manifest === undefined ? [] : Object.keys(manifest.locales)),
   ]);
-  const digests = await canonicalDigests(files.canonical);
   const localeResults = [];
   let localizationProblems = false;
-  for (const locale of [...locales].sort()) {
-    const state = analyzeLocalizationState({
-      canonicalDigests: digests,
-      entries: manifest?.locales[locale]?.entries ?? [],
-      localizedPaths: [...localizedForLocale(files, locale).keys()],
-    });
-    localizationProblems ||=
-      state.stale.length > 0 || state.missing.length > 0 || state.orphaned.length > 0;
-    localeResults.push({
-      locale,
-      total: Object.keys(digests).length,
-      localized: Object.keys(digests).length - state.missing.length,
-      ...state,
-    });
+  if (locales.size > 0) {
+    const digests = await canonicalDigests(files.canonical);
+    const total = files.canonical.size;
+    for (const locale of [...locales].sort()) {
+      const state = analyzeLocalizationState({
+        canonicalDigests: digests,
+        entries: manifest?.locales[locale]?.entries ?? [],
+        localizedPaths: [...localizedForLocale(files, locale).keys()],
+      });
+      localizationProblems ||=
+        state.stale.length > 0 || state.missing.length > 0 || state.orphaned.length > 0;
+      localeResults.push({
+        locale,
+        total,
+        localized: total - state.missing.length,
+        ...state,
+      });
+    }
   }
   return {
     data: {

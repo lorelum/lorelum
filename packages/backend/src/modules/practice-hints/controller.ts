@@ -3,7 +3,7 @@ import { Elysia } from "elysia";
 import { BACKEND_ROUTES } from "../../protocol/constants";
 import { reject, requireJson } from "../../plugins/local-auth";
 import type { PracticeHintService } from "./service";
-import { readHintsQuerySchema, shellToolEventSchema, successfulGetReportSchema } from "./model";
+import { readHintsQuerySchema, successfulGetReportSchema } from "./model";
 
 export function practiceHintController(service: PracticeHintService, available: () => boolean) {
   return new Elysia({ normalize: false })
@@ -11,14 +11,6 @@ export function practiceHintController(service: PracticeHintService, available: 
       if (!available()) return reject(503, "backend.busy");
       if (request.method === "POST") return requireJson(request);
     })
-    .post(
-      BACKEND_ROUTES.practiceHintToolEvents,
-      async ({ body }) => {
-        await service.routeToolEvent(body);
-        return { ok: true as const };
-      },
-      { body: shellToolEventSchema },
-    )
     .post(
       BACKEND_ROUTES.practiceHintReads,
       async ({ body }) => {

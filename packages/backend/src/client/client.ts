@@ -20,7 +20,7 @@ import {
 } from "../modules/embedding/errors";
 import { EMBEDDING_MODEL, ENCODING_ID, type EmbeddingResult } from "../modules/embedding/model";
 import type { IndexOperation, IndexStatus, ProjectIndexRequest } from "../modules/index/model";
-import type { ReadHint, ShellToolEvent } from "../modules/practice-hints/model";
+import type { ReadHint } from "../modules/practice-hints/model";
 import type {
   BackendQueryResult,
   ProjectContextTargetRequest,
@@ -111,7 +111,6 @@ export interface BackendClient {
   buildIndex(root: StorageRoot, options?: BackendIndexRequestOptions): Promise<IndexOperation>;
   rebuildIndex(root: StorageRoot, options?: BackendIndexRequestOptions): Promise<IndexOperation>;
   indexOperation(operationId: string, options?: BackendRequestOptions): Promise<IndexOperation>;
-  routeToolEvent(event: ShellToolEvent, options?: BackendRequestOptions): Promise<void>;
   recordSuccessfulGet(
     cwd: string,
     hint: ReadHint,
@@ -522,13 +521,6 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
         BACKEND_ROUTES.indexOperation.replace(":operationId", operationId),
         requestOptions,
       );
-    },
-    async routeToolEvent(event, requestOptions) {
-      if (event.toolKind !== "shell") return;
-      await request<{ readonly ok: true }>(BACKEND_ROUTES.practiceHintToolEvents, {
-        payload: event,
-        ...requestOptions,
-      });
     },
     async recordSuccessfulGet(cwd, hint, session, requestOptions) {
       await request<{ readonly ok: true }>(BACKEND_ROUTES.practiceHintReads, {
