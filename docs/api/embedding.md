@@ -106,6 +106,8 @@ HTTP 客户端断开、CLI 停止等待不会取消共享加载任务；显式�
 
 Backend 通过二进制 framed `stdin/stdout` 管道（`lore-model --stdio`）将整组 inputs 交给一次 native 批量编码请求，而不是逐条调用。native 在同一请求内独立编码每条序列（不拼接原文、不跨输入共享 attention，也不静默截断）；返回向量数量不符或出现非法向量（维度异常、非有限值、非单位长度）时整次请求失败，不返回部分结果。外部并发准入保持单请求在途。
 
+x64 native runtime 每条输入最多支持 4096 个 token（含特殊 token），由 native tokenizer 对完整输入计数。超限返回 `embedding.input-too-long`，消息给出实际 token 数和容量，不回显输入。模型保持 ready；缩短该条输入后可以直接重试，无需重新加载。
+
 量化 CPU kernel 的结果可能随 batch 形状出现小幅数值差异；相同 `encodingId` 不承诺跨 batch 或线程配置逐位相同。验证必须区分输入关联、独立语义、数值偏差和实际检索质量，不能只凭维度与归一化正确就宣称检索结果无损。
 
 ## Download errors
@@ -121,7 +123,7 @@ Backend 通过二进制 framed `stdin/stdout` 管道（`lore-model --stdio`）�
 
 ## HTTP 错误映射
 
-- `400`：JSON、字段或空白输入校验失败（`backend.invalid-request`、`embedding.input-invalid`）。
+- `400`：JSON、字段或空白输入校验失败，或单条输入超出 runtime token 容量（`backend.invalid-request`、`embedding.input-invalid`、`embedding.input-too-long`）。
 - `401`：缺少或错误的 Bearer credential（`backend.unauthorized`）。
 - `403`：请求带 `Origin`（`backend.unauthorized`）。
 - `503`：模型 busy、未加载、下载/资源/native 失败或 backend 尚未可用；HTTP body 中返回对应稳定 error code。

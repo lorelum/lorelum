@@ -53,7 +53,7 @@
         "-DCMAKE_BUILD_TYPE=Release",
         "-DCMAKE_CXX_COMPILER=g++",
         "-DCMAKE_CXX_FLAGS=-D_WIN32_WINNT=0x0A00",
-        "-DCMAKE_EXE_LINKER_FLAGS=-static",
+        "-DCMAKE_EXE_LINKER_FLAGS=-static -Wl,--no-insert-timestamp",
         "-DLORE_EMBED_VERSION=@EMBED_VERSION@",
         "-DLORE_EMBED_BUILD_COMMIT=@BUILD_COMMIT@"
       ]

@@ -1,4 +1,5 @@
 #include "../backends/cpu/kernels.h"
+#include "../backends/cpu/query_pool.h"
 #if (defined(__x86_64__) || defined(_M_X64)) && !defined(__APPLE__)
 #include "../backends/cpu_x64/dispatch.h"
 #endif
@@ -192,6 +193,22 @@ void test_gguf_rejects_invalid_files() {
     EXPECT_TRUE(!err.empty());
 }
 
+void test_query_pool_consecutive_dispatch() {
+    constexpr int workers = 4;
+    constexpr int rounds = 2048;
+    lore_embed::cpu::QueryPool pool(workers);
+    int completed[workers] = {};
+    for (int i = 0; i < rounds; ++i) {
+        pool.begin_query();
+        pool.parallel_for([&](int tid) {
+            if ((i + tid) % 4 == 0) std::this_thread::yield();
+            completed[tid] = i + 1;
+        });
+        pool.end_query();
+        for (const auto count : completed) EXPECT_EQ(count, i + 1);
+    }
+}
+
 #if (defined(__x86_64__) || defined(_M_X64)) && !defined(__APPLE__)
 void test_x64_isa_parity() {
     using namespace lore_embed;
@@ -317,6 +334,7 @@ int main() {
     test_unicode_tables();
     test_varlen_swa_cls_pruning();
     test_cpu_math_kernels();
+    test_query_pool_consecutive_dispatch();
     test_gguf_rejects_invalid_files();
 #if (defined(__x86_64__) || defined(_M_X64)) && !defined(__APPLE__)
     test_x64_isa_parity();
@@ -325,6 +343,6 @@ int main() {
         std::cerr << g_failures << " test assertion(s) failed\n";
         return 1;
     }
-    std::cout << "PASS: lore_embed_tests (4/4 suites)\n";
+    std::cout << "PASS: lore_embed_tests\n";
     return 0;
 }

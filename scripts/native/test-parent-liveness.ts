@@ -1,15 +1,24 @@
+import { dlopen, ptr } from "bun:ffi";
+import assert from "node:assert/strict";
+import { spawn as spawnNode } from "node:child_process";
+import { createHash } from "node:crypto";
+import { once } from "node:events";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
 import buildConfig from "../../native/embedding/build-config.json";
 import {
   developmentEmbeddingArtifactDirectory,
   resolveEmbeddingNativeArtifact,
 } from "../../packages/backend/src/runtime/native/embedding/catalog";
+import {
+  isSameProcess,
+  processIdentity,
+  type ProcessIdentity,
+} from "../../packages/backend/src/runtime/process-identity";
 import { createPipeEmbeddingClient } from "../../packages/backend/src/runtime/pipe-embedding-client";
-/* eslint-disable no-await-in-loop -- Lifecycle states and process exits must be observed sequentially. */
-import { spawn as spawnNode } from "node:child_process";
-import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
 
 type TestMode = "startup" | "encoding" | "direct-version";
 
@@ -19,8 +28,11 @@ if (artifact === undefined)
   throw new Error(
     `native lifecycle tests currently support darwin-arm64, linux-x64, and win32-x64, got ${process.platform}-${process.arch}`,
   );
-const executableName = artifact.manifest.executable;
-const executable = join(developmentEmbeddingArtifactDirectory(artifact), executableName);
+const releaseExecutable = argument("--executable");
+const executable =
+  releaseExecutable === undefined
+    ? join(developmentEmbeddingArtifactDirectory(artifact), artifact.manifest.executable)
+    : resolve(releaseExecutable);
 const defaultValidationModel = join(
   repositoryRoot,
   ".cache/embedding-validation",
@@ -33,9 +45,10 @@ const cachedUserModel = join(
   buildConfig.model.sha256,
   "model.gguf",
 );
-const model =
+const model = resolve(
   argument("--model") ??
-  (existsSync(defaultValidationModel) ? defaultValidationModel : cachedUserModel);
+    (existsSync(defaultValidationModel) ? defaultValidationModel : cachedUserModel),
+);
 /** Minimal child environment: no shell PATH on POSIX, only the system root on Windows. */
 const childEnvironment =
   process.platform === "win32"
@@ -56,97 +69,97 @@ async function withTimeout<T>(
   milliseconds: number,
   context: string,
 ): Promise<T> {
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = Promise.withResolvers<never>();
+  const timer = setTimeout(
+    () => timeout.reject(new Error(`${context} timed out after ${milliseconds} ms`)),
+    milliseconds,
+  );
   try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`${context} timed out after ${milliseconds} ms`)),
-          milliseconds,
-        );
-      }),
-    ]);
+    return await Promise.race([promise, timeout.promise]);
   } finally {
-    if (timer !== undefined) {
-      clearTimeout(timer);
-    }
+    clearTimeout(timer);
   }
 }
 
-async function owner(mode: TestMode): Promise<never> {
+async function owner(): Promise<void> {
+  // Only the disposable owner holds the native stdin writer. Native stdout goes to the
+  // observer, so owner death cannot also make a native stdout write fail.
   const child = spawnNode(executable, ["--stdio", "--model", model, "--threads", "4"], {
-    stdio: ["pipe", "pipe", "ignore"],
+    stdio: ["pipe", "inherit", "ignore"],
     env: childEnvironment,
   });
-  if (child.pid === undefined || child.stdin === null || child.stdout === null) {
-    throw new Error("failed to spawn lore-model with stdio pipes");
-  }
-  console.log(`child:${child.pid}`);
-  try {
-    if (mode === "startup") {
-      await new Promise(() => undefined);
-    }
-    const client = createPipeEmbeddingClient(child.stdin, child.stdout);
-    await client.waitReady(AbortSignal.timeout(15_000));
-    const longDoc = "hello ".repeat(1_000);
-    const request = client.encodeBatch(
-      "document",
-      Array<string>(32).fill(longDoc),
-      AbortSignal.timeout(30_000),
-    );
-    await Bun.sleep(5);
-    console.log("encoding");
-    await request;
-    throw new Error("embedding completed before the owner was killed");
-  } finally {
-    child.kill("SIGKILL");
-  }
+  const stdin = child.stdin;
+  assert(child.pid !== undefined && stdin !== null, "Failed to spawn lore-model with stdin");
+  stdin.on("error", (error) => console.error(error));
+  console.error(`child:${child.pid}`);
+
+  // The observer closes this control pipe after writing one frame. Forward the full
+  // request, but leave the distinct native stdin pipe open until the OS kills us.
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin as AsyncIterable<Buffer>) chunks.push(chunk);
+  if (chunks.length === 0) return;
+  const written = Promise.withResolvers<void>();
+  stdin.write(Buffer.concat(chunks), (error) => {
+    if (error) written.reject(error);
+    else written.resolve();
+  });
+  await written.promise;
+  console.error("submitted");
 }
 
-async function waitForOwnerState(
-  stream: ReadableStream<Uint8Array>,
-  mode: TestMode,
-): Promise<number> {
-  const reader = stream.getReader();
-  const decoder = new TextDecoder();
-  let buffered = "";
-  let childPid: number | undefined;
-  const readState = async (): Promise<number> => {
-    while (true) {
-      const result = await reader.read();
-      if (result.done) {
-        break;
-      }
-      if (result.value) {
-        buffered += decoder.decode(result.value, { stream: true });
-        const lines = buffered.split("\n");
-        buffered = lines.pop() ?? "";
-        for (const line of lines) {
-          if (line.startsWith("child:")) {
-            childPid = Number(line.slice("child:".length));
-            if (mode === "startup") {
-              return childPid;
-            }
-          }
-          if (line === "encoding" && childPid !== undefined) {
-            return childPid;
-          }
-        }
-      }
-    }
-    throw new Error(`owner exited before requested state; output=${JSON.stringify(buffered)}`);
+const forcedOwnerExitCode = 0x5237;
+
+interface WindowsProcessMonitor {
+  isRunning(): boolean;
+  exitCode(): number;
+  terminate(code: number): void;
+  close(): void;
+}
+
+function loadWindowsProcessMonitor(): (pid: number) => WindowsProcessMonitor {
+  const { symbols } = dlopen("kernel32.dll", {
+    OpenProcess: { args: ["u32", "i32", "u32"], returns: "ptr" },
+    WaitForSingleObject: { args: ["ptr", "u32"], returns: "u32" },
+    GetExitCodeProcess: { args: ["ptr", "ptr"], returns: "bool" },
+    TerminateProcess: { args: ["ptr", "u32"], returns: "bool" },
+    CloseHandle: { args: ["ptr"], returns: "bool" },
+  });
+  return (pid: number) => {
+    const rights = 0x00100000 | 0x1000 | 0x0001; // Synchronize, query, terminate.
+    const handle = symbols.OpenProcess(rights, 0, pid);
+    assert(handle !== null, `Cannot open process ${pid}`);
+    return {
+      isRunning() {
+        const result = symbols.WaitForSingleObject(handle, 0);
+        assert(
+          result === 0 || result === 258,
+          `Cannot query process ${pid}: wait status ${result}`,
+        );
+        return result === 258;
+      },
+      exitCode() {
+        const bytes = Buffer.alloc(4);
+        assert(symbols.GetExitCodeProcess(handle, ptr(bytes)), `Cannot read exit code for ${pid}`);
+        return bytes.readUInt32LE();
+      },
+      terminate(code: number) {
+        assert(symbols.TerminateProcess(handle, code), `Cannot terminate process ${pid}`);
+      },
+      close() {
+        symbols.CloseHandle(handle);
+      },
+    };
   };
-  return await withTimeout(readState(), 20_000, `owner state (${buffered})`);
 }
 
-function processExists(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+async function waitForExit(isRunning: () => Promise<boolean>, description: string): Promise<void> {
+  const deadline = Date.now() + 5_000;
+  /* eslint-disable no-await-in-loop -- Poll the observed process without spinning. */
+  while (await isRunning()) {
+    assert(Date.now() < deadline, `${description} did not exit within 5000 ms`);
+    await Bun.sleep(20);
   }
+  /* eslint-enable no-await-in-loop */
 }
 
 async function test(mode: TestMode): Promise<void> {
@@ -157,24 +170,35 @@ async function test(mode: TestMode): Promise<void> {
       stderr: "pipe",
       env: childEnvironment,
     });
-    const [stdoutText] = await withTimeout(
-      Promise.all([
-        new Response(child.stdout as ReadableStream).text(),
-        new Response(child.stderr as ReadableStream).text(),
-      ]),
-      10_000,
-      "direct --version",
-    );
-    const code = await withTimeout(child.exited, 10_000, "direct --version exit");
-    if (code !== 0) {
-      throw new Error(`direct --version exited with ${code}`);
-    }
-    if (!stdoutText.includes("lore-model")) {
-      throw new Error(
-        `direct invocation exited without a lore-model version banner: ${JSON.stringify(stdoutText)}`,
+    try {
+      const [stdoutText, stderrText, code] = await withTimeout(
+        Promise.all([
+          new Response(child.stdout).text(),
+          new Response(child.stderr).text(),
+          child.exited,
+        ]),
+        10_000,
+        "direct --version",
       );
+      assert.equal(code, 0, `direct --version failed: ${stderrText}`);
+      assert(
+        stdoutText.includes("lore-model"),
+        `direct invocation did not print a version banner: ${JSON.stringify(stdoutText)}`,
+      );
+      console.log("PASS: direct invocation printed the lore-model version banner");
+    } catch (error) {
+      if (child.exitCode === null && child.signalCode === null) {
+        try {
+          child.kill("SIGKILL");
+          await withTimeout(child.exited, 5_000, "direct --version cleanup");
+        } catch (cleanupError) {
+          console.error("Direct invocation cleanup also failed:", cleanupError);
+        } finally {
+          child.unref();
+        }
+      }
+      throw error;
     }
-    console.log("PASS: direct invocation printed the lore-model version banner");
     return;
   }
 
@@ -185,45 +209,164 @@ async function test(mode: TestMode): Promise<void> {
     throw new Error("validation model does not match the pinned Q4_0 manifest");
   }
 
-  const ownerProcess = Bun.spawn([process.execPath, import.meta.path, "--owner", "--mode", mode], {
-    stdin: "ignore",
-    stdout: "pipe",
-    stderr: "inherit",
-    env: process.env,
+  const monitorWindows = process.platform === "win32" ? loadWindowsProcessMonitor() : undefined;
+  const ownerProcess = spawnNode(
+    process.execPath,
+    [import.meta.path, "--owner", "--model", model, "--executable", executable],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
+  const ownerInput = ownerProcess.stdin;
+  const nativeOutput = ownerProcess.stdout;
+  const ownerExited = once(ownerProcess, "exit");
+  const nativeOutputEnded = once(nativeOutput, "end");
+  // Both events may happen while the harness is still waiting for a handshake.
+  void ownerExited.catch(() => undefined);
+  void nativeOutputEnded.catch(() => undefined);
+  ownerInput.on("error", (error) => console.error(error));
+
+  const spawned = Promise.withResolvers<number>();
+  const submitted = Promise.withResolvers<void>();
+  const control = createInterface({ input: ownerProcess.stderr });
+  const controlEnded = once(control, "close");
+  void controlEnded.catch(() => undefined);
+  let childPid: number | undefined;
+  control.on("line", (line) => {
+    const child = /^child:([1-9]\d*)$/.exec(line);
+    if (child) {
+      childPid = Number(child[1]);
+      spawned.resolve(childPid);
+    } else if (line === "submitted") {
+      submitted.resolve();
+    } else {
+      console.error(line);
+    }
   });
-  const stdout = ownerProcess.stdout;
-  if (!(stdout instanceof ReadableStream)) {
-    throw new Error("owner stdout pipe is unavailable");
+  function ownerState<T>(state: Promise<T>, description: string): Promise<T> {
+    return withTimeout(
+      Promise.race([
+        state,
+        ownerExited.then(([code, signal]) => {
+          throw new Error(`Owner exited before ${description}: code=${code}, signal=${signal}`);
+        }),
+      ]),
+      30_000,
+      description,
+    );
   }
 
-  let childPid: number | undefined;
+  let stdoutBytes = 0;
+  nativeOutput.on("data", (chunk: Buffer) => {
+    stdoutBytes += chunk.length;
+  });
+  const requestPipe = new Writable({
+    write(chunk: Buffer, _encoding, callback) {
+      ownerInput.end(chunk, callback);
+    },
+  });
+  requestPipe.on("error", (error) => console.error(error));
+  const client = createPipeEmbeddingClient(requestPipe, nativeOutput);
+  let windowsOwner: WindowsProcessMonitor | undefined;
+  let windowsNative: WindowsProcessMonitor | undefined;
+  let nativeIdentity: ProcessIdentity | undefined;
+  const nativeIsRunning = async () =>
+    windowsNative?.isRunning() ??
+    (nativeIdentity !== undefined && (await isSameProcess(nativeIdentity)));
+
   try {
-    childPid = await waitForOwnerState(stdout, mode);
-    if (!Number.isSafeInteger(childPid) || childPid <= 0) {
-      throw new Error(`invalid native pid from owner: ${childPid}`);
-    }
+    const pid = await ownerState(spawned.promise, "native spawn");
+    assert(Number.isSafeInteger(pid), `Invalid native PID ${pid}`);
+    assert(ownerProcess.pid !== undefined, "Missing owner PID");
+    windowsOwner = monitorWindows?.(ownerProcess.pid);
+    windowsNative = monitorWindows?.(pid);
+    if (!windowsNative) nativeIdentity = await processIdentity(pid);
 
+    let readyBytes = 0;
     if (mode === "encoding") {
-      await Bun.sleep(10);
+      await client.waitReady(AbortSignal.timeout(30_000));
+      readyBytes = stdoutBytes;
+      const request = client
+        .encodeBatch(
+          "document",
+          Array<string>(32).fill("hello ".repeat(1_000)),
+          AbortSignal.timeout(30_000),
+        )
+        .then(() => {
+          throw new Error("Embedding completed before the owner was killed");
+        });
+      // No wire-level encode-start event exists. Require a completed native pipe write
+      // and no response bytes; do not infer in-flight work from a delay.
+      await ownerState(Promise.race([submitted.promise, request]), "native request submission");
     }
 
-    ownerProcess.kill("SIGKILL");
-    await ownerProcess.exited;
-
-    const deadline = Date.now() + 5_000;
-    while (processExists(childPid) && Date.now() < deadline) {
-      await Bun.sleep(20);
+    assert(
+      windowsNative?.isRunning() ?? (await nativeIsRunning()),
+      `Native process ${pid} exited before owner termination`,
+    );
+    assert.equal(
+      stdoutBytes,
+      readyBytes,
+      `Native sent unexpected output before owner death in ${mode}`,
+    );
+    if (windowsOwner) {
+      assert(windowsOwner.isRunning(), "Owner already exited before forced termination");
+      windowsOwner.terminate(forcedOwnerExitCode);
+    } else {
+      assert(ownerProcess.kill("SIGKILL"), "Could not send SIGKILL to owner");
     }
-    if (processExists(childPid)) {
-      throw new Error(`native process ${childPid} survived parent SIGKILL in ${mode} mode`);
+    const [, signal] = await withTimeout(ownerExited, 5_000, "forced owner exit");
+    if (windowsOwner) {
+      assert.equal(
+        windowsOwner.exitCode(),
+        forcedOwnerExitCode,
+        "Owner did not exit by TerminateProcess",
+      );
+    } else {
+      assert.equal(signal, "SIGKILL", "Owner did not exit by SIGKILL");
     }
 
-    console.log(`PASS: native process ${childPid} exited after parent SIGKILL during ${mode}`);
+    await waitForExit(nativeIsRunning, `Native process ${pid} after forced owner death`);
+    await withTimeout(nativeOutputEnded, 5_000, "independent native stdout EOF");
+    // READY may race owner termination during startup. The encode probe must
+    // still rule out a completed request before native stdin EOF.
+    if (mode === "encoding") {
+      assert.equal(stdoutBytes, readyBytes, "Native responded before it observed owner EOF");
+    }
+    if (windowsNative) assert.equal(windowsNative.exitCode(), 0, "Native EOF exit must be clean");
+    console.log(`PASS: native process ${pid} exited after forced parent death during ${mode}`);
+  } catch (error) {
+    try {
+      try {
+        if (ownerProcess.exitCode === null && ownerProcess.signalCode === null) {
+          ownerProcess.kill("SIGKILL");
+        }
+        await withTimeout(ownerExited, 5_000, "owner cleanup");
+      } finally {
+        if (childPid === undefined) {
+          await withTimeout(controlEnded, 5_000, "owner control pipe cleanup");
+        }
+        if (!windowsNative && nativeIdentity === undefined && childPid !== undefined) {
+          nativeIdentity = await processIdentity(childPid);
+        }
+        if (await nativeIsRunning()) {
+          if (windowsNative) windowsNative.terminate(1);
+          else if (nativeIdentity) process.kill(nativeIdentity.pid, "SIGKILL");
+          await waitForExit(nativeIsRunning, "native cleanup");
+        }
+      }
+    } catch (cleanupError) {
+      console.error("Lifecycle probe cleanup also failed:", cleanupError);
+    }
+    throw error;
   } finally {
-    ownerProcess.kill("SIGKILL");
-    if (childPid !== undefined && processExists(childPid)) {
-      process.kill(childPid, "SIGKILL");
-    }
+    windowsNative?.close();
+    windowsOwner?.close();
+    client.dispose();
+    requestPipe.destroy();
+    ownerInput.destroy();
+    nativeOutput.destroy();
+    control.close();
+    ownerProcess.stderr.destroy();
+    ownerProcess.unref();
   }
 }
 
@@ -233,7 +376,7 @@ if (mode !== "startup" && mode !== "encoding" && mode !== "direct-version") {
 }
 
 if (process.argv.includes("--owner")) {
-  await owner(mode);
+  await owner();
 } else {
   await test(mode);
 }

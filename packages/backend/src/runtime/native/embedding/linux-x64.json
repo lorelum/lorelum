@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "buildIdentity": "5b68cf2053b7655a9b6444bdd9ddcf6eda346c5f692279524b6ed8c4a75c1594",
-  "recipeIdentity": "88356b21bb2e97bcca325f68c2405a007bdf9880ea1cc074394b5f2896f674dd",
+  "buildIdentity": "665920834a8824591bd8292def3122381c574139ff6cea57077ed939cde723cf",
+  "recipeIdentity": "99cd55d992c9efc4ca26ea71b78c91db752b8634ec9b5acf2fc95ba274ca9243",
   "platform": "linux",
   "arch": "x64",
   "executable": "lore-model",
   "source": {
     "tag": "lore-embed-0.1.0",
-    "commit": "4dd936b709a342039170357cc1c4cd87d27117f2",
-    "archiveSha256": "4dd936b709a342039170357cc1c4cd87d27117f2b6b610f6491893ebc49d0f2d"
+    "commit": "11c1396a12d5a5778042e6c6e661bd15aad63661",
+    "archiveSha256": "11c1396a12d5a5778042e6c6e661bd15aad636611c47d98a69f042421813b973"
   },
   "patchSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "toolchain": {
@@ -18,7 +18,7 @@
   "cmakeFlags": [
     "-DCMAKE_BUILD_TYPE=Release",
     "-DLORE_EMBED_VERSION=0.1.0",
-    "-DLORE_EMBED_BUILD_COMMIT=4dd936b709a3"
+    "-DLORE_EMBED_BUILD_COMMIT=11c1396a12d5"
   ],
   "model": {
     "fileName": "granite-q4_0.gguf",
@@ -28,8 +28,8 @@
   "files": [
     {
       "path": "lore-model",
-      "bytes": 321736,
-      "sha256": "fbf440677bf99d0c186b036ecd93d01c8ccb7f3380f3efa5ce8c580fbc43b8ed"
+      "bytes": 321792,
+      "sha256": "e2604de0eec59b217bc9cd1d36371fa51e7857bbd2793e5a8174f818d3f1bb71"
     },
     {
       "path": "THIRD_PARTY_NOTICES.txt",

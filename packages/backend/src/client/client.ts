@@ -24,7 +24,11 @@ import {
   resolveRequestedQueryRanking,
   resolveRequestedRetrievalMethod,
 } from "../protocol/retrieval-method";
-import { EmbeddingError, embeddingErrorCodes } from "../modules/embedding/errors";
+import {
+  EmbeddingError,
+  embeddingErrorCodes,
+  embeddingInputTooLongError,
+} from "../modules/embedding/errors";
 import { constantTimeEqual, identityProof, type InstanceIdentity } from "../protocol/identity";
 import {
   queryRequestSchema,
@@ -191,6 +195,20 @@ function remoteError(body: unknown, httpStatus: number, trustedServer: boolean):
       code as (typeof backendRemoteErrorCodes)[number],
       trustedServer ? message : undefined,
     );
+  }
+  if (code === "embedding.input-too-long") {
+    if (trustedServer && httpStatus === 400) {
+      // Reconstruct from validated numbers instead of forwarding remote error text.
+      const fields =
+        /^The embedding input has ([1-9][0-9]*) tokens; the runtime limit is ([1-9][0-9]*) tokens\.$/.exec(
+          message,
+        );
+      if (fields?.[0] === message) {
+        const error = embeddingInputTooLongError(Number(fields[1]), Number(fields[2]));
+        if (error) return error;
+      }
+    }
+    return new EmbeddingError(code);
   }
   if ((embeddingErrorCodes as readonly string[]).includes(code)) {
     return new EmbeddingError(

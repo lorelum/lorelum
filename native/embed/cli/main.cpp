@@ -73,7 +73,12 @@ int run_stdio_server(
     opts.model_path  = model_path.c_str();
     opts.threads     = threads;
     opts.device      = device;
+#if !defined(__APPLE__) && (defined(__x86_64__) || defined(_M_X64))
+    // Limit x64 CPU attention workspace, independently of the model's declared context.
+    opts.max_context = 4096;
+#else
     opts.max_context = 0;
+#endif
 
     // Start parent-death watcher BEFORE loading model so owner death during startup exits immediately.
     // Bounded queue ensures reader thread never blocks on request execution and always observes stdin EOF.

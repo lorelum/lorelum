@@ -1,6 +1,6 @@
 import type { Readable, Writable } from "node:stream";
 import { EMBEDDING_MODEL, type ModelDevice } from "../modules/embedding/model";
-import { EmbeddingError } from "../modules/embedding/errors";
+import { EmbeddingError, embeddingInputTooLongError } from "../modules/embedding/errors";
 
 const FRAME_MAGIC_0 = 0x4c; // 'L'
 const FRAME_MAGIC_1 = 0x45; // 'E'
@@ -230,12 +230,25 @@ export function createPipeEmbeddingClient(
       await writeFrame(OP_ENCODE, payload, signal);
       const response = await readFrame(signal);
       if (response.op === OP_ERROR) {
-        if (response.payload.length >= 8) {
-          const errReqId = response.payload.readUInt32LE(0);
-          const errCode = response.payload.readUInt32LE(4);
+        const errorPayload = response.payload;
+        if (
+          errorPayload.length >= 12 &&
+          errorPayload.readUInt32LE(0) === reqId &&
+          errorPayload.readUInt32LE(8) === errorPayload.length - 12
+        ) {
+          const errCode = errorPayload.readUInt32LE(4);
           // 1=INVALID_ARG, 5=TOKENIZE, 6=CONTEXT (lore_embed_status in lore_embed.h)
-          if (errReqId === reqId && (errCode === 1 || errCode === 5 || errCode === 6)) {
+          if (errCode === 1 || errCode === 5) {
             throw new EmbeddingError("embedding.input-invalid");
+          }
+          if (errCode === 6 && errorPayload.length <= 12 + 31) {
+            // Strict decimal token count and uint32 capacity emitted by the native tokenizer check.
+            const body = errorPayload.toString("latin1", 12);
+            const fields = /^([1-9][0-9]*) ([1-9][0-9]*)$/.exec(body);
+            if (fields?.[0] === body) {
+              const error = embeddingInputTooLongError(Number(fields[1]), Number(fields[2]));
+              if (error) throw error;
+            }
           }
         }
         throw new EmbeddingError("embedding.failed");

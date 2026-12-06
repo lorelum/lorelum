@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "buildIdentity": "2ac665c9f0c6c6474a1819f3f175925972024451b4ed9c4182ce5ee43a7fd059",
-  "recipeIdentity": "2ef4f75e5db6d6029c675d3a926b75bf429d5db05ad2fcf030649e755f99935a",
+  "buildIdentity": "0d0af524667b9df45d8868884e818d7d6d956b280a2bf080b1d7be23926a27a0",
+  "recipeIdentity": "3586ffd63d53a450915402c5b8f3763c9b2831288240bdcba279ac8a7eee8136",
   "platform": "win32",
   "arch": "x64",
   "executable": "lore-model.exe",
   "source": {
     "tag": "lore-embed-0.1.0",
-    "commit": "4dd936b709a342039170357cc1c4cd87d27117f2",
-    "archiveSha256": "4dd936b709a342039170357cc1c4cd87d27117f2b6b610f6491893ebc49d0f2d"
+    "commit": "11c1396a12d5a5778042e6c6e661bd15aad63661",
+    "archiveSha256": "11c1396a12d5a5778042e6c6e661bd15aad636611c47d98a69f042421813b973"
   },
   "patchSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "toolchain": {
@@ -21,9 +21,9 @@
     "-DCMAKE_BUILD_TYPE=Release",
     "-DCMAKE_CXX_COMPILER=g++",
     "-DCMAKE_CXX_FLAGS=-D_WIN32_WINNT=0x0A00",
-    "-DCMAKE_EXE_LINKER_FLAGS=-static",
+    "-DCMAKE_EXE_LINKER_FLAGS=-static -Wl,--no-insert-timestamp",
     "-DLORE_EMBED_VERSION=0.1.0",
-    "-DLORE_EMBED_BUILD_COMMIT=4dd936b709a3"
+    "-DLORE_EMBED_BUILD_COMMIT=11c1396a12d5"
   ],
   "model": {
     "fileName": "granite-q4_0.gguf",
@@ -33,8 +33,8 @@
   "files": [
     {
       "path": "lore-model.exe",
-      "bytes": 962834,
-      "sha256": "529ab81a093ffabffa9f079b57c004b8c69a9c25c6ddd4b1fef850643fdc3672"
+      "bytes": 964909,
+      "sha256": "52ea890792b17c10ab731047f1228d9c3f377e6261597f4f7be884657a6623ac"
     },
     {
       "path": "THIRD_PARTY_NOTICES.txt",

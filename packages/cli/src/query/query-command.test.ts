@@ -305,6 +305,30 @@ test("surfaces a terminal embedding failure instead of an indexing result", asyn
   expect(result.response).not.toHaveProperty("data");
 });
 
+test("prints the embedding input token count and limit without the query text", async () => {
+  const privateInput = "private embedding query";
+  const code = "embedding.input-too-long";
+  const message = "The embedding input has 4097 tokens; the runtime limit is 4096 tokens.";
+  const result = await invoke(
+    ["query", privateInput],
+    {
+      async query() {
+        throw new Error("keyword path should not run");
+      },
+    },
+    async () => ({
+      async query() {
+        const error = new EmbeddingError(code);
+        error.message = message;
+        throw error;
+      },
+    }),
+  );
+  expect(result.exitCode).toBe(2);
+  expect(result.response).toMatchObject({ ok: false, error: { code, message } });
+  expect(JSON.stringify(result.response)).not.toContain(privateInput);
+});
+
 test("requires complete coverage without cancelling the accepted semantic operation", async () => {
   let received: unknown;
   const result = await invoke(

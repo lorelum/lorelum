@@ -10,6 +10,9 @@ on:
       - "packages/backend/src/runtime/native/**"
       - "packages/backend/src/runtime/pipe-embedding-client*.ts"
       - "packages/backend/src/runtime/embedding-process*.ts"
+      - "packages/backend/integration/**"
+      - "packages/backend/src/modules/embedding/**"
+      - "packages/cli/integration/**"
       - "packages/backend/src/runtime/embedding-resources*.ts"
       - ".github/workflows/native-embed.yml"
   pull_request:
@@ -21,6 +24,9 @@ on:
       - "packages/backend/src/runtime/native/**"
       - "packages/backend/src/runtime/pipe-embedding-client*.ts"
       - "packages/backend/src/runtime/embedding-process*.ts"
+      - "packages/backend/integration/**"
+      - "packages/backend/src/modules/embedding/**"
+      - "packages/cli/integration/**"
       - "packages/backend/src/runtime/embedding-resources*.ts"
       - ".github/workflows/native-embed.yml"
   workflow_dispatch:
@@ -76,6 +82,13 @@ jobs:
       - name: Verify direct version invocation
         run: bun scripts/native/test-parent-liveness.ts --mode direct-version
 
+      - name: Upload validated darwin-arm64 native artifact
+        uses: actions/upload-artifact@v7.0.1
+        with:
+          name: native-runtime-darwin-arm64
+          path: packages/backend/.artifacts/native/embedding/darwin-arm64/
+          if-no-files-found: error
+
   linux-x64:
     name: native · linux-x64
     runs-on: ubuntu-24.04
@@ -103,8 +116,8 @@ jobs:
           packages/backend/src/runtime/embedding-resources.test.ts
           packages/backend/src/runtime/native
 
-      - name: Build native lore-model runtime
-        run: bun run build:native
+      - name: Stage native runtime and matching CLI
+        run: bun run build:cli
 
       - name: Build and run C++ core & x64 ISA parity tests
         run: |
@@ -112,14 +125,14 @@ jobs:
           cmake --build .cache/native-build/test-linux-x64 --target lore_embed_tests --parallel 4
           ctest --test-dir .cache/native-build/test-linux-x64 --output-on-failure
 
-      - name: Verify direct version invocation
-        run: bun scripts/native/test-parent-liveness.ts --mode direct-version
+      - name: Verify fixed-model inference and process recovery
+        run: bun scripts/native/accept-x64.ts
 
-      - name: Upload built linux-x64 manifest
+      - name: Upload validated linux-x64 native artifact
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: native-manifest-linux-x64
-          path: packages/backend/.artifacts/native/embedding/linux-x64/manifest.json
+          name: native-runtime-linux-x64
+          path: dist/release/linux-x64/native/linux-x64/
           if-no-files-found: error
 
   win32-x64:
@@ -153,8 +166,8 @@ jobs:
           packages/backend/src/runtime/embedding-resources.test.ts
           packages/backend/src/runtime/native
 
-      - name: Build native lore-model.exe runtime
-        run: bun run build:native
+      - name: Stage native runtime and matching CLI
+        run: bun run build:cli
 
       - name: Build and run C++ core & x64 ISA parity tests
         run: |
@@ -165,12 +178,12 @@ jobs:
           cmake --build .cache/native-build/test-win32-x64 --target lore_embed_tests --parallel 4
           ctest --test-dir .cache/native-build/test-win32-x64 --output-on-failure
 
-      - name: Verify direct version invocation
-        run: bun scripts/native/test-parent-liveness.ts --mode direct-version
+      - name: Verify fixed-model inference and process recovery
+        run: bun scripts/native/accept-x64.ts
 
-      - name: Upload built win32-x64 manifest
+      - name: Upload validated win32-x64 native artifact
         uses: actions/upload-artifact@v7.0.1
         with:
-          name: native-manifest-win32-x64
-          path: packages/backend/.artifacts/native/embedding/win32-x64/manifest.json
+          name: native-runtime-win32-x64
+          path: dist/release/win32-x64/native/win32-x64/
           if-no-files-found: error

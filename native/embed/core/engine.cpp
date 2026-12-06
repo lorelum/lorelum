@@ -3,6 +3,7 @@
 #include "gguf.h"
 #include "tokenizer.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -157,7 +158,11 @@ lore_embed_status lore_embed_encode_batch(
             return LORE_EMBED_ERR_TOKENIZE;
         }
         if (tokenized[i].size() > engine->max_context) {
-            copy_err("input exceeds model context length", err_buf, err_buf_size);
+            if (err_buf && err_buf_size > 0) {
+                // CONTEXT carries the actual token count and limit as canonical decimal fields.
+                std::snprintf(err_buf, err_buf_size, "%zu %u", tokenized[i].size(),
+                              static_cast<unsigned>(engine->max_context));
+            }
             return LORE_EMBED_ERR_CONTEXT;
         }
     }

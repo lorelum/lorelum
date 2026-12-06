@@ -12,6 +12,7 @@ export const embeddingErrorCodes = [
   "embedding.not-loaded",
   "embedding.busy",
   "embedding.input-invalid",
+  "embedding.input-too-long",
   "embedding.deadline-exceeded",
   "embedding.failed",
 ] as const;
@@ -55,6 +56,7 @@ const messages: Record<EmbeddingErrorCode, string> = {
   "embedding.busy":
     "The embedding model is busy; wait for the current preparation, unload, or encoding operation to finish.",
   "embedding.input-invalid": "Provide one to eight nonblank texts.",
+  "embedding.input-too-long": "The embedding input exceeds the runtime token limit.",
   "embedding.deadline-exceeded": "The embedding operation exceeded its deadline.",
   "embedding.failed": "The embedding runtime failed; explicitly load it again after cleanup.",
 };
@@ -67,6 +69,28 @@ export class EmbeddingError extends Error {
     super(resource === undefined ? messages[code] : resourceMessage(code, resource), options);
     this.name = "EmbeddingError";
   }
+}
+
+export function isEmbeddingInputError(code: EmbeddingErrorCode): boolean {
+  return code === "embedding.input-invalid" || code === "embedding.input-too-long";
+}
+
+export function embeddingInputTooLongError(
+  tokenCount: number,
+  limit: number,
+): EmbeddingError | undefined {
+  if (
+    !Number.isSafeInteger(tokenCount) ||
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 0xffff_ffff ||
+    tokenCount <= limit
+  ) {
+    return undefined;
+  }
+  const error = new EmbeddingError("embedding.input-too-long");
+  error.message = `The embedding input has ${tokenCount} tokens; the runtime limit is ${limit} tokens.`;
+  return error;
 }
 
 function resourceMessage(code: EmbeddingErrorCode, resource: ResourceFailure): string {
