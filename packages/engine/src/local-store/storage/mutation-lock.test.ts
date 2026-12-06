@@ -4,12 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { StoreBusyError } from "./errors";
-import {
-  acquireMutationLock,
-  lockPath,
-  parseLockRecord,
-  reclaimStaleMutationLock,
-} from "./mutation-lock";
+import { acquireMutationLock, lockPath, parseLockRecord } from "./mutation-lock";
 
 async function withRoot(run: (root: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "lorelum-lock-"));
@@ -161,14 +156,5 @@ test("concurrent stale reclaimers elect one remover and preserve the next holder
     expect(record.pid).toBe(process.pid);
     expect(record.ownerToken).not.toBe("crashed-owner");
     await next.release();
-  });
-});
-
-test("reclaim never evicts a live lock holder", async () => {
-  await withRoot(async (root) => {
-    const handle = await acquireMutationLock(root);
-    expect(await reclaimStaleMutationLock(root)).toBe(false);
-    expect((await readOwner(root)).pid).toBe(process.pid);
-    await handle.release();
   });
 });

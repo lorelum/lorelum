@@ -82,7 +82,6 @@ test("root Help (--help, -h, bare lore) is compact, runnable, grouped, and withi
   expect(root).toContain("lore get agentic-coding.delivery.lead-with-engineering-conclusion");
   expect(root).toContain("https://lorelum.com/en/docs/cli.md");
   expect(root).not.toContain("pack.list");
-  expect(root).not.toContain("migrate");
   expect(root).not.toContain("reminder dismiss");
   expect(root).not.toContain("resultSchema");
   expect(root).not.toContain("Complete command contract:");

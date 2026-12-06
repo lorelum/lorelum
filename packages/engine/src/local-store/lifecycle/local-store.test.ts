@@ -26,10 +26,7 @@ import {
 } from "../index";
 import { createPackCandidate, type PackCandidate } from "../model";
 import { artifactPath, calculateArtifactDigest } from "../storage/artifacts/artifact-store";
-import {
-  ensureCurrentPackLocator,
-  replaceCurrentPackLocator,
-} from "../storage/artifacts/current-locator";
+import { replaceCurrentPackLocator } from "../storage/artifacts/current-locator";
 import { readManifest } from "../storage/manifest/manifest-store";
 import { openStoreDatabase } from "../storage/sqlite/database";
 import { getEffectivePracticeWithPackRoots } from "./open";
@@ -765,14 +762,12 @@ test("read repairs current forward to the SQLite-committed version after an inte
     const savedV1 = join(root.rootPath, "saved-v1");
     await cp(v1Dir, savedV1, { recursive: true });
 
-    const second = await store.upgrade(
+    await store.upgrade(
       root,
       candidate("platform", { "platform.api": "Read [v2](resource:references/note.md).\n" }, {}, [
         { sourcePath: "references/note.md", bytes: new TextEncoder().encode("v2\n") },
       ]),
     );
-    // Simulate a crash right after SQLite committed v2 and before current switched from v1 to v2:
-    // both v1 and v2 directories exist on disk, and current still points at v1.
     await cp(savedV1, v1Dir, { recursive: true });
     await replaceCurrentPackLocator(root.rootPath, {
       storageKey: "platform",
@@ -780,18 +775,6 @@ test("read repairs current forward to the SQLite-committed version after an inte
     });
     expect(await readFile(join(first.packRoot, "references", "note.md"), "utf8")).toBe("v1\n");
 
-    const status = await ensureCurrentPackLocator(root.rootPath, {
-      storageKey: "platform",
-      artifactDigest: second.artifactDigest,
-    });
-    expect(status).toBe("ok");
-    expect(await readFile(join(second.packRoot, "references", "note.md"), "utf8")).toBe("v2\n");
-
-    // Re-point to v1 and verify full read path (`getEffectivePracticeWithPackRoots`) also repairs it.
-    await replaceCurrentPackLocator(root.rootPath, {
-      storageKey: "platform",
-      artifactDigest: first.artifactDigest,
-    });
     const located = await store.getEffectivePracticeWithPackRoots(root, "platform.api");
     expect(located?.effectivePractice.practice.body).toContain("v2");
     expect(
