@@ -88,7 +88,7 @@ HTTP 客户端断开、CLI 停止等待不会取消共享加载任务；显式�
 }
 ```
 
-`kind` 为 `query` 或 `document`；一次最多 64 条，每条必须非空。输入使用同一个 native tokenizer 和编码路径处理；Lorelum 不按 token 数配置或拒绝输入，也不做 trim 或静默截断。
+`kind` 为 `query` 或 `document`；一次最多 64 条，每条必须非空。输入使用同一个 native tokenizer 和编码路径处理；Lorelum 不提供用户可配置的 token 上限，也不做 trim 或静默截断，超过 runtime 容量时显式报错拒绝。
 
 成功 `200`（示意，向量数必须与输入数相同；每行省略 383 个数值）：
 

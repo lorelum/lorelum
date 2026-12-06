@@ -5,7 +5,7 @@ import type { QueryService, StorageRoot } from "@lorelum/engine";
 
 import { createBackendApp } from "../../app";
 import { createBackendService } from "../backend/service";
-import { EmbeddingError } from "../embedding/errors";
+import { EmbeddingError, embeddingInputTooLongError } from "../embedding/errors";
 import { StoreBusyError } from "@lorelum/engine";
 import type { ContentAddressedSemanticRuntimePort } from "../query/content-addressed-semantic-runtime";
 import { createContentAddressedSemanticRuntimeStub } from "../query/content-addressed-semantic-runtime.test-helper";
@@ -243,6 +243,35 @@ test("build preserves an explicit model-readiness failure", async () => {
     error: {
       code: "embedding.not-loaded",
       message: "Load the embedding model before encoding text.",
+    },
+  });
+});
+
+test("build maps embedding.input-too-long to HTTP 400", async () => {
+  const oversized = embeddingInputTooLongError(4097, 4096)!;
+  const instance = app({
+    status: async () => ({ state: "missing", profileId }),
+    build: () => {
+      throw oversized;
+    },
+    rebuild: () => {
+      throw oversized;
+    },
+    operation: () => undefined,
+    waitForIdle: async () => undefined,
+  });
+  const response = await instance.handle(
+    request("/internal/v1/index/build", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ storageRoot: "/tmp/index-controller" }),
+    }),
+  );
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({
+    error: {
+      code: "embedding.input-too-long",
+      message: "The embedding input has 4097 tokens; the runtime limit is 4096 tokens.",
     },
   });
 });

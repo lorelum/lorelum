@@ -125,6 +125,14 @@ jobs:
           cmake --build .cache/native-build/test-linux-x64 --target lore_embed_tests --parallel 4
           ctest --test-dir .cache/native-build/test-linux-x64 --output-on-failure
 
+      - name: Cache fixed validation model
+        uses: actions/cache@v4
+        with:
+          path: .cache/embedding-validation
+          key: native-embed-model-${{ runner.os }}-${{ hashFiles('native/embedding/build-config.json') }}
+          restore-keys: |
+            native-embed-model-${{ runner.os }}-
+
       - name: Verify fixed-model inference and process recovery
         run: bun scripts/native/accept-x64.ts
 
@@ -177,6 +185,14 @@ jobs:
           cmake -S native/embed -B .cache/native-build/test-win32-x64 -G "MinGW Makefiles" -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++ -DCMAKE_CXX_FLAGS="-D_WIN32_WINNT=0x0A00" -DCMAKE_EXE_LINKER_FLAGS="-static" -DLORE_EMBED_BUILD_TESTS=ON
           cmake --build .cache/native-build/test-win32-x64 --target lore_embed_tests --parallel 4
           ctest --test-dir .cache/native-build/test-win32-x64 --output-on-failure
+
+      - name: Cache fixed validation model
+        uses: actions/cache@v4
+        with:
+          path: .cache/embedding-validation
+          key: native-embed-model-${{ runner.os }}-${{ hashFiles('native/embedding/build-config.json') }}
+          restore-keys: |
+            native-embed-model-${{ runner.os }}-
 
       - name: Verify fixed-model inference and process recovery
         run: bun scripts/native/accept-x64.ts

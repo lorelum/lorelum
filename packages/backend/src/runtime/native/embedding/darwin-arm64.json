@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "buildIdentity": "1da0dc9e5dbdee59a4be2d2e5c093b395c8bc40204cdaea0a1f4ec33bcdba98e",
+  "buildIdentity": "904b63e6cf99229448ca140dff1a8cab873a13efa8ea32233a860e29db422c98",
   "recipeIdentity": "1348845a3cf9a90b089ff4829b398d1750a0788608616cf56cafe97add353e23",
   "platform": "darwin",
   "arch": "arm64",
@@ -30,8 +30,8 @@
   "files": [
     {
       "path": "lore-model",
-      "bytes": 272632,
-      "sha256": "94e3f937d8a1a1ff6e5b85cbe9aa8c152e24a549faa89059d3ad0a7adb9526ba"
+      "bytes": 272504,
+      "sha256": "9779471818eb36ff3e944cf33f8a29a6cf104b71ca8f1133b5284b9dd84d7aef"
     },
     {
       "path": "THIRD_PARTY_NOTICES.txt",
