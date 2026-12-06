@@ -39,6 +39,7 @@ export const groupSummaries: Readonly<Record<string, string>> = Object.freeze({
   context: "Inspect active ProjectContext layers",
   feedback: "Prepare a local feedback draft",
   i18n: "Synchronize Pack translations",
+  hint: "Manage active session read-Practice hints",
   reminder: "Manage active agent lookup reminders",
 });
 
@@ -88,6 +89,7 @@ export const rootNavigationSections: readonly RootSectionSpec[] = Object.freeze(
       { kind: "group", prefix: "backend", summary: groupSummaries.backend! },
       { kind: "group", prefix: "model", summary: groupSummaries.model! },
       { kind: "group", prefix: "index", summary: groupSummaries.index! },
+      { kind: "group", prefix: "hint", summary: groupSummaries.hint! },
       { kind: "command", id: "validate", summary: "Validate a Pack directory" },
       { kind: "command", id: "format", summary: "Format Pack files" },
       { kind: "command", id: "i18n.sync", summary: "Synchronize Pack translations" },

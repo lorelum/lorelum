@@ -333,6 +333,11 @@ test("describes registered commands from a single registry", () => {
               "registry.set-default",
               "registry.packs",
               "reminder.dismiss",
+              "hint.list",
+              "hint.clear",
+              "hint.drop",
+              "hint.pin",
+              "hint.unpin",
               "pack.remove",
               "get",
               "init",
@@ -389,6 +394,11 @@ test("describes registered commands from a single registry", () => {
       },
       { name: "registry.packs", positionals: [{ name: "source", required: false }] },
       { name: "reminder.dismiss", positionals: [{ name: "id", required: true }] },
+      { name: "hint.list", positionals: [] },
+      { name: "hint.clear", positionals: [] },
+      { name: "hint.drop", positionals: [{ name: "practice-id", required: true }] },
+      { name: "hint.pin", positionals: [{ name: "practice-id", required: true }] },
+      { name: "hint.unpin", positionals: [{ name: "practice-id", required: true }] },
       { name: "pack.remove", positionals: [{ name: "pack", required: true }] },
       { name: "get", positionals: [{ name: "practice-id", required: true }] },
       { name: "init", positionals: [] },
@@ -489,6 +499,11 @@ test("derives parser options and describe metadata from registered commands", as
           "registry.set-default",
           "registry.packs",
           "reminder.dismiss",
+          "hint.list",
+          "hint.clear",
+          "hint.drop",
+          "hint.pin",
+          "hint.unpin",
           "pack.remove",
           "get",
           "init",
@@ -805,4 +820,32 @@ test("keeps Help metadata out of describe JSON and declares Store-root Help targ
       "context.status",
     ]),
   );
+});
+
+test("discovers session read-Practice hint working-set commands", () => {
+  const list = describeCommand("hint.list") as {
+    name: string;
+    usage: string;
+    options: readonly { name: string }[];
+    errorCodes: readonly string[];
+  };
+  expect(list.name).toBe("hint.list");
+  expect(list.usage).toBe("hint list");
+  expect(list.options.map((option) => option.name)).toContain("--host <host-key>");
+  expect(list.options.map((option) => option.name)).toContain("--session <session-id>");
+  expect(list.errorCodes).toContain("hint.session-required");
+
+  const pin = describeCommand("hint.pin") as {
+    name: string;
+    usage: string;
+    errorCodes: readonly string[];
+  };
+  expect(pin.name).toBe("hint.pin");
+  expect(pin.usage).toBe("hint pin <practice-id>");
+  expect(pin.errorCodes).toContain("hint.not-found");
+  expect(pin.errorCodes).toContain("hint.pin-limit");
+
+  expect(describeCommand("hint.clear")).toMatchObject({ usage: "hint clear" });
+  expect(describeCommand("hint.drop")).toMatchObject({ usage: "hint drop <practice-id>" });
+  expect(describeCommand("hint.unpin")).toMatchObject({ usage: "hint unpin <practice-id>" });
 });

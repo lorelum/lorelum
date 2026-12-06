@@ -20,3 +20,16 @@ export {
   existingSessionDirectory,
 } from "../modules/sessions/service";
 export * from "../modules/practice-hints/model";
+export {
+  MAX_PINNED_HINTS,
+  HintWorkingSetError,
+  loadHintWorkingSet,
+  clearHintWorkingSet,
+  dropHintFromWorkingSet,
+  pinHintInWorkingSet,
+  unpinHintInWorkingSet,
+  type HintWorkingSetErrorCode,
+  type HintWorkingSetState,
+  type HintWorkingSetView,
+  type WorkingSetHintItem,
+} from "../modules/practice-hints/working-set";

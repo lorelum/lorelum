@@ -46,8 +46,9 @@ icon: Bot
 
 本地 Backend 运行中且宿主传递了会话身份时，成功的 `lore get` 会把精简元数据记入 `~/.lorelum/sessions/<宿主>/<会话 ID>/practice-reads.jsonl`。
 
-- 受支持的宿主会把这些候选（仅含 ID、标题和适用时机）透传给新子 Agent，或在 compact 后恢复给主会话。
+- 受支持的宿主会把这些候选（仅含 ID、标题和适用时机）透传给新子 Agent，或在 compact 后恢复给主会话。长对话里活跃候选较多时，前排条目保留完整说明，剩余预算会自动以紧凑的 ID 与标题继续展示更早的活跃候选。
 - 候选只是历史提示，不包含正文也不代表已采纳；需要时 Agent 仍会调用 `lore get <practice-id>` 读全文。
+- 长对话切换任务或想保留核心约束时，可直接整理当前会话的活跃候选（无需启动 Backend，也不删历史记录）：`lore hint list` 查看列表，`lore hint pin <practice-id>` 置顶持续生效的核心 Practice（每会话最多 3 条），`lore hint unpin <practice-id>` 取消置顶，`lore hint drop <practice-id>` 隐藏单条直至再次 `lore get`，`lore hint clear` 清空当前活跃集。在宿主绑定的终端中会自动识别当前会话，外部终端可成对传入 `--host <host-key> --session <session-id>`。
 - 没有候选或 Backend 未运行不会阻塞任务，也不影响 `lore get` 本身。
 - 哪些 shell 命令注入会话身份由共用的 [`agent.shellSessionInjection`](./configuration#agent-shell-会话身份) 控制（默认 `lore-only`）。
 

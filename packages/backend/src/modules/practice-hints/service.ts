@@ -8,18 +8,17 @@ import { hasCode } from "../../runtime/runtime-state";
 import {
   createSessionService,
   ensureSessionDirectory,
-  existingSessionDirectory,
   type SessionService,
 } from "../sessions/service";
 import type { SessionRef } from "../sessions/model";
 import {
-  persistedReadHintSchema,
   readHintsQuerySchema,
   successfulGetReportSchema,
   type PersistedReadHint,
   type ReadHint,
   type ShellToolEvent,
 } from "./model";
+import { loadHintWorkingSet } from "./working-set";
 
 const maxRecentHints = 100;
 
@@ -33,10 +32,6 @@ export interface CreatePracticeHintServiceOptions {
   readonly sessions?: SessionService;
   readonly sessionsDirectory?: string;
   readonly now?: () => number;
-}
-
-function isMissing(error: unknown): boolean {
-  return hasCode(error, "ENOENT");
 }
 
 /**
@@ -96,39 +91,6 @@ export function createPracticeHintService(
     }
   }
 
-  async function readFile(session: SessionRef): Promise<string | undefined> {
-    try {
-      const sessionDirectory = await existingSessionDirectory(sessions, session);
-      if (sessionDirectory === undefined) return undefined;
-      const path = join(sessionDirectory, "practice-reads.jsonl");
-      const file = await open(
-        path,
-        constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0),
-      );
-      try {
-        const details = await file.stat();
-        if (
-          !details.isFile() ||
-          details.nlink !== 1 ||
-          (process.platform !== "win32" &&
-            (details.uid !== process.getuid?.() || (details.mode & 0o077) !== 0))
-        ) {
-          throw new BackendError("backend.state-invalid");
-        }
-        return await file.readFile("utf8");
-      } finally {
-        await file.close();
-      }
-    } catch (error) {
-      if (isMissing(error)) return undefined;
-      if (error instanceof BackendError) throw error;
-      if (hasCode(error, "ELOOP") || hasCode(error, "EMLINK") || hasCode(error, "EISDIR")) {
-        throw new BackendError("backend.state-invalid", { cause: error });
-      }
-      throw new BackendError("backend.failed", { cause: error });
-    }
-  }
-
   const service: PracticeHintService = {
     async routeToolEvent(event) {
       sessions.routeToolEvent(event);
@@ -158,45 +120,26 @@ export function createPracticeHintService(
     async readRecentHints(hostKey, sessionId) {
       const parsed = readHintsQuerySchema.safeParse({ hostKey, sessionId });
       if (!parsed.success) throw new BackendError("backend.invalid-request");
-      const contents = await readFile(parsed.data);
-      if (contents === undefined) return [];
+      const view = await loadHintWorkingSet(sessions, parsed.data);
 
-      const seen = new Set<string>();
       const hints: ReadHint[] = [];
       let responseBytes = 2; // "[]"
-      for (const line of contents.split("\n").reverse()) {
-        if (line.length === 0) continue;
-        try {
-          const record: unknown = JSON.parse(line);
-          const result = persistedReadHintSchema.safeParse(record);
-          if (
-            !result.success ||
-            result.data.hostKey !== parsed.data.hostKey ||
-            result.data.sessionId !== parsed.data.sessionId ||
-            seen.has(result.data.hint.id)
-          ) {
-            continue;
-          }
-          seen.add(result.data.hint.id);
-          const hint: ReadHint = {
-            ...result.data.hint,
-            title: result.data.hint.title.slice(0, 100),
-            ...(result.data.hint.appliesWhen === undefined
-              ? {}
-              : { appliesWhen: result.data.hint.appliesWhen.slice(0, 120) }),
-          };
-          const nextBytes =
-            responseBytes +
-            (hints.length > 0 ? 1 : 0) +
-            Buffer.byteLength(JSON.stringify(hint), "utf8");
-          if (hints.length >= maxRecentHints || nextBytes > MAX_RESPONSE_BYTES) {
-            break;
-          }
-          responseBytes = nextBytes;
-          hints.push(hint);
-        } catch {
-          // A damaged or incomplete JSONL line does not hide prior complete records.
+      for (const item of view.items) {
+        const hint: ReadHint = {
+          id: item.id,
+          digest: item.digest,
+          title: item.title,
+          ...(item.appliesWhen === undefined ? {} : { appliesWhen: item.appliesWhen }),
+        };
+        const nextBytes =
+          responseBytes +
+          (hints.length > 0 ? 1 : 0) +
+          Buffer.byteLength(JSON.stringify(hint), "utf8");
+        if (hints.length >= maxRecentHints || nextBytes > MAX_RESPONSE_BYTES) {
+          break;
         }
+        responseBytes = nextBytes;
+        hints.push(hint);
       }
       return hints;
     },
