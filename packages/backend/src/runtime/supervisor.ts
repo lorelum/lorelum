@@ -466,11 +466,13 @@ async function currentProcessIdentity(): Promise<ProcessIdentity> {
   return owner;
 }
 
-async function signalProcess(
+export async function signalProcess(
   target: ProcessIdentity,
   signal: "SIGTERM" | "SIGKILL",
 ): Promise<void> {
-  if (!(await isSameProcess(target))) {
+  const actual = await processIdentity(target.pid);
+  if (actual === undefined) return;
+  if (actual.startedAt !== target.startedAt) {
     throw new BackendError("backend.state-invalid", {
       cause: new Error(`Refused to send ${signal} to PID ${target.pid}: process identity changed`),
     });

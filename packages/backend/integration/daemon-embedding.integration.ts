@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { createBackendSupervisor } from "../src/runtime/supervisor";
 import { createBackendClient, type BackendClient } from "../src/client/client";
@@ -12,22 +13,39 @@ import { modelPathFromArgs } from "./support/native";
 import { suspendProcess, waitUntil, waitForProcessExit } from "./support/process";
 
 const modelPath = modelPathFromArgs();
+const compiledCli = process.argv[3] === undefined ? undefined : resolve(process.argv[3]);
+const command =
+  compiledCli === undefined
+    ? [process.execPath, join(import.meta.dir, "daemon.ts")]
+    : [compiledCli, "--internal-backend-serve"];
+const settings = {
+  ...DEFAULT_BACKEND_SETTINGS,
+  startupTimeoutMs: 30_000,
+  requestTimeoutMs: 100,
+  shutdownTimeoutMs: 1_000,
+};
+// The HTTP client must allow cold model startup and must not race the server-side fault timeout.
+const clientTimeoutMs = 35_000;
+const buildIdentity =
+  compiledCli === undefined ? "integration-build" : readCompiledBuildIdentity(compiledCli);
 const home = await realpath(await mkdtemp(join(tmpdir(), "lore-model-daemon-")));
 const runtimeDirectory = join(home, "runtime");
+const logDirectory = join(home, "logs");
 // The supervisor currently requires a port before launch. A bind conflict fails explicitly.
 const reservation = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() });
 const baseUrl = `http://127.0.0.1:${reservation.port}`;
 await reservation.stop(true);
-const buildIdentity = "integration-build";
+
 const supervisor = createBackendSupervisor({
   config: {
     runtimeDirectory,
     embedding: { modelPath },
-    settings: { ...DEFAULT_BACKEND_SETTINGS, requestTimeoutMs: 100, shutdownTimeoutMs: 1000 },
+    settings,
   },
-  command: [process.execPath, join(import.meta.dir, "daemon.ts")],
+  command,
   buildIdentity,
   baseUrl,
+  logDirectory,
 });
 let native: ProcessIdentity | undefined;
 try {
@@ -38,7 +56,7 @@ try {
     identity: daemon,
     secret: daemon.secret,
     baseUrl,
-    timeoutMs: 3000,
+    timeoutMs: clientTimeoutMs,
   });
   await verifyResidentReuse(client);
   await verifyUnresponsiveNativeRecovery(client);
@@ -74,6 +92,18 @@ try {
   }
 }
 
+function readCompiledBuildIdentity(cli: string): string {
+  const version = JSON.parse(
+    execFileSync(cli, ["--version", "--json"], { encoding: "utf8", timeout: clientTimeoutMs }),
+  ) as { data?: { buildIdentity?: unknown } };
+  const identity = version.data?.buildIdentity;
+  assert(
+    typeof identity === "string" && /^[a-f0-9]{64}$/.test(identity),
+    "Expected CLI build identity",
+  );
+  return identity;
+}
+
 async function nativeIdentity(): Promise<ProcessIdentity> {
   const record = await readRecord(runtimeDirectory);
   assert(record?.modelProcess, "Loaded model must publish its native process identity");
@@ -83,7 +113,8 @@ async function nativeIdentity(): Promise<ProcessIdentity> {
 async function verifyResidentReuse(client: BackendClient) {
   await client.loadModel();
   const first = await nativeIdentity();
-  await client.embed("query", [
+  // Document batches get a workload budget; only fault injection uses the short query budget.
+  await client.embed("document", [
     "first",
     "second",
     "third",
@@ -93,7 +124,7 @@ async function verifyResidentReuse(client: BackendClient) {
     "seventh",
     "eighth",
   ]);
-  await client.embed("query", ["next", "native", "batch"]);
+  await client.embed("document", ["next", "native", "batch"]);
   assert.deepEqual(
     await nativeIdentity(),
     first,
@@ -155,11 +186,12 @@ function oldProtocolSupervisor() {
     config: {
       runtimeDirectory,
       embedding: { modelPath },
-      settings: { ...DEFAULT_BACKEND_SETTINGS, requestTimeoutMs: 100, shutdownTimeoutMs: 1000 },
+      settings,
     },
-    command: [process.execPath, join(import.meta.dir, "daemon.ts")],
+    command,
     buildIdentity,
     baseUrl,
+    logDirectory,
     protocolVersion: PROTOCOL_VERSION - 1,
   });
 }
@@ -171,7 +203,7 @@ async function oldProtocolClient(): Promise<BackendClient> {
     identity: daemon,
     secret: daemon.secret,
     baseUrl,
-    timeoutMs: 3000,
+    timeoutMs: clientTimeoutMs,
     protocolVersion: PROTOCOL_VERSION - 1,
   });
 }

@@ -1,10 +1,17 @@
 #include "gguf.h"
 
 #include <cstring>
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
 
 #if defined(__APPLE__)
 #include <dispatch/dispatch.h>
@@ -154,12 +161,53 @@ void dequant_row_f16_impl(GgmlType type, const uint8_t * src, size_t cols, uint1
 } // namespace
 
 GgufModel::~GgufModel() {
+#if defined(_WIN32)
+    if (mapped_ptr_ != nullptr) {
+        UnmapViewOfFile(mapped_ptr_);
+    }
+#else
     if (mapped_ptr_ != nullptr && mapped_ptr_ != MAP_FAILED) {
         munmap(mapped_ptr_, mapped_size_);
     }
+#endif
 }
 
 bool GgufModel::load(const std::string & path, std::string & err) {
+#if defined(_WIN32)
+    int wlen = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, nullptr, 0);
+    if (wlen <= 0) {
+        err = "invalid UTF-8 model path";
+        return false;
+    }
+    std::wstring wpath(static_cast<size_t>(wlen), L'\0');
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path.c_str(), -1, wpath.data(), wlen);
+    HANDLE hfile = CreateFileW(
+        wpath.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hfile == INVALID_HANDLE_VALUE) {
+        err = "cannot open model file";
+        return false;
+    }
+    LARGE_INTEGER fsize{};
+    if (!GetFileSizeEx(hfile, &fsize) || fsize.QuadPart < 24) {
+        CloseHandle(hfile);
+        err = "invalid model file size";
+        return false;
+    }
+    mapped_size_ = static_cast<size_t>(fsize.QuadPart);
+    HANDLE hmap = CreateFileMappingW(hfile, nullptr, PAGE_READONLY, 0, 0, nullptr);
+    CloseHandle(hfile);
+    if (!hmap) {
+        err = "CreateFileMapping failed on model file";
+        return false;
+    }
+    mapped_ptr_ = MapViewOfFile(hmap, FILE_MAP_READ, 0, 0, 0);
+    CloseHandle(hmap);
+    if (mapped_ptr_ == nullptr) {
+        err = "MapViewOfFile failed on model file";
+        return false;
+    }
+#else
     int fd = open(path.c_str(), O_RDONLY);
     if (fd < 0) {
         err = "cannot open model file";
@@ -179,6 +227,7 @@ bool GgufModel::load(const std::string & path, std::string & err) {
         err = "mmap failed on model file";
         return false;
     }
+#endif
 
     const uint8_t * base = static_cast<const uint8_t *>(mapped_ptr_);
     if (std::memcmp(base, "GGUF", 4) != 0) {

@@ -1,47 +1,24 @@
 {
   "schemaVersion": 1,
-  "buildIdentity": "6471dc7759ffa6580244d7b6f573180e43d8e40ded72291a3bfd5ebcad53ae6f",
-  "recipeIdentity": "3a2f64bbf931464c103b7d666e9edfca9b7389affcdea671061142e38e8fcdf2",
+  "buildIdentity": "a5421ee4274bbbb14b5d1711f08f55420b7e0a682faeb368829e45a4ad86b860",
+  "recipeIdentity": "f02e47863563325c7e7e37bbeeeea37431d02eefe9446ae72f860fc6399995de",
   "platform": "linux",
   "arch": "x64",
   "executable": "lore-model",
   "source": {
-    "tag": "b10901",
-    "commit": "28ff0958291ce3465fabd7bd679d4b0edd742bd9",
-    "archiveSha256": "b4220cefe053c18fb2d5c27a859c0aaab3106a5644bcbbbb2bdd67699dfe4b79"
+    "tag": "lore-embed-0.1.0",
+    "commit": "e4ee18b6e95c9c8d1681d25fb1bea6455f90cfdb",
+    "archiveSha256": "e4ee18b6e95c9c8d1681d25fb1bea6455f90cfdb38f41f8a84a5a8f1ceca90f9"
   },
-  "patchSha256": "8dd0697d5eb557a510b4a7d42e2e816e79b1b2bbce66f03ac58e142ac49aa8b3",
+  "patchSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "toolchain": {
-    "cmake": "cmake version 3.28.3",
+    "cmake": "cmake version 3.31.6",
     "compiler": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
   },
   "cmakeFlags": [
     "-DCMAKE_BUILD_TYPE=Release",
-    "-DLLAMA_BUILD_NUMBER=10901",
-    "-DLLAMA_BUILD_COMMIT=28ff0958-lorelum.8dd0697d",
-    "-DBUILD_SHARED_LIBS=OFF",
-    "-DLLAMA_BUILD_TESTS=OFF",
-    "-DLLAMA_BUILD_EXAMPLES=OFF",
-    "-DLLAMA_BUILD_TOOLS=ON",
-    "-DLLAMA_BUILD_SERVER=ON",
-    "-DLLAMA_BUILD_APP=OFF",
-    "-DLLAMA_BUILD_UI=OFF",
-    "-DLLAMA_USE_PREBUILT_UI=OFF",
-    "-DLLAMA_OPENSSL=OFF",
-    "-DLLAMA_SUBPROCESS=OFF",
-    "-DGGML_METAL=OFF",
-    "-DGGML_CUDA=OFF",
-    "-DGGML_VULKAN=OFF",
-    "-DGGML_OPENCL=OFF",
-    "-DGGML_RPC=OFF",
-    "-DGGML_NATIVE=OFF",
-    "-DGGML_SSE42=ON",
-    "-DGGML_AVX=ON",
-    "-DGGML_AVX2=ON",
-    "-DGGML_BMI2=ON",
-    "-DGGML_FMA=ON",
-    "-DGGML_F16C=ON",
-    "-DGGML_OPENMP=OFF"
+    "-DLORE_EMBED_VERSION=0.1.0",
+    "-DLORE_EMBED_BUILD_COMMIT=e4ee18b6e95c"
   ],
   "model": {
     "fileName": "granite-q4_0.gguf",
@@ -51,53 +28,15 @@
   "files": [
     {
       "path": "lore-model",
-      "bytes": 14505992,
-      "sha256": "a756a95816dbdef48a475d0d82b80efc4c571260e1a11a9db7580e01050c6f24"
-    },
-    {
-      "path": "LICENSE.llama.cpp",
-      "bytes": 1078,
-      "sha256": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d"
-    },
-    {
-      "path": "LICENSE.cpp-httplib",
-      "bytes": 1075,
-      "sha256": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b"
-    },
-    {
-      "path": "LICENSE.nlohmann-json",
-      "bytes": 1075,
-      "sha256": "c0d068392ea65358b798b8c165103560f06e9e3b38c4ab4e2d8810a7b931af86"
-    },
-    {
-      "path": "LICENSE.rotate-bits",
-      "bytes": 1088,
-      "sha256": "ca0b44aec101afb6b46f4c39b23369fa06a64fb9c0add37c2689d702156fee55"
-    },
-    {
-      "path": "LICENSE.sha256",
-      "bytes": 41,
-      "sha256": "b81d0022ca6367918c67b57e9647d3513ee58809fd4b0ef0b3492f1356bced25"
-    },
-    {
-      "path": "LICENSE.xxhash",
-      "bytes": 1389,
-      "sha256": "6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a"
+      "bytes": 321840,
+      "sha256": "620c9a805985c3ce14fe08eb80334febccf3eba5b15b54a86656fdf018eab770"
     },
     {
       "path": "THIRD_PARTY_NOTICES.txt",
-      "bytes": 634,
-      "sha256": "6582d4fb7712326c65f62d3a7c7f9291a7b8649df4e0bbc2c3f97ae2782d9668"
+      "bytes": 126,
+      "sha256": "4076efc1888ccc0f5512ef46d0b19a3204bc3021115b841150299e78b1566ec1"
     }
   ],
-  "licenses": [
-    "LICENSE.llama.cpp",
-    "LICENSE.cpp-httplib",
-    "LICENSE.nlohmann-json",
-    "LICENSE.rotate-bits",
-    "LICENSE.sha256",
-    "LICENSE.xxhash",
-    "THIRD_PARTY_NOTICES.txt"
-  ],
+  "licenses": ["THIRD_PARTY_NOTICES.txt"],
   "dynamicDependencies": ["libstdc++.so.6", "libm.so.6", "libgcc_s.so.1", "libc.so.6"]
 }

@@ -16,7 +16,7 @@ import { createEmbeddingService, type EmbeddingService } from "../modules/embedd
 import { createBackendService } from "../modules/backend/service";
 import { identityProof, type InstanceIdentity } from "../protocol/identity";
 import { backendErrorBody, BackendRemoteError } from "../protocol/errors";
-import { EmbeddingError } from "../modules/embedding/errors";
+import { EmbeddingError, embeddingInputTooLongError } from "../modules/embedding/errors";
 import {
   EMBEDDING_MODEL,
   ENCODING_ID,
@@ -699,6 +699,61 @@ describe("createBackendClient", () => {
       encodingId: ENCODING_ID,
     });
     expect(calls).toEqual(["load", "unload", "query:1"]);
+  });
+
+  test("oversized input is private HTTP 400 and does not recycle the ready runtime", async () => {
+    const privateInput = "private embedding input";
+    const error = {
+      code: "embedding.input-too-long",
+      message: "The embedding input has 4097 tokens; the runtime limit is 4096 tokens.",
+    };
+    const oversized = embeddingInputTooLongError(4097, 4096)!;
+    let stopped = 0;
+    let started = 0;
+    const embedding = createEmbeddingService({
+      settings: DEFAULT_BACKEND_SETTINGS,
+      createRuntime: () => ({
+        async start() {
+          started++;
+          return "cpu";
+        },
+        async encodeBatch(inputs) {
+          if (inputs.includes(privateInput)) throw oversized;
+          return [[1, ...Array(383).fill(0)]];
+        },
+        async stop() {
+          stopped++;
+        },
+        exited: new Promise(() => {}),
+      }),
+    });
+    const semantic = createContentAddressedSemanticRuntimeStub({
+      async query(_root, _target, query) {
+        await embedding.embedQuery([query.text]);
+        throw new Error("Expected the runtime to reject this query");
+      },
+    });
+    const { url } = runningApp(undefined, identity, embedding, semantic);
+    const client = createBackendClient({ identity, secret, baseUrl: url });
+    await embedding.load();
+
+    const response = await fetch(`${url}${BACKEND_ROUTES.embeddings}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+      body: JSON.stringify({ kind: "document", inputs: ["valid", privateInput] }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error });
+    await expect(client.embed("document", [privateInput])).rejects.toMatchObject(error);
+    await expect(
+      client.query({ rootPath: tmpdir() }, { text: privateInput }),
+    ).rejects.toMatchObject(error);
+    await expect(client.statusModel()).resolves.toMatchObject({ state: "ready" });
+    await expect(client.embed("query", ["valid"])).resolves.toMatchObject({
+      encodingId: ENCODING_ID,
+    });
+    expect(started).toBe(1);
+    expect(stopped).toBe(0);
   });
 
   test("load polls asynchronous preparation beyond the native startup budget and maps failure", async () => {

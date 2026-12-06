@@ -22,14 +22,11 @@ export interface EmbeddingResult {
   readonly vectors: number[][];
 }
 
-export type EmbeddingRuntimeProtocol = "stdio-pipe" | "llama-http";
-
 /** File preparation is complete before a native process owns these resources. */
 export interface PreparedEmbeddingResources {
   readonly modelPath: string;
   readonly executable: string;
   readonly buildIdentity: string;
-  readonly protocol?: EmbeddingRuntimeProtocol;
 }
 
 /** The service owns admission/state; this handle owns one native process lifetime. */

@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { createBackendSupervisor } from "./supervisor";
+import { createBackendSupervisor, signalProcess } from "./supervisor";
 import { readRecord, writeRecord } from "./runtime-state";
 import { isSameProcess, processIdentity } from "./process-identity";
 import { PROTOCOL_VERSION } from "../protocol/constants";
@@ -573,3 +573,30 @@ test.concurrent(
     }),
   20_000,
 );
+
+test.concurrent("signalProcess ignores an already-exited target while refusing mismatched live identities", async () => {
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+    stdio: "ignore",
+  });
+  try {
+    await once(child, "spawn");
+    if (child.pid === undefined) throw new Error("Test child did not receive a PID.");
+    const identity = await processIdentity(child.pid);
+    if (identity === undefined) throw new Error("Test child exited before observation.");
+
+    await expect(
+      signalProcess({ pid: identity.pid, startedAt: `${identity.startedAt}-other` }, "SIGKILL"),
+    ).rejects.toMatchObject({ code: "backend.state-invalid" });
+    expect(await isSameProcess(identity)).toBe(true);
+
+    child.kill("SIGKILL");
+    await once(child, "close");
+
+    await expect(signalProcess(identity, "SIGKILL")).resolves.toBeUndefined();
+  } finally {
+    if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) {
+      child.kill("SIGKILL");
+      await once(child, "close");
+    }
+  }
+}, 20_000);

@@ -3,6 +3,7 @@
 #include "gguf.h"
 #include "tokenizer.h"
 
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -89,9 +90,20 @@ lore_embed_status lore_embed_open(
         }
         // In AUTO mode, silently and gracefully fall back to cpu_backend!
     }
+#elif defined(__x86_64__) || defined(_M_X64)
+    lore_embed_device req = resolve_requested_device(options->device);
+    if (req == LORE_EMBED_DEVICE_METAL) {
+        copy_err("Metal backend is unavailable on this platform", err_buf, err_buf_size);
+        return LORE_EMBED_ERR_BACKEND;
+    }
+    eng->cpu_backend = lore_embed::create_cpu_x64_backend(eng->model, options->threads, err);
+    if (!eng->cpu_backend) {
+        copy_err(err, err_buf, err_buf_size);
+        return LORE_EMBED_ERR_BACKEND;
+    }
 #else
     (void)resolve_requested_device;
-    copy_err("inference backend for this platform is tracked in Issue #331", err_buf, err_buf_size);
+    copy_err("unsupported CPU architecture for lore-embed", err_buf, err_buf_size);
     return LORE_EMBED_ERR_BACKEND;
 #endif
 
@@ -146,7 +158,11 @@ lore_embed_status lore_embed_encode_batch(
             return LORE_EMBED_ERR_TOKENIZE;
         }
         if (tokenized[i].size() > engine->max_context) {
-            copy_err("input exceeds model context length", err_buf, err_buf_size);
+            if (err_buf && err_buf_size > 0) {
+                // CONTEXT carries the actual token count and limit as canonical decimal fields.
+                std::snprintf(err_buf, err_buf_size, "%zu %u", tokenized[i].size(),
+                              static_cast<unsigned>(engine->max_context));
+            }
             return LORE_EMBED_ERR_CONTEXT;
         }
     }

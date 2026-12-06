@@ -216,7 +216,8 @@ function queryFailureDiagnostic(error: unknown): {
     return { status: 503, code: "semantic.embedding-failed" };
   if (error instanceof SemanticIndexQueryError || error instanceof SemanticIndexError)
     return { status: 500, code: "semantic.index-failed" };
-  if (error instanceof EmbeddingError) return { status: 503, code: error.code };
+  if (error instanceof EmbeddingError)
+    return { status: error.code === "embedding.input-too-long" ? 400 : 503, code: error.code };
   if (error instanceof StoreBusyError) return { status: 503, code: "store.busy" };
   if (error instanceof StoreRecoveryRequiredError)
     return { status: 503, code: "store.recovery-required" };
@@ -260,7 +261,7 @@ function queryFailure(error: unknown, semantic: boolean) {
       domainError("semantic.index-failed", "The semantic index could not answer the query."),
     );
   if (error instanceof EmbeddingError)
-    return status(503, {
+    return status(error.code === "embedding.input-too-long" ? 400 : 503, {
       error: {
         code: error.code,
         message: error.message,

@@ -40,6 +40,7 @@ lore query "token session cookie" --mode keyword
 | `semantic.index-incompatible` | Check `lore index status` and run `lore index rebuild`. |
 | `embedding.native-resource-invalid` | Reinstall the complete matching CLI archive (including `native/<target>/`). |
 | `embedding.resource-invalid` | Run `lore model status --json`, fix the reported model file, then run `lore model load`. |
+| `embedding.input-too-long` | Shorten the input and retry. The error reports the token count and runtime limit; no model reload is needed. |
 | `semantic.embedding-failed` / `embedding.*` | Check `lore model status` and follow the reported error. |
 | `backend.protocol-mismatch` | Run `lore backend stop --if-idle`; only after `state: "stopped"`, run `lore backend start` and retry. Leave busy (`deferred`) instances running. |
 | `query.unavailable` / `query.failed` | Keyword index unavailable: during semantic fusion, retry with `--mode multi-view-vector` for pure vector results (do not switch to vector mode if you explicitly want offline `--mode keyword` without starting the Backend/model; inspect `lore index status` / cache permissions instead). |

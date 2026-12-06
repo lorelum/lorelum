@@ -72,6 +72,7 @@ try {
   const readyRssMiB = await readRssMiB(fixture.process);
 
   if (process.argv[3]) await verifyReferences(client, resolve(process.argv[3]));
+  if (process.arch === "x64") await verifyX64InputCapacity(client);
   const samples = await sampleEncoding(client);
   const nativeBatch = await verifyNativeBatchIsolation(client);
   const aggregateCapacity = await verifyAggregateBatchCapacity(client);
@@ -121,6 +122,20 @@ async function sampleEncoding(client: Client) {
     documentsPerSecond: (sampleCount * 1000) / times.reduce((a, b) => a + b, 0),
     p95Ms: times[Math.ceil(sampleCount * 0.95) - 1],
   };
+}
+
+async function verifyX64InputCapacity(client: Client) {
+  // The fixed tokenizer emits one token per digit/newline here, then adds BOS and EOS.
+  const atLimit = "1\n".repeat(2_047);
+  const native = fixture.process;
+  assertUnitVector((await client.embed("document", [atLimit])).vectors[0]);
+  await assert.rejects(client.embed("document", [`${atLimit}1`]), {
+    code: "embedding.input-too-long",
+    message: "The embedding input has 4097 tokens; the runtime limit is 4096 tokens.",
+  });
+  assert.equal((await client.statusModel()).state, "ready");
+  assertUnitVector((await client.embed("query", [sampleText])).vectors[0]);
+  assert.deepEqual(fixture.process, native, "Context rejection must keep the same native process");
 }
 
 /** A request can exceed the native aggregate token budget while each sequence still fits. */

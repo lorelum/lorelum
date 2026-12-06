@@ -23,19 +23,16 @@ import {
 import { nativeBuildCacheKey, nativeBuildCacheRoot, stableSha256 } from "./cache-paths";
 import { materializeNativeBuildCache } from "./cache-store";
 import { ensurePinnedDownload } from "./download";
-import { EMPTY_SHA256, resolveEmbedSourceIdentity } from "./embed-source";
 import {
-  VerifiedNativePatch,
-  materializePatchedLlamaSource,
+  EMPTY_SHA256,
   nativeBuildWorktreeDirectory,
-  patchedLlamaSourceDirectory,
-} from "./source-tree";
+  resolveEmbedSourceIdentity,
+} from "./embed-source";
 import { win32NativeToolchain } from "./win32-toolchain";
 
 const repositoryRoot = resolve(import.meta.dir, "../..");
 const worktreeBuildRoot = nativeBuildWorktreeDirectory(repositoryRoot);
-const llamaSourceRoot = patchedLlamaSourceDirectory(repositoryRoot);
-const embedSourceRoot = join(repositoryRoot, "native", "embed");
+const sourceRoot = join(repositoryRoot, "native", "embed");
 const toolRoot = join(worktreeBuildRoot, "tools");
 
 const artifact = resolveEmbeddingNativeArtifact(process.platform, process.arch);
@@ -46,62 +43,26 @@ if (artifact === undefined) {
 }
 const buildRoot = join(worktreeBuildRoot, `build-${artifact.id}`);
 const recipe = targetRecipe(artifact);
-const isLoreEmbed = recipe.engine === "lore-embed";
-const sourceRoot = isLoreEmbed ? embedSourceRoot : llamaSourceRoot;
 const artifactExecutableName = artifact.platform === "win32" ? "lore-model.exe" : "lore-model";
-const upstreamExecutableName = isLoreEmbed
-  ? artifactExecutableName
-  : artifact.platform === "win32"
-    ? "llama-server.exe"
-    : "llama-server";
 
-const sourceIdentity = isLoreEmbed
-  ? resolveEmbedSourceIdentity(repositoryRoot, recipe.version ?? "0.1.0")
-  : {
-      tag: config.source.tag,
-      commit: config.source.commit,
-      archiveSha256: config.source.archiveSha256,
-    };
-const patchSha256 = isLoreEmbed ? EMPTY_SHA256 : config.patch.sha256;
+const sourceIdentity = resolveEmbedSourceIdentity(repositoryRoot, recipe.version);
+const patchSha256 = EMPTY_SHA256;
 
 const cmakeFlags = recipe.cmakeFlags.map((flag) =>
   flag
-    .replace("@BUILD_NUMBER@", config.source.tag.slice(1))
-    .replace("@EMBED_VERSION@", recipe.version ?? "0.1.0")
-    .replace(
-      "@BUILD_COMMIT@",
-      isLoreEmbed
-        ? `${sourceIdentity.commit.slice(0, 12)}`
-        : `${config.source.commit.slice(0, 8)}-lorelum.${config.patch.sha256.slice(0, 8)}`,
-    ),
+    .replace("@EMBED_VERSION@", recipe.version)
+    .replace("@BUILD_COMMIT@", sourceIdentity.commit.slice(0, 12)),
 );
-const licenses = [
-  ["LICENSE", "LICENSE.llama.cpp", `llama.cpp ${config.source.tag} (${config.source.commit})`],
-  ["vendor/cpp-httplib/LICENSE", "LICENSE.cpp-httplib", "cpp-httplib (vendored by llama.cpp)"],
-  ["licenses/LICENSE-jsonhpp", "LICENSE.nlohmann-json", "nlohmann/json (vendored by llama.cpp)"],
-  [
-    "vendor/hash/rotate-bits/LICENSE.md",
-    "LICENSE.rotate-bits",
-    "rotate-bits (vendored by llama.cpp)",
-  ],
-  [
-    "vendor/hash/sha256/LICENSE",
-    "LICENSE.sha256",
-    "SHA-256 implementation by Igor Pavlov (vendored by llama.cpp)",
-    "Public-domain notice",
-  ],
-  ["vendor/hash/xxhash/LICENSE", "LICENSE.xxhash", "xxHash (vendored by llama.cpp)"],
-] as const;
 
 /** Per-target inputs: flags always, a pinned CMake download only where the recipe pins one. */
 function targetRecipe(target: EmbeddingNativeArtifact): {
-  readonly engine?: string;
-  readonly version?: string;
+  readonly engine: string;
+  readonly version: string;
   readonly cmakeFlags: readonly string[];
   readonly cmake?: {
     readonly version: string;
-    readonly darwinUniversalUrl: string;
-    readonly darwinUniversalSha256: string;
+    readonly darwinUniversalUrl?: string;
+    readonly darwinUniversalSha256?: string;
     readonly win64Url?: string;
     readonly win64Bytes?: number;
     readonly win64Sha256?: string;
@@ -131,7 +92,12 @@ interface TargetToolchain {
 
 function darwinToolchain(): TargetToolchain {
   const pinned = recipe.cmake;
-  if (pinned === undefined) throw new Error("darwin-arm64 recipe must pin its CMake download");
+  if (
+    pinned === undefined ||
+    pinned.darwinUniversalUrl === undefined ||
+    pinned.darwinUniversalSha256 === undefined
+  )
+    throw new Error("darwin-arm64 recipe must pin its CMake download");
   const cmakeArchive = join(toolRoot, `cmake-${pinned.version}-macos-universal.tar.gz`);
   const cmakeExecutable = join(
     toolRoot,
@@ -146,10 +112,12 @@ function darwinToolchain(): TargetToolchain {
     metalProbe.exitCode === 0
       ? metalProbe.stdout.toString().split("\n")[0]?.trim() || "metal-aot"
       : "msl-runtime";
+  const darwinUrl = pinned.darwinUniversalUrl;
+  const darwinSha = pinned.darwinUniversalSha256;
   return {
     cmakeExecutable,
     cmakeVersion: pinned.version,
-    cmakeArchiveSha256: pinned.darwinUniversalSha256,
+    cmakeArchiveSha256: darwinSha,
     compiler: run(["xcrun", "clang++", "--version"]).split("\n")[0] ?? "unknown",
     platformFingerprint: `${run(["xcrun", "--show-sdk-version"])}|${metalIdentity}`,
     spawnEnvironment: { GIT_CEILING_DIRECTORIES: repositoryRoot },
@@ -157,9 +125,9 @@ function darwinToolchain(): TargetToolchain {
       mkdirSync(worktreeBuildRoot, { recursive: true });
       mkdirSync(toolRoot, { recursive: true });
       await ensurePinnedDownload({
-        url: pinned.darwinUniversalUrl,
+        url: darwinUrl,
         destination: cmakeArchive,
-        sha256: pinned.darwinUniversalSha256,
+        sha256: darwinSha,
       });
       if (!existsSync(cmakeExecutable)) run(["tar", "-xzf", cmakeArchive, "-C", toolRoot]);
     },
@@ -179,7 +147,7 @@ function linuxToolchain(): TargetToolchain {
     cmakeVersion: run(["cmake", "--version"]).split("\n")[0] ?? "unknown",
     cmakeArchiveSha256: "",
     compiler: run(["c++", "--version"]).split("\n")[0] ?? "unknown",
-    // glibc decides which systems the dynamically linked llama-server can start on.
+    // glibc decides which systems the dynamically linked lore-model can start on.
     platformFingerprint: run(["ldd", "--version"]).split("\n")[0] ?? "unknown",
     spawnEnvironment: { GIT_CEILING_DIRECTORIES: repositoryRoot },
     async prepare() {
@@ -200,21 +168,12 @@ function linuxToolchain(): TargetToolchain {
             name !== "linux-vdso.so.1" &&
             name !== "linux-gate.so.1",
         );
-      // The recipe always links the C++ runtime dynamically; an empty set means the
-      // ldd output format changed, not that the binary has no dependencies.
       if (sonames.length === 0 && !output.includes("not a dynamic executable"))
         throw new Error(`could not parse ldd output for ${executable}`);
       return sonames;
     },
   };
 }
-
-const toolchain =
-  artifact.platform === "darwin"
-    ? darwinToolchain()
-    : artifact.platform === "win32"
-      ? win32Toolchain()
-      : linuxToolchain();
 
 function win32Toolchain(): TargetToolchain {
   const pinned = recipe.cmake;
@@ -225,7 +184,6 @@ function win32Toolchain(): TargetToolchain {
     cmakeExecutable: windows.cmakeExecutable,
     cmakeVersion: windows.cmakeIdentity,
     cmakeArchiveSha256: pinned.win64Sha256,
-    // Identities derive from the pinned archive digests so a cache hit needs no toolchain run.
     compiler: windows.compilerIdentity,
     platformFingerprint: windows.windowsVersion,
     spawnEnvironment: {
@@ -236,6 +194,13 @@ function win32Toolchain(): TargetToolchain {
     dynamicDependencies: (executable) => windows.dynamicDependencies(executable),
   };
 }
+
+const toolchain =
+  artifact.platform === "darwin"
+    ? darwinToolchain()
+    : artifact.platform === "win32"
+      ? win32Toolchain()
+      : linuxToolchain();
 
 function sha256File(path: string): string {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -273,64 +238,32 @@ function buildNativeArtifact(outputRoot: string): NativeArtifactManifest {
     ...toolchain.spawnEnvironment,
   });
   run(
-    [
-      toolchain.cmakeExecutable,
-      "--build",
-      buildRoot,
-      "--target",
-      isLoreEmbed ? "lore-model" : "llama-server",
-      "--parallel",
-      "4",
-    ],
+    [toolchain.cmakeExecutable, "--build", buildRoot, "--target", "lore-model", "--parallel", "4"],
     repositoryRoot,
     toolchain.spawnEnvironment,
   );
 
-  const builtExecutable = isLoreEmbed
-    ? join(buildRoot, artifactExecutableName)
-    : join(buildRoot, "bin", upstreamExecutableName);
+  const builtExecutable = join(buildRoot, artifactExecutableName);
   if (!existsSync(builtExecutable)) throw new Error(`build completed without ${builtExecutable}`);
 
   rmSync(outputRoot, { recursive: true, force: true });
   mkdirSync(outputRoot, { recursive: true });
   copyArtifact(builtExecutable, join(outputRoot, artifactExecutableName));
 
-  let licenseFiles: string[];
-  if (isLoreEmbed) {
-    writeFileSync(
-      join(outputRoot, "THIRD_PARTY_NOTICES.txt"),
-      [
-        "Lorelum embedding native runtime (lore-embed)",
-        "",
-        "First-party Apache-2.0 implementation linking only operating system libraries.",
-        "",
-      ].join("\n"),
-    );
-    licenseFiles = ["THIRD_PARTY_NOTICES.txt"];
-  } else {
-    for (const [source, file] of licenses)
-      copyFileSync(join(sourceRoot, source), join(outputRoot, file));
-    writeFileSync(
-      join(outputRoot, "THIRD_PARTY_NOTICES.txt"),
-      [
-        "Lorelum embedding native runtime third-party notices",
-        "",
-        ...licenses.flatMap(([, file, attribution, label = "License text"]) => [
-          attribution,
-          `${label}: ${file}`,
-          "",
-        ]),
-        "SHA-1 implementation by Steve Reid (vendored by llama.cpp)",
-        "Declared 100% Public Domain in the source header.",
-        "",
-      ].join("\n"),
-    );
-    licenseFiles = [...licenses.map(([, file]) => file), "THIRD_PARTY_NOTICES.txt"];
-  }
+  writeFileSync(
+    join(outputRoot, "THIRD_PARTY_NOTICES.txt"),
+    [
+      "Lorelum embedding native runtime (lore-embed)",
+      "",
+      "First-party Apache-2.0 implementation linking only operating system libraries.",
+      "",
+    ].join("\n"),
+  );
+  const licenseFiles = ["THIRD_PARTY_NOTICES.txt"];
 
   const recipeIdentity = stableSha256({
     schemaVersion: config.schemaVersion,
-    source: isLoreEmbed ? sourceIdentity : config.source,
+    source: sourceIdentity,
     patchSha256,
     cmakeFlags,
     model: config.model,
@@ -363,11 +296,9 @@ function buildNativeArtifact(outputRoot: string): NativeArtifactManifest {
   return manifest;
 }
 
-const verifiedPatch = isLoreEmbed ? undefined : VerifiedNativePatch.read(repositoryRoot);
-
 const recipeIdentity = stableSha256({
   schemaVersion: config.schemaVersion,
-  source: isLoreEmbed ? sourceIdentity : config.source,
+  source: sourceIdentity,
   patchSha256,
   cmakeFlags,
   model: config.model,
@@ -388,7 +319,6 @@ const manifest = await materializeNativeBuildCache({
   validate: (candidate) => assertSourceNativeArtifactMatch(artifact.manifest, candidate),
   async build(outputDirectory) {
     await toolchain.prepare();
-    if (verifiedPatch !== undefined) await materializePatchedLlamaSource(verifiedPatch);
     buildNativeArtifact(outputDirectory);
   },
   report: (message) => console.log(message),

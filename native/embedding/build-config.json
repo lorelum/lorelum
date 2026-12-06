@@ -1,17 +1,5 @@
 {
   "schemaVersion": 1,
-  "source": {
-    "project": "ggml-org/llama.cpp",
-    "tag": "b10901",
-    "commit": "28ff0958291ce3465fabd7bd679d4b0edd742bd9",
-    "archiveUrl": "https://github.com/ggml-org/llama.cpp/archive/28ff0958291ce3465fabd7bd679d4b0edd742bd9.tar.gz",
-    "archiveBytes": 37374036,
-    "archiveSha256": "b4220cefe053c18fb2d5c27a859c0aaab3106a5644bcbbbb2bdd67699dfe4b79"
-  },
-  "patch": {
-    "path": "patches/0001-lorelum-runtime.patch",
-    "sha256": "8dd0697d5eb557a510b4a7d42e2e816e79b1b2bbce66f03ac58e142ac49aa8b3"
-  },
   "model": {
     "fileName": "granite-q4_0.gguf",
     "bytes": 66345216,
@@ -35,36 +23,17 @@
       ]
     },
     "linux-x64": {
+      "engine": "lore-embed",
+      "version": "0.1.0",
       "cmakeFlags": [
         "-DCMAKE_BUILD_TYPE=Release",
-        "-DLLAMA_BUILD_NUMBER=@BUILD_NUMBER@",
-        "-DLLAMA_BUILD_COMMIT=@BUILD_COMMIT@",
-        "-DBUILD_SHARED_LIBS=OFF",
-        "-DLLAMA_BUILD_TESTS=OFF",
-        "-DLLAMA_BUILD_EXAMPLES=OFF",
-        "-DLLAMA_BUILD_TOOLS=ON",
-        "-DLLAMA_BUILD_SERVER=ON",
-        "-DLLAMA_BUILD_APP=OFF",
-        "-DLLAMA_BUILD_UI=OFF",
-        "-DLLAMA_USE_PREBUILT_UI=OFF",
-        "-DLLAMA_OPENSSL=OFF",
-        "-DLLAMA_SUBPROCESS=OFF",
-        "-DGGML_METAL=OFF",
-        "-DGGML_CUDA=OFF",
-        "-DGGML_VULKAN=OFF",
-        "-DGGML_OPENCL=OFF",
-        "-DGGML_RPC=OFF",
-        "-DGGML_NATIVE=OFF",
-        "-DGGML_SSE42=ON",
-        "-DGGML_AVX=ON",
-        "-DGGML_AVX2=ON",
-        "-DGGML_BMI2=ON",
-        "-DGGML_FMA=ON",
-        "-DGGML_F16C=ON",
-        "-DGGML_OPENMP=OFF"
+        "-DLORE_EMBED_VERSION=@EMBED_VERSION@",
+        "-DLORE_EMBED_BUILD_COMMIT=@BUILD_COMMIT@"
       ]
     },
     "win32-x64": {
+      "engine": "lore-embed",
+      "version": "0.1.0",
       "cmake": {
         "version": "3.31.6",
         "win64Url": "https://github.com/Kitware/CMake/releases/download/v3.31.6/cmake-3.31.6-windows-x86_64.zip",
@@ -82,36 +51,11 @@
         "-G",
         "MinGW Makefiles",
         "-DCMAKE_BUILD_TYPE=Release",
-        "-DCMAKE_C_COMPILER=gcc",
         "-DCMAKE_CXX_COMPILER=g++",
-        "-DCMAKE_C_FLAGS=-D_WIN32_WINNT=0x0A00",
         "-DCMAKE_CXX_FLAGS=-D_WIN32_WINNT=0x0A00",
-        "-DCMAKE_EXE_LINKER_FLAGS=-static",
-        "-DLLAMA_BUILD_NUMBER=@BUILD_NUMBER@",
-        "-DLLAMA_BUILD_COMMIT=@BUILD_COMMIT@",
-        "-DBUILD_SHARED_LIBS=OFF",
-        "-DLLAMA_BUILD_TESTS=OFF",
-        "-DLLAMA_BUILD_EXAMPLES=OFF",
-        "-DLLAMA_BUILD_TOOLS=ON",
-        "-DLLAMA_BUILD_SERVER=ON",
-        "-DLLAMA_BUILD_APP=OFF",
-        "-DLLAMA_BUILD_UI=OFF",
-        "-DLLAMA_USE_PREBUILT_UI=OFF",
-        "-DLLAMA_OPENSSL=OFF",
-        "-DLLAMA_SUBPROCESS=OFF",
-        "-DGGML_METAL=OFF",
-        "-DGGML_CUDA=OFF",
-        "-DGGML_VULKAN=OFF",
-        "-DGGML_OPENCL=OFF",
-        "-DGGML_RPC=OFF",
-        "-DGGML_NATIVE=OFF",
-        "-DGGML_SSE42=ON",
-        "-DGGML_AVX=ON",
-        "-DGGML_AVX2=ON",
-        "-DGGML_BMI2=ON",
-        "-DGGML_FMA=ON",
-        "-DGGML_F16C=ON",
-        "-DGGML_OPENMP=OFF"
+        "-DCMAKE_EXE_LINKER_FLAGS=-static -Wl,--no-insert-timestamp",
+        "-DLORE_EMBED_VERSION=@EMBED_VERSION@",
+        "-DLORE_EMBED_BUILD_COMMIT=@BUILD_COMMIT@"
       ]
     }
   }

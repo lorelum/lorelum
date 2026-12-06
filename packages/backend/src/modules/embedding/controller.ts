@@ -15,7 +15,7 @@ import {
   modelPreparationSchema,
   modelPreparationParamsSchema,
 } from "./dto";
-import { EmbeddingError } from "./errors";
+import { EmbeddingError, isEmbeddingInputError } from "./errors";
 import type { EmbeddingService } from "./service";
 
 const modelResponses = {
@@ -93,7 +93,7 @@ async function invoke<T>(operation: () => Promise<T>) {
   } catch (error) {
     if (!(error instanceof EmbeddingError)) throw error;
     const code = error.code;
-    const httpStatus = code === "embedding.input-invalid" ? 400 : 503;
+    const httpStatus = isEmbeddingInputError(code) ? 400 : 503;
     return status(httpStatus, {
       error: {
         code,

@@ -59,6 +59,17 @@ export function platformEnvironment(environment: Environment = process.env): Nod
   if (embedDevice === "auto" || embedDevice === "metal" || embedDevice === "cpu") {
     selected.LORE_EMBED_DEVICE = embedDevice;
   }
+  const embedCpuLevel = environment.LORE_EMBED_CPU_LEVEL;
+  if (
+    embedCpuLevel === "scalar" ||
+    embedCpuLevel === "sse42" ||
+    embedCpuLevel === "avx2" ||
+    embedCpuLevel === "avx2_vnni" ||
+    embedCpuLevel === "avx512" ||
+    embedCpuLevel === "avx512_vnni"
+  ) {
+    selected.LORE_EMBED_CPU_LEVEL = embedCpuLevel;
+  }
   return selected;
 }
 

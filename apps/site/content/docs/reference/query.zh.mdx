@@ -40,6 +40,7 @@ lore query "token session cookie" --mode keyword
 | `semantic.index-incompatible` | 查看 `lore index status`，必要时运行 `lore index rebuild`。 |
 | `embedding.native-resource-invalid` | 重新安装完整的匹配 CLI 包（含 `native/<target>/`）。 |
 | `embedding.resource-invalid` | 运行 `lore model status --json` 定位模型文件问题，修正后执行 `lore model load`。 |
+| `embedding.input-too-long` | 缩短输入后重试。错误会报告 token 数与运行时上限，无需重新加载模型。 |
 | `semantic.embedding-failed` / `embedding.*` | 运行 `lore model status` 并按提示处理。 |
 | `backend.protocol-mismatch` | 运行 `lore backend stop --if-idle`；仅在 `state: "stopped"` 后执行 `lore backend start` 并重试。返回 `deferred` 时保留运行中实例。 |
 | `query.unavailable` / `query.failed` | 关键词索引不可用：语义融合查询失败时可临时改用 `--mode multi-view-vector` 走纯向量检索（若是刻意离线执行 `--mode keyword`，不要切向量模式以免启动 Backend/模型，应改查缓存或权限）。 |

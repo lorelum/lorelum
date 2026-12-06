@@ -26,15 +26,20 @@ public:
 };
 
 /* Platform backend factories */
+#if defined(__APPLE__)
 std::unique_ptr<Backend> create_cpu_accelerate_backend(
     const GgufModel & model,
     int32_t           threads,
     std::string &     err);
 
-#if defined(__APPLE__)
 std::unique_ptr<Backend> create_metal_backend(
     const GgufModel & model,
     Backend *         cpu_fast_query_fallback,
+    std::string &     err);
+#elif defined(__x86_64__) || defined(_M_X64)
+std::unique_ptr<Backend> create_cpu_x64_backend(
+    const GgufModel & model,
+    int32_t           threads,
     std::string &     err);
 #endif
 
