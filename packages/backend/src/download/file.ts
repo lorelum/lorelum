@@ -1,9 +1,5 @@
-/* eslint-disable no-await-in-loop -- Retries resume only after the previous pipeline has closed. */
-import got, { type Response } from "got";
-import { createWriteStream, statSync } from "node:fs";
-import { stat } from "node:fs/promises";
-import { Transform } from "node:stream";
-import { pipeline } from "node:stream/promises";
+/* eslint-disable no-await-in-loop -- Retries and redirects execute sequentially. */
+import { open, stat } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 export interface DownloadProgress {
@@ -39,6 +35,8 @@ export interface DownloadTestingOptions {
   readonly progressIntervalMs?: number;
 }
 
+const MAX_REDIRECTS = 10;
+const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const TRANSIENT_CODES = new Set([
   "ETIMEDOUT",
   "ECONNRESET",
@@ -48,6 +46,9 @@ const TRANSIENT_CODES = new Set([
   "ENETUNREACH",
   "EHOSTUNREACH",
   "ERR_STREAM_PREMATURE_CLOSE",
+  "ConnectionRefused",
+  "FailedToOpenSocket",
+  "ConnectionClosed",
 ]);
 
 export async function downloadFile(
@@ -80,91 +81,143 @@ export async function downloadFile(
   }
 }
 
+async function fetchFollowingValidatedRedirects(
+  initialUrl: string,
+  offset: number,
+  signal: AbortSignal,
+  connectTimeoutMs: number,
+  testing: DownloadTestingOptions,
+): Promise<Response> {
+  let currentUrl = initialUrl;
+  const headers: Record<string, string> = {
+    "accept-encoding": "identity",
+    ...(offset > 0 ? { range: `bytes=${offset}-` } : {}),
+  };
+  for (let hops = 0; hops <= MAX_REDIRECTS; hops++) {
+    const connectAbort = connectTimeoutMs > 0 ? new AbortController() : undefined;
+    const timer =
+      connectAbort === undefined
+        ? undefined
+        : setTimeout(() => connectAbort.abort(new DownloadError("network")), connectTimeoutMs);
+    const requestSignal =
+      connectAbort === undefined ? signal : AbortSignal.any([signal, connectAbort.signal]);
+    let response: Response;
+    try {
+      response = await fetch(currentUrl, {
+        method: "GET",
+        headers,
+        redirect: "manual",
+        decompress: false,
+        signal: requestSignal,
+      } as RequestInit);
+    } catch (error) {
+      if (connectAbort?.signal.aborted && !signal.aborted) {
+        throw new DownloadError("network", { cause: error });
+      }
+      throw error;
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+    }
+    if (!REDIRECT_STATUSES.has(response.status)) return response;
+    await response.body?.cancel().catch(() => undefined);
+    const location = response.headers.get("location");
+    if (!location) throw new DownloadError(`http-${response.status}`);
+    if (hops === MAX_REDIRECTS) throw new DownloadError("transfer");
+    const nextUrl = new URL(location, currentUrl).href;
+    validateUrl(nextUrl, testing);
+    currentUrl = nextUrl;
+  }
+  throw new DownloadError("transfer");
+}
+
 async function transfer(
   options: DownloadOptions,
   offset: number,
   attempt: number,
   testing: DownloadTestingOptions,
 ): Promise<void> {
+  const stallMs = options.stallTimeoutSeconds * 1000;
+  const transferAbort = new AbortController();
+  const combinedSignal = AbortSignal.any([options.signal, transferAbort.signal]);
   let failure: DownloadError | undefined;
-  const connectionMs = options.connectTimeoutSeconds * 1000;
-  const request = got.stream(options.url, {
-    signal: options.signal,
-    // Stream retries must use bytes actually flushed to disk, not bytes received by got.
-    retry: { limit: 0 },
-    throwHttpErrors: false,
-    decompress: false,
-    headers: { "accept-encoding": "identity", ...(offset ? { range: `bytes=${offset}-` } : {}) },
-    timeout: {
-      lookup: connectionMs,
-      connect: connectionMs,
-      secureConnect: connectionMs,
-    },
-    hooks: { beforeRedirect: [(redirect) => validateUrl(redirect.url, testing)] },
-  });
-  // Bun's socket timeout may surface as ECONNRESET; own the no-byte-growth deadline.
-  const stalled = () => {
-    failure = new DownloadError("stalled");
-    request.destroy(failure);
-  };
-  let stallTimer = setTimeout(stalled, options.stallTimeoutSeconds * 1000);
-  request.on("response", (response) => {
-    try {
-      validateResponse(response, offset, options.bytes);
-    } catch (error) {
-      failure =
-        error instanceof DownloadError ? error : new DownloadError("network", { cause: error });
-      request.destroy(failure);
+  let lastProgressAt = Date.now();
+  let writtenBytes = offset;
+
+  const stallCheckMs = Math.min(250, Math.max(25, Math.floor(stallMs / 4)));
+  const watchdog = setInterval(() => {
+    if (Date.now() - lastProgressAt >= stallMs) {
+      failure = new DownloadError("stalled");
+      transferAbort.abort(failure);
+      void reader?.cancel(failure).catch(() => undefined);
     }
-  });
-  let received = offset;
-  const limit = new Transform({
-    transform(chunk: Buffer, _encoding, callback) {
-      clearTimeout(stallTimer);
-      stallTimer = setTimeout(stalled, options.stallTimeoutSeconds * 1000);
-      received += chunk.length;
-      if (received > options.bytes) {
-        failure = new DownloadError("too-large");
-        callback(failure);
-      } else callback(null, chunk);
-    },
-  });
-  const progress = setInterval(() => {
-    try {
-      const downloadedBytes =
-        statSync(options.destination, { throwIfNoEntry: false })?.size ?? offset;
-      options.onProgress({ downloadedBytes, totalBytes: options.bytes, attempt });
-    } catch (error) {
-      failure = new DownloadError("filesystem", { cause: error });
-      request.destroy(failure);
-    }
+  }, stallCheckMs);
+
+  const progressInterval = setInterval(() => {
+    options.onProgress({ downloadedBytes: writtenBytes, totalBytes: options.bytes, attempt });
   }, testing.progressIntervalMs ?? 250);
+
+  let response: Response | undefined;
+  let reader: ReturnType<ReadableStream<Uint8Array>["getReader"]> | undefined;
+  let file: Awaited<ReturnType<typeof open>> | undefined;
   try {
-    // Append never truncates retained bytes, including on rejected HTTP/Range responses.
-    await pipeline(
-      request,
-      limit,
-      createWriteStream(options.destination, { flags: "a", mode: 0o600 }),
+    const connectMs = options.connectTimeoutSeconds * 1000;
+    response = await fetchFollowingValidatedRedirects(
+      options.url,
+      offset,
+      combinedSignal,
+      connectMs < stallMs ? connectMs : 0,
+      testing,
     );
+    validateResponse(response, offset, options.bytes);
+    if (!response.body) return;
+    const activeReader = response.body.getReader();
+    reader = activeReader;
+    // Append never truncates retained bytes, including on rejected HTTP/Range responses.
+    file = await open(options.destination, "a", 0o600);
+    while (true) {
+      if (options.signal.aborted) throw new DownloadError("cancelled");
+      if (failure !== undefined) throw failure;
+      const { done, value } = await activeReader.read();
+      if (done) break;
+      if (value.byteLength === 0) continue;
+      if (options.signal.aborted) throw new DownloadError("cancelled");
+      if (writtenBytes + value.byteLength > options.bytes) {
+        failure = new DownloadError("too-large");
+        transferAbort.abort(failure);
+        throw failure;
+      }
+      await file.writeFile(value);
+      writtenBytes += value.byteLength;
+      lastProgressAt = Date.now();
+    }
   } catch (error) {
     throw failure ?? error;
   } finally {
-    clearInterval(progress);
-    clearTimeout(stallTimer);
+    clearInterval(watchdog);
+    clearInterval(progressInterval);
+    if (reader !== undefined) {
+      await reader.cancel().catch(() => undefined);
+      reader.releaseLock();
+    } else if (response?.body) {
+      await response.body.cancel().catch(() => undefined);
+    }
+    if (file !== undefined) {
+      await file.close().catch(() => undefined);
+    }
   }
 }
 
 function validateResponse(response: Response, offset: number, bytes: number): void {
-  const status = response.statusCode;
+  const status = response.status;
   if (offset > 0 && (status === 200 || status === 416))
     throw new DownloadError("range-unsupported");
   if (status !== 200 && status !== 206) throw new DownloadError(`http-${status}`);
-  if (response.headers["content-encoding"] && response.headers["content-encoding"] !== "identity")
-    throw new DownloadError("range-unsupported");
-  const length = response.headers["content-length"];
-  if (length !== undefined && Number(length) > bytes - offset) throw new DownloadError("too-large");
+  const encoding = response.headers.get("content-encoding");
+  if (encoding && encoding !== "identity") throw new DownloadError("range-unsupported");
+  const length = response.headers.get("content-length");
+  if (length !== null && Number(length) > bytes - offset) throw new DownloadError("too-large");
   if (offset > 0 || status === 206) {
-    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String(response.headers["content-range"]));
+    const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(String(response.headers.get("content-range")));
     if (
       !range ||
       Number(range[1]) !== offset ||
@@ -196,6 +249,7 @@ function classifyFailure(error: unknown, signal: AbortSignal): DownloadError {
   if (error instanceof Error && "code" in error && typeof error.code === "string") {
     if (TRANSIENT_CODES.has(error.code)) return new DownloadError("network", { cause: error });
   }
+  if (error instanceof TypeError) return new DownloadError("network", { cause: error });
   return new DownloadError("transfer", { cause: error });
 }
 

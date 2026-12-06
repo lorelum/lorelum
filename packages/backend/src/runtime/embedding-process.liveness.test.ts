@@ -61,7 +61,7 @@ function deps(): EmbeddingProcessDeps {
 test("daemon-owned spawn launches lore-model in --stdio mode and enforces startup deadline", async () => {
   capturedSpawns.length = 0;
   onFakeChild = () => {};
-  const runtime = createEmbeddingProcess(prepared, undefined, deps());
+  const runtime = createEmbeddingProcess(prepared, deps());
   try {
     await expect(
       runtime.start(new AbortController().signal, Date.now() + 250),
@@ -88,7 +88,7 @@ test("a native runtime that exits before OP_READY fails cleanly with embedding.f
     child.stdout.end();
     queueMicrotask(() => child.emit("close", 1, null));
   };
-  const runtime = createEmbeddingProcess(prepared, undefined, deps());
+  const runtime = createEmbeddingProcess(prepared, deps());
   await expect(
     runtime.start(new AbortController().signal, Date.now() + 5_000),
   ).rejects.toMatchObject({ code: "embedding.failed" });
@@ -101,11 +101,10 @@ test("a successful readiness handshake allows encoding until its owned process i
   onFakeChild = () => {};
   const vector = [1, ...Array<number>(383).fill(0)];
   let disposed = false;
-  const runtime = createEmbeddingProcess(prepared, undefined, {
+  const runtime = createEmbeddingProcess(prepared, {
     ...deps(),
     createPipeClient: () => ({
       waitReady: async () => ({ device: "cpu", dimensions: 384, maxContext: 32768 }),
-      encode: async () => vector,
       encodeBatch: async (_kind, inputs) => inputs.map(() => vector),
       dispose: () => {
         disposed = true;
@@ -133,13 +132,12 @@ test("a successful readiness handshake allows encoding until its owned process i
 test("propagates pipe client readiness error cleanly", async () => {
   capturedSpawns.length = 0;
   onFakeChild = () => {};
-  const runtime = createEmbeddingProcess(prepared, undefined, {
+  const runtime = createEmbeddingProcess(prepared, {
     ...deps(),
     createPipeClient: () => ({
       waitReady: async () => {
         throw new EmbeddingError("embedding.failed");
       },
-      encode: async () => [],
       encodeBatch: async () => [],
       dispose: () => {},
     }),

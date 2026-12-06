@@ -131,7 +131,7 @@ test.each([
     });
 
     await expect(
-      client.encode("private input", new AbortController().signal),
+      client.encodeBatch("document", ["private input"], new AbortController().signal),
     ).rejects.toMatchObject({
       code: "embedding.failed",
       message: "The embedding runtime failed; explicitly load it again after cleanup.",

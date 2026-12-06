@@ -1,38 +1,32 @@
-import { BACKEND_ROUTES } from "../../protocol/constants";
-import {
-  BackendError,
-  BackendRemoteError,
-  backendErrorBody,
-  errorSchema,
-} from "../../protocol/errors";
-import { resolveRequestedRetrievalMethod } from "../../protocol/retrieval-method";
-import { Elysia, status } from "elysia";
-import { randomUUID } from "node:crypto";
-import {
-  requireJson,
-  reject,
-  requestDiagnosticLevel,
-  requestTraceId,
-} from "../../plugins/local-auth";
-import { noopEmitter, withDiagnosticLevel, type LogEmitter, type TraceId } from "@lorelum/log";
-import { EmbeddingError, isEmbeddingInputError } from "../embedding/errors";
 import {
   StoreBusyError,
   StoreRecoveryRequiredError,
   defaultQueryArtifactCacheRoot,
 } from "@lorelum/engine";
+import { noopEmitter, withDiagnosticLevel, type LogEmitter, type TraceId } from "@lorelum/log";
+import { Elysia, status } from "elysia";
+import { randomUUID } from "node:crypto";
+import {
+  reject,
+  requestDiagnosticLevel,
+  requestTraceId,
+  requireJson,
+} from "../../plugins/local-auth";
+import { BACKEND_ROUTES } from "../../protocol/constants";
+import { BackendError, BackendRemoteError, backendErrorBody } from "../../protocol/errors";
+import { resolveRequestedRetrievalMethod } from "../../protocol/retrieval-method";
+import { EmbeddingError, isEmbeddingInputError, type ResourceFailure } from "../embedding/errors";
+import {
+  resolveSemanticTargetRequest,
+  type ContentAddressedSemanticRuntimePort,
+  type ContentAddressedTargetRequest,
+} from "../query/content-addressed-semantic-runtime";
 import {
   indexMutationSchema,
   indexOperationParamsSchema,
-  indexOperationSchema,
   indexStatusQuerySchema,
-  indexStatusSchema,
   type IndexOperation,
 } from "./model";
-import type {
-  ContentAddressedSemanticRuntimePort,
-  ContentAddressedTargetRequest,
-} from "../query/content-addressed-semantic-runtime";
 
 /** HTTP/authentication adapter for a Backend-hosted Engine semantic index service. */
 export function indexController(
@@ -52,8 +46,7 @@ export function indexController(
           return await runtime.indexStatus({ rootPath: query.storageRoot }, targetForStatus(query));
         } catch (error) {
           const traceId = requestTraceId(request);
-          const failureStatus =
-            error instanceof BackendRemoteError && error.code === "usage.invalid" ? 400 : 503;
+          const failure = classifyIndexFailure(error);
           withDiagnosticLevel(diagnostics, requestDiagnosticLevel(request)).emit({
             time: new Date().toISOString(),
             level: "error",
@@ -62,33 +55,24 @@ export function indexController(
             ...(traceId === undefined ? {} : { traceId }),
             route: "index",
             method: "GET",
-            status: failureStatus,
-            code: publicErrorCode(error),
+            status: failure.status,
+            code: failure.code,
             error,
           });
-          return indexFailure(error);
+          return status(failure.status, failure.body);
         }
       },
-      {
-        query: indexStatusQuerySchema,
-        response: { 200: indexStatusSchema, 400: errorSchema, 503: errorSchema },
-      },
+      { query: indexStatusQuerySchema },
     )
     .post(
       BACKEND_ROUTES.indexBuild,
       ({ body, request }) => handleIndexMutation(runtime, "build", diagnostics, body, request),
-      {
-        body: indexMutationSchema,
-        response: { 202: indexOperationSchema, 400: errorSchema, 503: errorSchema },
-      },
+      { body: indexMutationSchema },
     )
     .post(
       BACKEND_ROUTES.indexRebuild,
       ({ body, request }) => handleIndexMutation(runtime, "rebuild", diagnostics, body, request),
-      {
-        body: indexMutationSchema,
-        response: { 202: indexOperationSchema, 400: errorSchema, 503: errorSchema },
-      },
+      { body: indexMutationSchema },
     )
     .get(
       BACKEND_ROUTES.indexOperation,
@@ -98,15 +82,12 @@ export function indexController(
           ? status(410, backendErrorBody("backend.operation-expired"))
           : operation;
       },
-      {
-        params: indexOperationParamsSchema,
-        response: { 200: indexOperationSchema, 400: errorSchema, 410: errorSchema },
-      },
+      { params: indexOperationParamsSchema },
     );
 }
 
 type IndexMutationMethod = "build" | "rebuild";
-type IndexMutationBody = Parameters<typeof targetForMutation>[0] & {
+type IndexMutationBody = Parameters<typeof resolveSemanticTargetRequest>[0] & {
   readonly storageRoot: string;
 };
 
@@ -145,7 +126,7 @@ async function handleIndexMutation(
   try {
     const operation = await runtime[mutation](
       { rootPath: body.storageRoot },
-      targetForMutation(body),
+      resolveSemanticTargetRequest(body),
       { traceId, requestId, diagnosticLevel },
     );
     if (traceId !== undefined) {
@@ -153,8 +134,7 @@ async function handleIndexMutation(
     }
     return status(202, operation);
   } catch (error) {
-    const failureStatus =
-      error instanceof BackendRemoteError && error.code === "usage.invalid" ? 400 : 503;
+    const failure = classifyIndexFailure(error);
     requestDiagnostics.emit({
       time: new Date().toISOString(),
       level: "error",
@@ -164,12 +144,12 @@ async function handleIndexMutation(
       requestId,
       route: "index",
       method: "POST",
-      status: failureStatus,
+      status: failure.status,
       durationMs: Date.now() - startedAt,
-      code: publicErrorCode(error),
+      code: failure.code,
       error,
     });
-    return indexFailure(error);
+    return status(failure.status, failure.body);
   }
 }
 
@@ -208,15 +188,6 @@ function recordIndexMutationAccepted(
   });
 }
 
-function publicErrorCode(error: unknown): string {
-  if (error instanceof BackendRemoteError) return error.code;
-  if (error instanceof EmbeddingError) return error.code;
-  if (error instanceof BackendError) return error.code;
-  if (error instanceof StoreBusyError) return "store.busy";
-  if (error instanceof StoreRecoveryRequiredError) return "store.recovery-required";
-  return "backend.failed";
-}
-
 function targetForStatus(input: {
   readonly retrievalMethod?: unknown;
   readonly cacheRoot?: string | undefined;
@@ -226,7 +197,7 @@ function targetForStatus(input: {
   const retrievalMethod = resolveRequestedRetrievalMethod(input.retrievalMethod);
   const cacheRoot = input.cacheRoot ?? defaultQueryArtifactCacheRoot();
   if (input.projectRoot !== undefined || input.projectStartDirectory !== undefined) {
-    return Object.freeze({
+    return {
       kind: "project",
       retrievalMethod,
       cacheRoot,
@@ -234,68 +205,63 @@ function targetForStatus(input: {
       ...(input.projectStartDirectory === undefined
         ? {}
         : { startDirectory: input.projectStartDirectory }),
-    });
+    };
   }
-  return Object.freeze({ kind: "store", cacheRoot, retrievalMethod });
+  return { kind: "store", cacheRoot, retrievalMethod };
 }
 
-function targetForMutation(input: {
-  readonly retrievalMethod?: unknown;
-  readonly projectContext?:
-    | {
-        readonly cacheRoot: string;
-        readonly projectRoot?: string | undefined;
-        readonly startDirectory?: string | undefined;
-      }
-    | undefined;
-  readonly cacheRoot?: string | undefined;
-}): ContentAddressedTargetRequest {
-  const retrievalMethod = resolveRequestedRetrievalMethod(input.retrievalMethod);
-  if (input.projectContext !== undefined) {
-    return Object.freeze({
-      kind: "project",
-      retrievalMethod,
-      cacheRoot: input.projectContext.cacheRoot,
-      ...(input.projectContext.projectRoot === undefined
-        ? {}
-        : { projectRoot: input.projectContext.projectRoot }),
-      ...(input.projectContext.startDirectory === undefined
-        ? {}
-        : { startDirectory: input.projectContext.startDirectory }),
-    });
-  }
-  return Object.freeze({
-    kind: "store",
-    retrievalMethod,
-    cacheRoot: input.cacheRoot ?? defaultQueryArtifactCacheRoot(),
-  });
+interface ClassifiedIndexFailure {
+  readonly status: number;
+  readonly code: string;
+  readonly body: {
+    readonly error: {
+      readonly code: string;
+      readonly message: string;
+      readonly resource?: ResourceFailure | undefined;
+    };
+  };
 }
 
-function indexFailure(error: unknown) {
-  if (error instanceof BackendRemoteError && error.code === "usage.invalid")
-    return status(400, domainError(error.code, "The command invocation is invalid."));
+function classifyIndexFailure(error: unknown): ClassifiedIndexFailure {
+  if (error instanceof BackendRemoteError && error.code === "usage.invalid") {
+    return {
+      status: 400,
+      code: error.code,
+      body: { error: { code: error.code, message: "The command invocation is invalid." } },
+    };
+  }
   if (error instanceof EmbeddingError) {
-    return status(isEmbeddingInputError(error.code) ? 400 : 503, {
-      error: {
-        code: error.code,
-        message: error.message,
-        ...(error.resource === undefined ? {} : { resource: error.resource }),
+    return {
+      status: isEmbeddingInputError(error.code) ? 400 : 503,
+      code: error.code,
+      body: {
+        error: {
+          code: error.code,
+          message: error.message,
+          ...(error.resource === undefined ? {} : { resource: error.resource }),
+        },
       },
-    });
+    };
   }
-  if (error instanceof StoreBusyError)
-    return status(503, domainError("store.busy", "The local Pack store is busy."));
-  if (error instanceof StoreRecoveryRequiredError)
-    return status(
-      503,
-      domainError("store.recovery-required", "The local Pack store requires recovery."),
-    );
-  return status(
-    503,
-    backendErrorBody(error instanceof BackendError ? error.code : "backend.failed"),
-  );
-}
-
-function domainError(code: string, message: string) {
-  return { error: { code, message } };
+  if (error instanceof StoreBusyError) {
+    return {
+      status: 503,
+      code: "store.busy",
+      body: { error: { code: "store.busy", message: "The local Pack store is busy." } },
+    };
+  }
+  if (error instanceof StoreRecoveryRequiredError) {
+    return {
+      status: 503,
+      code: "store.recovery-required",
+      body: {
+        error: {
+          code: "store.recovery-required",
+          message: "The local Pack store requires recovery.",
+        },
+      },
+    };
+  }
+  const code = error instanceof BackendError ? error.code : "backend.failed";
+  return { status: 503, code, body: backendErrorBody(code) };
 }

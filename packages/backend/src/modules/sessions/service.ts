@@ -37,7 +37,7 @@ export function defaultSessionsDirectory(homeDirectory = homedir()): string {
 }
 
 function windowKey(event: Pick<ShellToolEvent, "hostKey" | "sessionId" | "toolUseId">): string {
-  return JSON.stringify([event.hostKey, event.sessionId, event.toolUseId]);
+  return `${event.hostKey}\0${event.sessionId}\0${event.toolUseId}`;
 }
 
 function isWithin(parent: string, child: string): boolean {
@@ -61,7 +61,7 @@ export function createSessionService(options: CreateSessionServiceOptions = {}):
     }
   }
 
-  const service: SessionService = {
+  return {
     sessionsDirectory,
 
     routeToolEvent(event) {
@@ -94,13 +94,19 @@ export function createSessionService(options: CreateSessionServiceOptions = {}):
       const time = now();
       pruneWindows(time);
       const workingDirectory = resolve(cwd);
-      const window = [...windows.values()]
-        .filter((candidate) => isWithin(candidate.cwd, workingDirectory))
-        .sort(
-          (left, right) => right.cwd.length - left.cwd.length || right.startedAt - left.startedAt,
-        )[0];
-      if (window === undefined) return undefined;
-      return { hostKey: window.hostKey, sessionId: window.sessionId };
+      let best: ActiveWindow | undefined;
+      for (const candidate of windows.values()) {
+        if (!isWithin(candidate.cwd, workingDirectory)) continue;
+        if (
+          best === undefined ||
+          candidate.cwd.length > best.cwd.length ||
+          (candidate.cwd.length === best.cwd.length && candidate.startedAt > best.startedAt)
+        ) {
+          best = candidate;
+        }
+      }
+      if (best === undefined) return undefined;
+      return { hostKey: best.hostKey, sessionId: best.sessionId };
     },
 
     sessionDirectory(session) {
@@ -113,7 +119,6 @@ export function createSessionService(options: CreateSessionServiceOptions = {}):
       return directory;
     },
   };
-  return Object.freeze(service);
 }
 
 /** Check/create the private directory chain before a session file is accessed. */
@@ -123,11 +128,12 @@ export async function ensureSessionDirectory(
 ): Promise<string> {
   const directory = sessions.sessionDirectory(session);
   const hostDirectory = resolve(directory, "..");
-  if (
-    (await checkDirectory(directory)) &&
-    (await checkDirectory(hostDirectory)) &&
-    (await checkDirectory(sessions.sessionsDirectory))
-  ) {
+  const [dirOk, hostOk, rootOk] = await Promise.all([
+    checkDirectory(directory),
+    checkDirectory(hostDirectory),
+    checkDirectory(sessions.sessionsDirectory),
+  ]);
+  if (dirOk && hostOk && rootOk) {
     return directory;
   }
   await checkDirectory(sessions.sessionsDirectory, true);
@@ -142,9 +148,11 @@ export async function existingSessionDirectory(
   session: SessionRef,
 ): Promise<string | undefined> {
   const directory = sessions.sessionDirectory(session);
-  if (!(await checkDirectory(directory))) return undefined;
   const hostDirectory = resolve(directory, "..");
-  if (!(await checkDirectory(hostDirectory))) return undefined;
-  if (!(await checkDirectory(sessions.sessionsDirectory))) return undefined;
-  return directory;
+  const [dirOk, hostOk, rootOk] = await Promise.all([
+    checkDirectory(directory),
+    checkDirectory(hostDirectory),
+    checkDirectory(sessions.sessionsDirectory),
+  ]);
+  return dirOk && hostOk && rootOk ? directory : undefined;
 }

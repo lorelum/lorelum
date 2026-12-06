@@ -1,17 +1,16 @@
-import { waitForSettlement } from "../lifecycle/deadline";
-import { createTimeoutSignal } from "../lifecycle/timeout";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { DEFAULT_EMBEDDING_SETTINGS, type EmbeddingConfig } from "../config/embedding";
 import { noopEmitter, type LogEmitter, type LogEventInput } from "@lorelum/log";
+import { DEFAULT_EMBEDDING_SETTINGS, type EmbeddingConfig } from "../config/embedding";
 import { platformEnvironment } from "../config/launch";
+import { waitForSettlement } from "../lifecycle/deadline";
+import { createTimeoutSignal } from "../lifecycle/timeout";
 import { EmbeddingError } from "../modules/embedding/errors";
 import type {
   EmbeddingRuntime,
   ModelDevice,
   PreparedEmbeddingResources,
 } from "../modules/embedding/model";
-import { processIdentity, type ProcessIdentity } from "./process-identity";
 import { createPipeEmbeddingClient, type PipeEmbeddingClient } from "./pipe-embedding-client";
 
 const FORCE_KILL_WAIT_MS = 100;
@@ -80,9 +79,6 @@ function pipeArguments(
 /** Owns a single lore-model stdio-pipe process lifetime, including startup and shutdown. */
 export function createEmbeddingProcess(
   config: PreparedEmbeddingResources & Pick<EmbeddingConfig, "threads">,
-  recordProcess?: (
-    identity: (ProcessIdentity & { nativeBuild: string }) | undefined,
-  ) => Promise<void>,
   options: EmbeddingProcessOptions = {},
 ): EmbeddingRuntime {
   const createPipeClient = options.createPipeClient ?? createPipeEmbeddingClient;
@@ -129,7 +125,7 @@ export function createEmbeddingProcess(
       pipeArguments(resources.modelPath, resources),
       {
         stdio: ["pipe", "pipe", "pipe"],
-        env: { ...platformEnvironment() },
+        env: platformEnvironment(),
         windowsHide: true,
       },
     );
@@ -188,13 +184,6 @@ export function createEmbeddingProcess(
       stdoutBytes,
       stderrBytes,
     });
-    const identity = await processIdentity(owned.pid);
-    if (!identity) {
-      await completion;
-      throw new EmbeddingError("embedding.failed");
-    }
-    signal.throwIfAborted();
-    await recordProcess?.({ ...identity, nativeBuild: resources.buildIdentity });
 
     const ready = await pipeClient.waitReady(signal);
     signal.throwIfAborted();
@@ -238,7 +227,6 @@ export function createEmbeddingProcess(
       if (!startupSettled) throw new EmbeddingError("embedding.deadline-exceeded");
       owned?.stdin?.destroy();
       resolveExit();
-      await recordProcess?.(undefined);
     })().finally(() => {
       stopTask = undefined;
     });

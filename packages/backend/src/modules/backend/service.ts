@@ -9,7 +9,7 @@ export interface BackendServiceOptions {
   readonly secret: string;
   readonly isReady?: () => boolean;
   readonly modelState?: () => BackendStatus["model"];
-  /** Runs the v4 runtime-activity check and writes handoff-stop only when idle. */
+  /** Runs the runtime-activity check and writes handoff-stop only when idle. */
   readonly onTryBeginIdleStop?: () => Promise<RuntimeActivityAssessment>;
   readonly onStop: () => void | Promise<void>;
   readonly onStopFailure?: (error: unknown) => void;
@@ -22,13 +22,13 @@ export function createBackendService(options: BackendServiceOptions) {
   if (!options.secret) throw new TypeError("Backend secret must not be empty");
   // Select public fields explicitly: structural types may carry private runtime fields.
   const { instanceId, buildIdentity, protocolVersion } = options.identity;
-  const identity = Object.freeze({ instanceId, buildIdentity, protocolVersion });
-  const build = Object.freeze({
+  const identity = { instanceId, buildIdentity, protocolVersion };
+  const build = {
     toolVersion: options.build.toolVersion,
     revision: options.build.revision,
     dirty: options.build.dirty,
     buildKind: options.build.buildKind,
-  });
+  };
   let stopping = false;
   let permanentStopRequested = false;
   let activeBusinessRequests = 0;

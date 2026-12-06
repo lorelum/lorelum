@@ -13,13 +13,13 @@ export async function currentBuildInfo(
 ): Promise<BuildInfo> {
   if (isCompiledEntrypoint(entrypoint)) {
     const buildIdentity = await currentBuildIdentity(entrypoint);
-    return Object.freeze({ ...LORELUM_BUILD_PROVENANCE, buildIdentity });
+    return { ...LORELUM_BUILD_PROVENANCE, buildIdentity };
   }
   const [buildIdentity, provenance] = await Promise.all([
     currentBuildIdentity(entrypoint),
     sourceBuildProvenance(entrypoint, toolVersion),
   ]);
-  return Object.freeze({ ...provenance, buildIdentity });
+  return { ...provenance, buildIdentity };
 }
 
 /** Read revision and worktree state without exposing checkout-specific details. */
@@ -36,7 +36,7 @@ export async function readBuildProvenance(
       value === null ? null : value.length > 0,
     ),
   ]);
-  return Object.freeze({ toolVersion, revision, dirty, buildKind });
+  return { toolVersion, revision, dirty, buildKind };
 }
 
 async function sourceBuildProvenance(

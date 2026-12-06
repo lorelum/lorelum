@@ -5,7 +5,6 @@ export const modelDevices = ["cpu", "metal"] as const;
 export type ModelDevice = (typeof modelDevices)[number];
 
 export const EMBEDDING_MODEL = Object.freeze({
-  revision: "835ad14087e140460703cf0fae09f97d469d65c2",
   sha256: buildConfig.model.sha256,
   bytes: buildConfig.model.bytes,
   dimensions: 384,

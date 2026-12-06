@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EMBEDDING_MODEL } from "./model";
 
 export const embeddingErrorCodes = [
   "embedding.preparation-expired",
@@ -55,7 +56,7 @@ const messages: Record<EmbeddingErrorCode, string> = {
   "embedding.not-loaded": "Load the embedding model before encoding text.",
   "embedding.busy":
     "The embedding model is busy; wait for the current preparation, unload, or encoding operation to finish.",
-  "embedding.input-invalid": "Provide one to eight nonblank texts.",
+  "embedding.input-invalid": `Provide one to ${EMBEDDING_MODEL.maxInputs} nonblank texts.`,
   "embedding.input-too-long": "The embedding input exceeds the runtime token limit.",
   "embedding.deadline-exceeded": "The embedding operation exceeded its deadline.",
   "embedding.failed": "The embedding runtime failed; explicitly load it again after cleanup.",

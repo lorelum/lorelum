@@ -1,5 +1,5 @@
 import { join, resolve } from "node:path";
-import { parseNativeArtifactManifest } from "./manifest";
+import { parseNativeArtifactManifest, type NativeArtifactManifest } from "./manifest";
 import darwinArm64Manifest from "./darwin-arm64.json";
 import linuxX64Manifest from "./linux-x64.json";
 import win32X64Manifest from "./win32-x64.json";
@@ -19,68 +19,86 @@ const developmentEmbeddingArtifactRoot = join(
   "embedding",
 );
 
-function manifestForRelease(
-  artifactId: string,
-  fallback: ReturnType<typeof parseNativeArtifactManifest>,
-): ReturnType<typeof parseNativeArtifactManifest> {
+function parseInjectedReleaseManifest(): ReleaseManifestInjection | undefined {
   const serialized =
     typeof LORELUM_RELEASE_NATIVE_MANIFEST === "string"
       ? LORELUM_RELEASE_NATIVE_MANIFEST
       : undefined;
-  if (serialized === undefined) return fallback;
-  let candidate: unknown;
+  if (serialized === undefined) return undefined;
   try {
-    candidate = JSON.parse(serialized);
+    const candidate: unknown = JSON.parse(serialized);
+    if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate)) {
+      return undefined;
+    }
+    return candidate as ReleaseManifestInjection;
   } catch {
-    return fallback;
+    return undefined;
   }
-  if (typeof candidate !== "object" || candidate === null || Array.isArray(candidate))
-    return fallback;
-  const injection = candidate as ReleaseManifestInjection;
-  if (injection.artifactId !== artifactId) return fallback;
-  return parseNativeArtifactManifest(injection.manifest);
 }
 
-const embeddingNativeArtifacts = [
+interface ArtifactEntry {
+  readonly id: "darwin-arm64" | "linux-x64" | "win32-x64";
+  readonly platform: "darwin" | "linux" | "win32";
+  readonly arch: "arm64" | "x64";
+  readonly compileTarget: Bun.Build.CompileTarget;
+  readonly rawManifest: unknown;
+}
+
+const artifactEntries: readonly ArtifactEntry[] = [
   {
     id: "darwin-arm64",
     platform: "darwin",
     arch: "arm64",
     compileTarget: "bun-darwin-arm64",
-    manifest: manifestForRelease("darwin-arm64", parseNativeArtifactManifest(darwinArm64Manifest)),
+    rawManifest: darwinArm64Manifest,
   },
   {
     id: "linux-x64",
     platform: "linux",
     arch: "x64",
     compileTarget: "bun-linux-x64",
-    manifest: manifestForRelease("linux-x64", parseNativeArtifactManifest(linuxX64Manifest)),
+    rawManifest: linuxX64Manifest,
   },
   {
     id: "win32-x64",
     platform: "win32",
     arch: "x64",
     compileTarget: "bun-windows-x64",
-    manifest: manifestForRelease("win32-x64", parseNativeArtifactManifest(win32X64Manifest)),
+    rawManifest: win32X64Manifest,
   },
-] as const satisfies readonly {
-  readonly id: string;
-  readonly platform: NodeJS.Platform;
-  readonly arch: string;
-  readonly compileTarget: Bun.Build.CompileTarget;
-  readonly manifest: ReturnType<typeof parseNativeArtifactManifest>;
-}[];
+];
 
-export type EmbeddingNativeArtifact = (typeof embeddingNativeArtifacts)[number];
+export interface EmbeddingNativeArtifact {
+  readonly id: "darwin-arm64" | "linux-x64" | "win32-x64";
+  readonly platform: "darwin" | "linux" | "win32";
+  readonly arch: "arm64" | "x64";
+  readonly compileTarget: Bun.Build.CompileTarget;
+  readonly manifest: NativeArtifactManifest;
+}
+
+const resolvedCache = new Map<string, EmbeddingNativeArtifact>();
 
 /** Return the shipped embedding runtime for one OS and architecture, if supported. */
 export function resolveEmbeddingNativeArtifact(
   platform: NodeJS.Platform,
   arch: string,
 ): EmbeddingNativeArtifact | undefined {
-  return embeddingNativeArtifacts.find(
-    (artifact) => artifact.platform === platform && artifact.arch === arch,
-  );
+  const entry = artifactEntries.find((item) => item.platform === platform && item.arch === arch);
+  if (entry === undefined) return undefined;
+  let resolved = resolvedCache.get(entry.id);
+  if (resolved === undefined) {
+    const injected = parseInjectedReleaseManifest();
+    const raw = injected?.artifactId === entry.id ? injected.manifest : entry.rawManifest;
+    resolved = {
+      id: entry.id,
+      platform: entry.platform,
+      arch: entry.arch,
+      compileTarget: entry.compileTarget,
+      manifest: parseNativeArtifactManifest(raw),
+    };
+    resolvedCache.set(entry.id, resolved);
+  }
+  return resolved;
 }
 
 /** Development candidates are private to the backend package, never release output. */
@@ -94,9 +112,4 @@ export function installedEmbeddingArtifactDirectory(
   artifact: EmbeddingNativeArtifact,
 ): string {
   return join(releaseRoot, "native", artifact.id);
-}
-
-/** The compiler replaces this source manifest or inlines a verified manifest for the Windows CLI path. */
-export function trustedEmbeddingManifestPath(artifact: EmbeddingNativeArtifact): string {
-  return join(import.meta.dir, `${artifact.id}.json`);
 }

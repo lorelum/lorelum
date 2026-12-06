@@ -1,14 +1,13 @@
 import { expect, test } from "bun:test";
 import { createEmbeddingProcess, nativeExitLogRecord } from "./embedding-process";
 
-test("runtime exit settles even if clearing the ownership record fails", async () => {
-  const runtime = createEmbeddingProcess(
-    { modelPath: "model", executable: "native", buildIdentity: "build" },
-    async () => {
-      throw new Error("record update failed");
-    },
-  );
-  await expect(runtime.stop(Date.now() + 100)).rejects.toThrow("record update failed");
+test("stop settles runtime.exited even when never started", async () => {
+  const runtime = createEmbeddingProcess({
+    modelPath: "model",
+    executable: "native",
+    buildIdentity: "build",
+  });
+  await runtime.stop(Date.now() + 100);
   let exited = false;
   void runtime.exited.then(() => {
     exited = true;

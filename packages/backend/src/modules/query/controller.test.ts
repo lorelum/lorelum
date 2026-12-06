@@ -287,7 +287,7 @@ test("maps semantic index readiness failures to a typed remote error", async () 
 test("maps a terminal embedding failure and preserves structured resource details", async () => {
   const resource = {
     kind: "native",
-    file: "native/darwin-arm64/llama-server",
+    file: "native/darwin-arm64/lore-model",
     check: "missing",
   } as const;
   const instance = app(

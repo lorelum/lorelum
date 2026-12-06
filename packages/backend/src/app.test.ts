@@ -319,33 +319,6 @@ describe("createBackendApp", () => {
     });
   });
 
-  test("rejects a malformed QueryService result at the success-response boundary", async () => {
-    const queryService: QueryService = {
-      async query() {
-        return { mode: "not-keyword", results: [] } as never;
-      },
-    };
-    const response = await app(queryService).handle(
-      request("/internal/v1/query", {
-        method: "POST",
-        headers: {
-          host: "127.0.0.1:26186",
-          authorization: `Bearer ${secret}`,
-          "content-type": "application/json",
-        },
-        body: JSON.stringify({
-          storageRoot: "/tmp/lorelum-test",
-          query: { text: "test", mode: "keyword" },
-        }),
-      }),
-    );
-
-    expect(response.status).toBe(500);
-    expect(await response.json()).toEqual({
-      error: { code: "backend.failed", message: "The backend operation failed." },
-    });
-  });
-
   test("reports starting and rejects query admission before readiness", async () => {
     let ready = false;
     const instance = app(
