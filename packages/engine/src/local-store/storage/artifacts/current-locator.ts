@@ -5,8 +5,18 @@ import { isPortablePackName } from "@lorelum/format";
 
 import { StoreRecoveryRequiredError } from "../errors";
 import type { InstalledPackManifestEntry } from "../manifest/manifest-store";
+import { acquireMutationLock } from "../mutation-lock";
+import { openLocalStoreRepositoryReadonly } from "../sqlite/database";
 
 import { artifactPath } from "./artifact-store";
+
+function normalizeLinkTarget(target: string): string {
+  if (process.platform !== "win32") return target;
+  return target
+    .replace(/^\\\\\?\\/, "")
+    .replace(/[\\/]+$/, "")
+    .toLowerCase();
+}
 
 /** The public filesystem root returned for an active Pack (`packs/<packName>/current`). */
 export function currentPackRoot(rootPath: string, storageKey: string): string {
@@ -61,7 +71,12 @@ export async function replaceCurrentPackLocator(
       );
     }
     const existingTarget = await readlink(current).catch(() => undefined);
-    if (existingTarget === expectedTarget) return;
+    if (
+      existingTarget !== undefined &&
+      normalizeLinkTarget(existingTarget) === normalizeLinkTarget(expectedTarget)
+    ) {
+      return;
+    }
     await unlink(current);
   } catch (error) {
     if (error instanceof StoreRecoveryRequiredError) throw error;
@@ -111,15 +126,20 @@ export async function syncCurrentPackLocators(
   await Promise.all(packs.map((entry) => replaceCurrentPackLocator(rootPath, entry)));
 }
 
+export type EnsureCurrentPackLocatorResult = "ok" | "stale";
+
 /**
- * Lock-free read-side locator check/repair: verifies the target artifact exists
- * and repairs a missing `current` symlink, but never overwrites an existing live
- * symlink pointing to another (e.g. concurrently upgraded) artifact.
+ * Read-side locator check/repair:
+ * - Fast path (lock-free): verifies the artifact exists and `current` already points to it.
+ * - Slow path (only on missing/mismatched link): acquires the mutation lock and re-reads
+ *   SQLite's authoritative `active_packs` row so an interrupted upgrade repairs `current`
+ *   forward to the committed version while a stale concurrent reader never rolls `current`
+ *   back to an older artifact.
  */
 export async function ensureCurrentPackLocator(
   rootPath: string,
   entry: Pick<InstalledPackManifestEntry, "storageKey" | "artifactDigest">,
-): Promise<void> {
+): Promise<EnsureCurrentPackLocatorResult> {
   const targetDir = artifactPath(rootPath, entry.storageKey, entry.artifactDigest);
   try {
     const info = await lstat(targetDir);
@@ -131,6 +151,10 @@ export async function ensureCurrentPackLocator(
     throw new StoreRecoveryRequiredError(`Pack artifact is missing for ${entry.storageKey}`, error);
   }
   const current = currentPackRoot(rootPath, entry.storageKey);
+  const expectedTarget =
+    process.platform === "win32" ? await realpath(targetDir) : entry.artifactDigest;
+
+  let existingPointsToLiveOther = false;
   try {
     const existing = await lstat(current);
     if (!existing.isSymbolicLink()) {
@@ -139,23 +163,21 @@ export async function ensureCurrentPackLocator(
       );
     }
     const existingTarget = await readlink(current).catch(() => undefined);
-    const expectedTarget =
-      process.platform === "win32" ? await realpath(targetDir) : entry.artifactDigest;
-    if (existingTarget === expectedTarget) return;
-    // If a concurrent upgrade already switched `current` to a newer existing artifact,
-    // leave it alone instead of regressing it back to our stale read snapshot.
+    if (
+      existingTarget !== undefined &&
+      normalizeLinkTarget(existingTarget) === normalizeLinkTarget(expectedTarget)
+    ) {
+      return "ok";
+    }
     if (existingTarget !== undefined) {
       const resolvedTarget =
         process.platform === "win32"
           ? existingTarget
           : join(rootPath, "packs", entry.storageKey, existingTarget);
       const liveTarget = await lstat(resolvedTarget).catch(() => undefined);
-      if (liveTarget !== undefined && !liveTarget.isSymbolicLink() && liveTarget.isDirectory()) {
-        return;
-      }
+      existingPointsToLiveOther =
+        liveTarget !== undefined && !liveTarget.isSymbolicLink() && liveTarget.isDirectory();
     }
-    // Dangling symlink: repair only if no live target exists.
-    await unlink(current).catch(() => undefined);
   } catch (error) {
     if (error instanceof StoreRecoveryRequiredError) throw error;
     if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
@@ -166,24 +188,44 @@ export async function ensureCurrentPackLocator(
     }
   }
 
-  const expectedTarget =
-    process.platform === "win32" ? await realpath(targetDir) : entry.artifactDigest;
-  await mkdir(join(rootPath, "packs", entry.storageKey), { recursive: true });
+  // Slow path: serialize with writers and consult SQLite before changing `current`.
+  const lock = await acquireMutationLock(rootPath);
   try {
-    await symlink(expectedTarget, current, process.platform === "win32" ? "junction" : "dir");
-  } catch (error) {
-    // Another concurrent reader or writer created `current` first — leave it in place.
-    if ((error as NodeJS.ErrnoException | null)?.code === "EEXIST") return;
-    throw new StoreRecoveryRequiredError(
-      `cannot publish current locator for ${entry.storageKey}`,
-      error,
-    );
+    const repository = await openLocalStoreRepositoryReadonly(rootPath);
+    if (repository !== undefined) {
+      let committed: InstalledPackManifestEntry | undefined;
+      try {
+        committed = repository
+          .readActivePackEntries()
+          .find((pack) => pack.storageKey === entry.storageKey);
+      } finally {
+        repository.close();
+      }
+      if (committed === undefined) return "stale";
+      if (committed.artifactDigest !== entry.artifactDigest) {
+        // A newer upgrade committed in SQLite; ensure `current` reflects it, never our stale read.
+        await replaceCurrentPackLocator(rootPath, committed);
+        return "stale";
+      }
+      await replaceCurrentPackLocator(rootPath, committed);
+      return "ok";
+    }
+    // No store.sqlite on disk (e.g. standalone unit test): only repair missing/dangling links.
+    if (!existingPointsToLiveOther) {
+      await replaceCurrentPackLocator(rootPath, entry);
+    }
+    return "ok";
+  } finally {
+    await lock.release();
   }
 }
 
 export async function ensureCurrentPackLocators(
   rootPath: string,
   packs: readonly Pick<InstalledPackManifestEntry, "storageKey" | "artifactDigest">[],
-): Promise<void> {
-  await Promise.all(packs.map((entry) => ensureCurrentPackLocator(rootPath, entry)));
+): Promise<EnsureCurrentPackLocatorResult> {
+  const results = await Promise.all(
+    packs.map((entry) => ensureCurrentPackLocator(rootPath, entry)),
+  );
+  return results.includes("stale") ? "stale" : "ok";
 }

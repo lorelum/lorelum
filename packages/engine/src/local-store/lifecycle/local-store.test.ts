@@ -1,5 +1,15 @@
 import { expect, test } from "bun:test";
-import { access, mkdir, mkdtemp, readFile, rm, symlink, unlink, writeFile } from "node:fs/promises";
+import {
+  access,
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -16,8 +26,13 @@ import {
 } from "../index";
 import { createPackCandidate, type PackCandidate } from "../model";
 import { artifactPath, calculateArtifactDigest } from "../storage/artifacts/artifact-store";
+import {
+  ensureCurrentPackLocator,
+  replaceCurrentPackLocator,
+} from "../storage/artifacts/current-locator";
 import { readManifest } from "../storage/manifest/manifest-store";
 import { openStoreDatabase } from "../storage/sqlite/database";
+import { getEffectivePracticeWithPackRoots } from "./open";
 
 /**
  * bun:sqlite releases its Windows file handle asynchronously after close(),
@@ -734,5 +749,90 @@ test("reindex does not delete store.sqlite when its schema version is newer than
 
     await expect(store.reindex(root)).rejects.toBeInstanceOf(StoreRecoveryRequiredError);
     await expect(access(join(root.rootPath, "store.sqlite"))).resolves.toBeNull();
+  });
+});
+
+test("read repairs current forward to the SQLite-committed version after an interrupted upgrade", async () => {
+  await withRoot(async (root) => {
+    const store = createLocalStore();
+    const first = await store.install(
+      root,
+      candidate("platform", { "platform.api": "Read [v1](resource:references/note.md).\n" }, {}, [
+        { sourcePath: "references/note.md", bytes: new TextEncoder().encode("v1\n") },
+      ]),
+    );
+    const v1Dir = artifactPath(root.rootPath, "platform", first.artifactDigest);
+    const savedV1 = join(root.rootPath, "saved-v1");
+    await cp(v1Dir, savedV1, { recursive: true });
+
+    const second = await store.upgrade(
+      root,
+      candidate("platform", { "platform.api": "Read [v2](resource:references/note.md).\n" }, {}, [
+        { sourcePath: "references/note.md", bytes: new TextEncoder().encode("v2\n") },
+      ]),
+    );
+    // Simulate a crash right after SQLite committed v2 and before current switched from v1 to v2:
+    // both v1 and v2 directories exist on disk, and current still points at v1.
+    await cp(savedV1, v1Dir, { recursive: true });
+    await replaceCurrentPackLocator(root.rootPath, {
+      storageKey: "platform",
+      artifactDigest: first.artifactDigest,
+    });
+    expect(await readFile(join(first.packRoot, "references", "note.md"), "utf8")).toBe("v1\n");
+
+    const status = await ensureCurrentPackLocator(root.rootPath, {
+      storageKey: "platform",
+      artifactDigest: second.artifactDigest,
+    });
+    expect(status).toBe("ok");
+    expect(await readFile(join(second.packRoot, "references", "note.md"), "utf8")).toBe("v2\n");
+
+    // Re-point to v1 and verify full read path (`getEffectivePracticeWithPackRoots`) also repairs it.
+    await replaceCurrentPackLocator(root.rootPath, {
+      storageKey: "platform",
+      artifactDigest: first.artifactDigest,
+    });
+    const located = await store.getEffectivePracticeWithPackRoots(root, "platform.api");
+    expect(located?.effectivePractice.practice.body).toContain("v2");
+    expect(
+      await readFile(join(located!.sources[0]!.packRoot, "references", "note.md"), "utf8"),
+    ).toBe("v2\n");
+  });
+});
+
+test("stale reader never rolls current back to an older artifact during a concurrent upgrade", async () => {
+  await withRoot(async (root) => {
+    const store = createLocalStore();
+    const first = await store.install(
+      root,
+      candidate("platform", { "platform.api": "Read [v1](resource:references/note.md).\n" }, {}, [
+        { sourcePath: "references/note.md", bytes: new TextEncoder().encode("v1\n") },
+      ]),
+    );
+    const v1Dir = artifactPath(root.rootPath, "platform", first.artifactDigest);
+    const savedV1 = join(root.rootPath, "saved-v1");
+    await cp(v1Dir, savedV1, { recursive: true });
+
+    let upgradedOnce = false;
+    const located = await getEffectivePracticeWithPackRoots(root.rootPath, "platform.api", {
+      afterSnapshot: async () => {
+        if (upgradedOnce) return;
+        upgradedOnce = true;
+        await store.upgrade(
+          root,
+          candidate(
+            "platform",
+            { "platform.api": "Read [v2](resource:references/note.md).\n" },
+            {},
+            [{ sourcePath: "references/note.md", bytes: new TextEncoder().encode("v2\n") }],
+          ),
+        );
+        // Keep the old artifact directory on disk too, simulating the window before old artifact cleanup.
+        await cp(savedV1, v1Dir, { recursive: true });
+      },
+    });
+
+    expect(located?.effectivePractice.practice.body).toContain("v2");
+    expect(await readFile(join(first.packRoot, "references", "note.md"), "utf8")).toBe("v2\n");
   });
 });

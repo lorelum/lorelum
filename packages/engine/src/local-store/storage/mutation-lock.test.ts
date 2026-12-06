@@ -1,10 +1,15 @@
 import { expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { StoreBusyError } from "./errors";
-import { acquireMutationLock, lockPath, parseLockRecord } from "./mutation-lock";
+import {
+  acquireMutationLock,
+  lockPath,
+  parseLockRecord,
+  reclaimStaleMutationLock,
+} from "./mutation-lock";
 
 async function withRoot(run: (root: string) => Promise<void>): Promise<void> {
   const root = await mkdtemp(join(tmpdir(), "lorelum-lock-"));
@@ -16,10 +21,22 @@ async function withRoot(run: (root: string) => Promise<void>): Promise<void> {
 }
 
 async function readOwner(root: string) {
-  return parseLockRecord(
-    await readFile(join(lockPath(root), "owner.json"), "utf8"),
-    lockPath(root),
+  const dir = lockPath(root);
+  const entries = await readdir(dir);
+  const ownerFile = entries.find(
+    (name) => name === "owner.json" || (name.startsWith("owner-") && name.endsWith(".json")),
   );
+  if (ownerFile === undefined) throw new Error("No owner file in lock directory");
+  return parseLockRecord(await readFile(join(dir, ownerFile), "utf8"), dir);
+}
+
+async function spawnExitedChildPid(): Promise<number> {
+  const child = Bun.spawn([process.execPath, "-e", "process.exit(0)"], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await child.exited;
+  return child.pid;
 }
 
 test("mutation lock round-trips and releases", async () => {
@@ -46,11 +63,16 @@ test("mutation lock is exclusive across handles", async () => {
 });
 
 test("mutation lock reclaims a stale lock whose holder is gone", async () => {
+  const deadPid = await spawnExitedChildPid();
   await withRoot(async (root) => {
     await mkdir(lockPath(root), { recursive: true });
     await writeFile(
-      join(lockPath(root), "owner.json"),
-      JSON.stringify({ pid: Number.MAX_SAFE_INTEGER, startedAt: new Date().toISOString() }),
+      join(lockPath(root), "owner-dead-holder.json"),
+      JSON.stringify({
+        pid: deadPid,
+        startedAt: new Date().toISOString(),
+        ownerToken: "dead-holder",
+      }),
       "utf8",
     );
     const handle = await acquireMutationLock(root);
@@ -64,7 +86,7 @@ test("mutation lock release never clobbers a newer holder", async () => {
   await withRoot(async (root) => {
     const first = await acquireMutationLock(root);
     await writeFile(
-      join(lockPath(root), "owner.json"),
+      join(lockPath(root), "owner-other-holder.json"),
       JSON.stringify({
         pid: 424242,
         startedAt: new Date().toISOString(),
@@ -78,13 +100,28 @@ test("mutation lock release never clobbers a newer holder", async () => {
   });
 });
 
+test("mutation lock recovers from an interrupted acquire or reclaim leaving an empty .lock dir", async () => {
+  await withRoot(async (root) => {
+    await mkdir(lockPath(root), { recursive: true });
+    await writeFile(join(lockPath(root), "owner.tmp-crashed"), "partial", "utf8");
+    const oldTime = new Date(Date.now() - 5_000);
+    await utimes(lockPath(root), oldTime, oldTime);
+
+    const handle = await acquireMutationLock(root, { waitMs: 500, pollIntervalMs: 15 });
+    const record = await readOwner(root);
+    expect(record.pid).toBe(process.pid);
+    await handle.release();
+  });
+});
+
 test("concurrent stale reclaimers elect one remover and preserve the next holder", async () => {
+  const deadPid = await spawnExitedChildPid();
   await withRoot(async (root) => {
     await mkdir(lockPath(root), { recursive: true });
     await writeFile(
-      join(lockPath(root), "owner.json"),
+      join(lockPath(root), "owner-crashed-owner.json"),
       JSON.stringify({
-        pid: Number.MAX_SAFE_INTEGER,
+        pid: deadPid,
         startedAt: new Date().toISOString(),
         ownerToken: "crashed-owner",
       }),
@@ -124,5 +161,14 @@ test("concurrent stale reclaimers elect one remover and preserve the next holder
     expect(record.pid).toBe(process.pid);
     expect(record.ownerToken).not.toBe("crashed-owner");
     await next.release();
+  });
+});
+
+test("reclaim never evicts a live lock holder", async () => {
+  await withRoot(async (root) => {
+    const handle = await acquireMutationLock(root);
+    expect(await reclaimStaleMutationLock(root)).toBe(false);
+    expect((await readOwner(root)).pid).toBe(process.pid);
+    await handle.release();
   });
 });

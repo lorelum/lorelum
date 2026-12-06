@@ -1,14 +1,13 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { StoreBusyError } from "./errors";
 
 export const LOCK_FILE_NAME = ".lock";
-const OWNER_FILE_NAME = "owner.json";
 const DEFAULT_WAIT_MS = 5_000;
 const DEFAULT_POLL_INTERVAL_MS = 25;
-/** Grace period before an empty lock dir (creator between mkdir and rename) is considered stale. */
+/** Grace period before an empty lock dir (creator between mkdir and owner publish) is considered stale. */
 const EMPTY_LOCK_GRACE_MS = 250;
 
 export interface MutationLockRecord {
@@ -28,6 +27,10 @@ export interface AcquireLockOptions {
 
 export function lockPath(rootPath: string): string {
   return join(rootPath, LOCK_FILE_NAME);
+}
+
+function isOwnerFileName(name: string): boolean {
+  return name === "owner.json" || (name.startsWith("owner-") && name.endsWith(".json"));
 }
 
 function isProcessAlive(pid: number): boolean {
@@ -67,77 +70,110 @@ export function parseLockRecord(text: string, path: string): MutationLockRecord 
   };
 }
 
-async function readOwnerRecord(
-  dir: string,
-): Promise<MutationLockRecord | "absent" | "empty-stale" | "pending"> {
+type LockDirState =
+  | { readonly kind: "absent" }
+  | { readonly kind: "pending" }
+  | { readonly kind: "empty-stale"; readonly staleTemps: readonly string[] }
+  | { readonly kind: "owned"; readonly file: string; readonly record: MutationLockRecord }
+  | { readonly kind: "legacy-file"; readonly record: MutationLockRecord | undefined };
+
+async function readLockState(dir: string): Promise<LockDirState> {
+  let entries: string[];
   try {
-    const text = await readFile(join(dir, OWNER_FILE_NAME), "utf8");
-    return parseLockRecord(text, dir);
+    entries = await readdir(dir);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException | null)?.code;
-    if (code === "ENOENT") {
-      // Distinguish a released lock ("absent") from a creator between mkdir and owner.json rename.
-      try {
-        const info = await stat(dir);
-        if (!info.isDirectory()) return "empty-stale";
-        return Date.now() - info.mtimeMs < EMPTY_LOCK_GRACE_MS ? "pending" : "empty-stale";
-      } catch (statError) {
-        if ((statError as NodeJS.ErrnoException | null)?.code === "ENOENT") return "absent";
-        return "pending";
-      }
-    }
+    if (code === "ENOENT") return { kind: "absent" };
     if (code === "ENOTDIR") {
-      // Legacy flat lock file: parse directly so stale file locks can still be reclaimed.
       try {
-        return parseLockRecord(await readFile(dir, "utf8"), dir);
+        return { kind: "legacy-file", record: parseLockRecord(await readFile(dir, "utf8"), dir) };
       } catch {
-        return "empty-stale";
+        return { kind: "legacy-file", record: undefined };
       }
     }
     throw error;
   }
+
+  const ownerFile = entries.find(isOwnerFileName);
+  if (ownerFile !== undefined) {
+    try {
+      const record = parseLockRecord(await readFile(join(dir, ownerFile), "utf8"), dir);
+      return { kind: "owned", file: ownerFile, record };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return { kind: "absent" };
+      throw error;
+    }
+  }
+
+  // No published owner file yet: either creator is between mkdir and rename, or crashed mid-setup.
+  try {
+    const info = await stat(dir);
+    if (Date.now() - info.mtimeMs < EMPTY_LOCK_GRACE_MS) return { kind: "pending" };
+    return {
+      kind: "empty-stale",
+      staleTemps: entries.filter(
+        (name) => name.startsWith("owner.tmp-") || name.startsWith("dead-"),
+      ),
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return { kind: "absent" };
+    return { kind: "pending" };
+  }
 }
 
 /**
- * Serialize stale-lock reclamation with a sibling `.reclaim` dir and re-verify
- * inside it so two waiters or a fresh live acquirer can never have a live lock evicted.
+ * Reclaim a stale lock without any secondary guard directory:
+ * - Renaming the exact `owner-<token>.json` file is atomic, so at most one waiter wins
+ *   and a newly acquired lock (with a different token filename) is never touched.
+ * - `rmdir(dir)` only removes an empty directory, so a live holder is never evicted.
  */
-async function tryReclaimStale(dir: string, expectedDeadToken?: string): Promise<boolean> {
-  const reclaimGuard = `${dir}.reclaim`;
-  try {
-    await mkdir(reclaimGuard);
-  } catch {
-    return false;
-  }
-  try {
-    const current = await readOwnerRecord(dir).catch(() => "pending" as const);
-    if (current === "absent" || current === "pending") return false;
-    if (current !== "empty-stale") {
-      if (isProcessAlive(current.pid)) return false;
-      if (expectedDeadToken !== undefined && current.ownerToken !== expectedDeadToken) {
-        return false;
-      }
-    }
-    const quarantine = `${dir}.stale-${randomUUID()}`;
+async function tryReclaimStale(dir: string, state: LockDirState): Promise<boolean> {
+  if (state.kind === "owned") {
+    if (isProcessAlive(state.record.pid)) return false;
+    const deadFile = join(dir, `dead-${randomUUID()}`);
     try {
-      await rename(dir, quarantine);
+      await rename(join(dir, state.file), deadFile);
     } catch {
       return false;
     }
-    await rm(quarantine, { recursive: true, force: true }).catch(() => undefined);
+    await unlink(deadFile).catch(() => undefined);
+    await rmdir(dir).catch(() => undefined);
     return true;
-  } finally {
-    await rm(reclaimGuard, { recursive: true, force: true }).catch(() => undefined);
   }
+  if (state.kind === "empty-stale") {
+    for (const tmp of state.staleTemps) {
+      // eslint-disable-next-line no-await-in-loop -- bounded cleanup of abandoned temp files
+      await unlink(join(dir, tmp)).catch(() => undefined);
+    }
+    try {
+      await rmdir(dir);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  if (state.kind === "legacy-file") {
+    if (state.record !== undefined && isProcessAlive(state.record.pid)) return false;
+    try {
+      await unlink(dir);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
 export async function isMutationLockHeld(rootPath: string): Promise<boolean> {
   const dir = lockPath(rootPath);
   try {
-    const record = await readOwnerRecord(dir);
-    if (record === "absent" || record === "empty-stale") return false;
-    if (record === "pending") return true;
-    return isProcessAlive(record.pid);
+    const state = await readLockState(dir);
+    if (state.kind === "absent" || state.kind === "empty-stale") return false;
+    if (state.kind === "pending") return true;
+    if (state.kind === "legacy-file") {
+      return state.record !== undefined && isProcessAlive(state.record.pid);
+    }
+    return isProcessAlive(state.record.pid);
   } catch {
     return true;
   }
@@ -145,15 +181,14 @@ export async function isMutationLockHeld(rootPath: string): Promise<boolean> {
 
 export async function reclaimStaleMutationLock(rootPath: string): Promise<boolean> {
   const dir = lockPath(rootPath);
-  const record = await readOwnerRecord(dir).catch(() => "pending" as const);
-  if (record === "absent" || record === "pending") return false;
-  if (record !== "empty-stale" && isProcessAlive(record.pid)) return false;
-  return tryReclaimStale(dir, record === "empty-stale" ? undefined : record.ownerToken);
+  const state = await readLockState(dir).catch(() => ({ kind: "pending" }) as const);
+  return tryReclaimStale(dir, state);
 }
 
 /**
- * Cross-process per-directory mutation lock using atomic mkdir + renamed owner.json.
- * Stale locks from dead processes are reclaimed atomically via guarded rename.
+ * Cross-process per-directory mutation lock using atomic `mkdir` + token-named owner file.
+ * Stale locks from dead processes are reclaimed atomically via `unlink(owner-<token>)` + `rmdir`,
+ * leaving no secondary lock directories behind if a reclaimer crashes.
  */
 export async function acquireMutationLock(
   rootPath: string,
@@ -163,38 +198,45 @@ export async function acquireMutationLock(
   const waitMs = options.waitMs ?? DEFAULT_WAIT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const deadline = Date.now() + waitMs;
+  const ownerToken = randomUUID();
   const record: MutationLockRecord = {
     pid: process.pid,
     startedAt: new Date().toISOString(),
-    ownerToken: randomUUID(),
+    ownerToken,
   };
+  const ownerFile = join(dir, `owner-${ownerToken}.json`);
 
   for (;;) {
+    let created = false;
     try {
       // eslint-disable-next-line no-await-in-loop -- serial lock acquisition poll
       await mkdir(dir);
-      const tmp = join(dir, `owner.tmp-${record.ownerToken}`);
+      created = true;
+      const tmp = join(dir, `owner.tmp-${ownerToken}`);
       // eslint-disable-next-line no-await-in-loop -- publish owner atomically before returning handle
       await writeFile(tmp, JSON.stringify(record), "utf8");
       // eslint-disable-next-line no-await-in-loop
-      await rename(tmp, join(dir, OWNER_FILE_NAME));
+      await rename(tmp, ownerFile);
       let released = false;
       return {
         async release() {
           if (released) return;
           released = true;
-          const current = await readOwnerRecord(dir).catch(() => "absent" as const);
-          if (
-            current !== "absent" &&
-            current !== "empty-stale" &&
-            current !== "pending" &&
-            current.ownerToken === record.ownerToken
-          ) {
-            await rm(dir, { recursive: true, force: true }).catch(() => undefined);
-          }
+          await unlink(ownerFile).catch(() => undefined);
+          await rmdir(dir).catch(() => undefined);
         },
       };
     } catch (error) {
+      if (created) {
+        // eslint-disable-next-line no-await-in-loop -- terminal cleanup before throwing
+        await Promise.all([
+          unlink(join(dir, `owner.tmp-${ownerToken}`)).catch(() => undefined),
+          unlink(ownerFile).catch(() => undefined),
+        ]);
+        // eslint-disable-next-line no-await-in-loop -- terminal cleanup before throwing
+        await rmdir(dir).catch(() => undefined);
+        throw new StoreBusyError(`cannot publish mutation lock owner at ${dir}`, error);
+      }
       const code = (error as NodeJS.ErrnoException | null)?.code;
       if (code !== "EEXIST") {
         throw new StoreBusyError(`cannot acquire mutation lock at ${dir}`, error);
@@ -202,22 +244,20 @@ export async function acquireMutationLock(
     }
 
     // eslint-disable-next-line no-await-in-loop
-    const existing = await readOwnerRecord(dir).catch(() => "pending" as const);
-    if (existing === "absent") {
-      // Previous holder just released: retry mkdir directly without touching the path.
-      continue;
-    }
-    if (existing === "empty-stale") {
+    const existing = await readLockState(dir).catch(() => ({ kind: "pending" }) as const);
+    if (existing.kind === "absent") continue;
+    if (
+      existing.kind === "empty-stale" ||
+      existing.kind === "legacy-file" ||
+      (existing.kind === "owned" && !isProcessAlive(existing.record.pid))
+    ) {
       // eslint-disable-next-line no-await-in-loop
-      if (await tryReclaimStale(dir)) continue;
-    } else if (existing !== "pending" && !isProcessAlive(existing.pid)) {
-      // eslint-disable-next-line no-await-in-loop
-      if (await tryReclaimStale(dir, existing.ownerToken)) continue;
+      if (await tryReclaimStale(dir, existing)) continue;
     }
     if (Date.now() >= deadline) {
       const detail =
-        existing !== "pending" && existing !== "empty-stale"
-          ? `pid ${existing.pid} (started ${existing.startedAt})`
+        existing.kind === "owned"
+          ? `pid ${existing.record.pid} (started ${existing.record.startedAt})`
           : "another writer";
       throw new StoreBusyError(`mutation lock is held by ${detail}`);
     }

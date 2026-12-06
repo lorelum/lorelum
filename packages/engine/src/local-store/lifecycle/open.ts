@@ -177,45 +177,51 @@ async function withReadonlyRepository<T>(
 }
 
 export async function openLocalStore(rootPath: string): Promise<ColdOpenResult> {
-  const result = await withReadonlyRepository(
-    rootPath,
-    (repository) => {
-      const snapshot = repository.readLocalStoreSnapshot();
-      if (snapshot === undefined) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    // eslint-disable-next-line no-await-in-loop -- bounded single retry when a concurrent mutation advances locators
+    const result = await withReadonlyRepository(
+      rootPath,
+      (repository) => {
+        const snapshot = repository.readLocalStoreSnapshot();
+        if (snapshot === undefined) {
+          return {
+            generation: 0,
+            effectiveRevision: 0,
+            activePacks: [] as readonly InstalledPackManifestEntry[],
+            effectivePractices: [] as readonly EffectivePractice[],
+          };
+        }
         return {
-          generation: 0,
-          effectiveRevision: 0,
-          activePacks: [] as readonly InstalledPackManifestEntry[],
-          effectivePractices: [] as readonly EffectivePractice[],
+          generation: snapshot.metadata.generation,
+          effectiveRevision: snapshot.metadata.effectiveRevision,
+          activePacks: snapshot.activePacks,
+          effectivePractices: snapshot.effectivePractices,
         };
-      }
-      return {
-        generation: snapshot.metadata.generation,
-        effectiveRevision: snapshot.metadata.effectiveRevision,
-        activePacks: snapshot.activePacks,
-        effectivePractices: snapshot.effectivePractices,
-      };
-    },
-    {
-      generation: 0,
-      effectiveRevision: 0,
-      activePacks: [] as readonly InstalledPackManifestEntry[],
-      effectivePractices: [] as readonly EffectivePractice[],
-    },
-  );
-  if (result.activePacks.length > 0) {
-    await ensureCurrentPackLocators(rootPath, result.activePacks);
+      },
+      {
+        generation: 0,
+        effectiveRevision: 0,
+        activePacks: [] as readonly InstalledPackManifestEntry[],
+        effectivePractices: [] as readonly EffectivePractice[],
+      },
+    );
+    if (result.activePacks.length > 0) {
+      // eslint-disable-next-line no-await-in-loop -- verify/repair locators against SQLite
+      const status = await ensureCurrentPackLocators(rootPath, result.activePacks);
+      if (status === "stale" && attempt === 0) continue;
+    }
+    return {
+      generation: result.generation,
+      effectiveRevision: result.effectiveRevision,
+      packs: result.activePacks.map((entry) => ({
+        name: entry.packName,
+        version: entry.packVersion,
+        packRoot: currentPackRoot(rootPath, entry.storageKey),
+      })),
+      effectivePractices: result.effectivePractices,
+    };
   }
-  return {
-    generation: result.generation,
-    effectiveRevision: result.effectiveRevision,
-    packs: result.activePacks.map((entry) => ({
-      name: entry.packName,
-      version: entry.packVersion,
-      packRoot: currentPackRoot(rootPath, entry.storageKey),
-    })),
-    effectivePractices: result.effectivePractices,
-  };
+  throw new StoreRecoveryRequiredError("LocalStore changed repeatedly while opening");
 }
 
 /** Fast SQLite-only catalog read for `lore list` (zero Practice body materialization). */
@@ -531,7 +537,8 @@ export async function getEffectivePracticeWithPackRoots(
     if (hooks?.afterSnapshot !== undefined) await hooks.afterSnapshot();
     try {
       // eslint-disable-next-line no-await-in-loop -- verify/repair current symlinks without clobbering concurrent upgrades
-      await ensureCurrentPackLocators(rootPath, found.packEntries);
+      const status = await ensureCurrentPackLocators(rootPath, found.packEntries);
+      if (status === "stale" && attempt === 0) continue;
       const byName = new Map(found.packEntries.map((entry) => [entry.packName, entry]));
       const sources: EffectivePracticeSourceLocator[] = found.effectivePractice.sources.map(
         (source) => ({
