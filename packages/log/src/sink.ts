@@ -1,11 +1,14 @@
 import {
   allowsLogLevel,
-  pickCorrelation,
-  sanitizeLogContext,
-  type LogCorrelation,
+  CORRELATION_RELATION_FIELDS,
+  isTraceId,
   type LogLevel,
+  type TraceId,
 } from "./context.js";
 import { createLogRecord, type LogEventInput, type LogRecord } from "./record.js";
+
+const MAX_DEBUG_TRACES = 256;
+const MAX_DEBUG_RELATIONS = 1_024;
 
 export interface LogSink {
   write(record: LogRecord): void | Promise<void>;
@@ -50,21 +53,37 @@ export class FilteredLogEmitter implements LogEmitter {
   }
 }
 
-const correlationFields = ["requestId", "operationId", "preparationId", "nativeRunId"] as const;
+function addBounded(set: Set<string>, value: string, maxSize: number): void {
+  if (set.has(value)) return;
+  if (set.size >= maxSize) {
+    const oldest = set.values().next().value;
+    if (oldest !== undefined) set.delete(oldest);
+  }
+  set.add(value);
+}
 
-function correlationKeys(record: LogCorrelation): readonly string[] {
-  return correlationFields.flatMap((field) => {
-    const value = record[field];
-    return value === undefined ? [] : [`${field}:${value}`];
-  });
+function extractTraceId(input: LogEventInput): TraceId | undefined {
+  if (isTraceId(input.traceId)) return input.traceId;
+  const nested = input.context?.traceId;
+  return isTraceId(nested) ? nested : undefined;
+}
+
+function extractRelationValue(
+  input: LogEventInput,
+  field: (typeof CORRELATION_RELATION_FIELDS)[number],
+): string | undefined {
+  const direct = input[field];
+  if (typeof direct === "string") return direct;
+  const nested = input.context?.[field];
+  return typeof nested === "string" ? nested : undefined;
 }
 
 /**
  * Selects a request's already-authenticated debug override without globally
  * enabling debug for an otherwise info-level Backend daemon. Relation keys are
- * remembered so later preparation/native lifecycle records retain the same
- * collection level, while a record from another trace is never made detailed
- * merely because it exists in the same process.
+ * remembered in bounded FIFO sets so later preparation/native lifecycle records
+ * retain the same collection level, while a record from another trace is never
+ * made detailed merely because it exists in the same process.
  */
 export class TraceDetailLogEmitter implements LogEmitter {
   private readonly debugTraces = new Set<string>();
@@ -76,22 +95,43 @@ export class TraceDetailLogEmitter implements LogEmitter {
   ) {}
 
   emit(input: LogEventInput): void {
-    const record = {
-      ...pickCorrelation(sanitizeLogContext({ ...pickCorrelation(input.context ?? {}) }) ?? {}),
-      ...pickCorrelation(input),
-    };
-    const directDebug =
-      record.traceId !== undefined &&
-      (input.diagnosticLevel === "debug" || this.debugTraces.has(record.traceId));
-    const relatedDebug =
-      record.traceId === undefined &&
-      correlationKeys(record).some((key) => this.debugRelations.has(key));
+    // Fast path: 99.9% of steady-state daemon emits have no debug override or active debug traces.
+    if (
+      input.diagnosticLevel !== "debug" &&
+      this.debugTraces.size === 0 &&
+      this.debugRelations.size === 0
+    ) {
+      if (allowsLogLevel(this.minimumLevel, input.level)) {
+        this.delegate.emit(input);
+      }
+      return;
+    }
 
-    if (record.traceId !== undefined && (input.diagnosticLevel === "debug" || directDebug)) {
-      this.debugTraces.add(record.traceId);
+    const traceId = extractTraceId(input);
+    const directDebug =
+      traceId !== undefined && (input.diagnosticLevel === "debug" || this.debugTraces.has(traceId));
+
+    let relatedDebug = false;
+    if (traceId === undefined && this.debugRelations.size > 0) {
+      for (const field of CORRELATION_RELATION_FIELDS) {
+        const value = extractRelationValue(input, field);
+        if (value !== undefined && this.debugRelations.has(`${field}:${value}`)) {
+          relatedDebug = true;
+          break;
+        }
+      }
+    }
+
+    if (directDebug) {
+      addBounded(this.debugTraces, traceId, MAX_DEBUG_TRACES);
     }
     if (directDebug || relatedDebug) {
-      for (const key of correlationKeys(record)) this.debugRelations.add(key);
+      for (const field of CORRELATION_RELATION_FIELDS) {
+        const value = extractRelationValue(input, field);
+        if (value !== undefined) {
+          addBounded(this.debugRelations, `${field}:${value}`, MAX_DEBUG_RELATIONS);
+        }
+      }
     }
     if (allowsLogLevel(this.minimumLevel, input.level) || directDebug || relatedDebug) {
       this.delegate.emit(input);

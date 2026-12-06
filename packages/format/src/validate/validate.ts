@@ -95,31 +95,36 @@ export function parsePackInput(
     return { ok: false, report: buildReport(issues) };
   }
 
-  const practiceResults = input.practices.map((p, i) => {
-    const r = PracticeSchema.safeParse(p);
-    if (!r.success) issues.push(...zodIssuesToFormatErrors(r, `practices[${i}]`));
-    return r;
-  });
-  const decisionResults = input.decisions.map((d, i) => {
-    const r = DecisionNodeSchema.safeParse(d);
-    if (!r.success) issues.push(...zodIssuesToFormatErrors(r, `decisions[${i}]`));
-    return r;
-  });
-
-  // Direct narrowing: each parse result is checked individually, so after
-  // this guard the element arrays are known to be fully parsed. Elements are
-  // re-narrowed inside the flatMap below.
-  if (practiceResults.some((r) => !r.success) || decisionResults.some((r) => !r.success)) {
+  const practices: Practice[] = [];
+  let hasErrors = false;
+  for (let i = 0; i < input.practices.length; i += 1) {
+    const r = PracticeSchema.safeParse(input.practices[i]);
+    if (r.success) {
+      practices.push(r.data);
+    } else {
+      hasErrors = true;
+      issues.push(...zodIssuesToFormatErrors(r, `practices[${i}]`));
+    }
+  }
+  const decisions: DecisionNode[] = [];
+  for (let i = 0; i < input.decisions.length; i += 1) {
+    const r = DecisionNodeSchema.safeParse(input.decisions[i]);
+    if (r.success) {
+      decisions.push(r.data);
+    } else {
+      hasErrors = true;
+      issues.push(...zodIssuesToFormatErrors(r, `decisions[${i}]`));
+    }
+  }
+  if (hasErrors) {
     return { ok: false, report: buildReport(issues) };
   }
   return {
     ok: true,
     value: {
       pack: packParsed.data,
-      // flatMap keeps order and types; the guard above guarantees every parse
-      // succeeded, so no element is dropped.
-      practices: practiceResults.flatMap((r) => (r.success ? [r.data] : [])),
-      decisions: decisionResults.flatMap((r) => (r.success ? [r.data] : [])),
+      practices,
+      decisions,
     },
   };
 }
@@ -187,7 +192,13 @@ export function validateParsedPack(input: PackInput): ValidationReport {
   const edges = new Map<string, string[]>();
   for (const d of decisions) {
     const nexts = d.branches.map((b) => b.next).filter((n): n is string => n !== undefined);
-    if (nexts.length > 0) edges.set(d.id, nexts);
+    if (nexts.length === 0) continue;
+    const existing = edges.get(d.id);
+    if (existing !== undefined) {
+      existing.push(...nexts);
+    } else {
+      edges.set(d.id, nexts);
+    }
   }
   for (const cycle of detectCycles(edges)) {
     issues.push(issue("error", "cycle", "decisions", `cycle detected: ${cycle.join(" → ")}`));

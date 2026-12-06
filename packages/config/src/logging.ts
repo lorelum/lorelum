@@ -1,7 +1,6 @@
-import { ConfigError, configValueType, type ConfigSource } from "./failure.js";
-import { resolveConfigWithFallback, type ConfigResolution } from "./fallback.js";
-import { loadConfig, type ConfigReader, type LoadConfigOptions } from "./document/load.js";
-import { resolveLorelumPaths } from "./paths/lorelum.js";
+import { ConfigError, configValueType, type ConfigSource } from "./failure";
+import { loadConfig, type ConfigReader, type LoadConfigOptions } from "./document/load";
+import { resolveLorelumPaths } from "./paths/lorelum";
 
 export const loggingLevels = ["error", "warn", "info", "debug"] as const;
 export type LoggingLevel = (typeof loggingLevels)[number];
@@ -49,14 +48,13 @@ export async function loadLoggingSettings(
   readConfig?: ConfigReader,
 ): Promise<LoggingSettings> {
   const document = await (readConfig === undefined ? loadConfig(options) : readConfig());
-  const source = configSource(options);
   const logging = document.logging;
   if (logging === undefined) return DEFAULT_LOGGING_SETTINGS;
   if (!isRecord(logging)) {
     const type = configValueType(logging);
     invalid({
       kind: "setting",
-      source,
+      source: configSource(options),
       subject: "logging",
       reason: "type",
       rule: { kind: "shape", expected: "object" },
@@ -69,7 +67,7 @@ export async function loadLoggingSettings(
     const type = configValueType(level);
     invalid({
       kind: "setting",
-      source,
+      source: configSource(options),
       subject: "logging.level",
       reason: "type",
       rule: { kind: "enum", values: loggingLevels },
@@ -79,7 +77,7 @@ export async function loadLoggingSettings(
   if (!loggingLevels.includes(level as LoggingLevel)) {
     invalid({
       kind: "setting",
-      source,
+      source: configSource(options),
       subject: "logging.level",
       reason: "enum",
       rule: { kind: "enum", values: loggingLevels },
@@ -94,34 +92,21 @@ export async function resolveLoggingSettings(
   options: ResolveLoggingSettingsOptions = {},
 ): Promise<LoggingResolution> {
   const { debug = false, readConfig, ...loadOptions } = options;
-  let resolution: ConfigResolution<LoggingSettings>;
   try {
-    resolution = await resolveConfigWithFallback(
-      () => loadLoggingSettings(loadOptions, readConfig),
-      DEFAULT_LOGGING_SETTINGS,
-    );
-  } catch {
+    const settings = await loadLoggingSettings(loadOptions, readConfig);
+    return {
+      kind: "configured",
+      persistentLevel: settings.level,
+      effectiveLevel: debug ? "debug" : settings.level,
+    };
+  } catch (error) {
     return {
       kind: "fallback",
       fallbackLevel: "info",
       effectiveLevel: debug ? "debug" : "info",
-      cause: { kind: "unavailable" },
+      cause: error instanceof ConfigError ? { kind: "config", error } : { kind: "unavailable" },
     };
   }
-
-  if (resolution.kind === "configured") {
-    return {
-      kind: "configured",
-      persistentLevel: resolution.value.level,
-      effectiveLevel: debug ? "debug" : resolution.value.level,
-    };
-  }
-  return {
-    kind: "fallback",
-    fallbackLevel: "info",
-    effectiveLevel: debug ? "debug" : "info",
-    cause: { kind: "config", error: resolution.error },
-  };
 }
 
 function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {

@@ -60,6 +60,44 @@ Guidance body.`;
     const r = PracticeSchema.safeParse(data);
     expect(r.success).toBe(true);
   });
+
+  test("ignores language-tagged delimiters (no JS eval or JSON engine bypass)", () => {
+    let executed = false;
+    (globalThis as Record<string, unknown>).lorelumFormatRceProbe = () => {
+      executed = true;
+      return "pwned";
+    };
+    try {
+      const md = "---js\n{ id: globalThis.lorelumFormatRceProbe() }\n---\nhello";
+      const r = parseFrontmatter(md);
+      expect(executed).toBe(false);
+      expect(r.data).toEqual({});
+      expect(r.content).toBe(md);
+    } finally {
+      delete (globalThis as Record<string, unknown>).lorelumFormatRceProbe;
+    }
+  });
+
+  test("rejects non-mapping YAML frontmatter and treats unclosed --- as plain markdown", () => {
+    expect(() => parseFrontmatter("---\nhello\n---\nbody")).toThrow(TypeError);
+    expect(() => parseFrontmatter("---\n- a\n- b\n---\nbody")).toThrow(TypeError);
+    expect(() => parseFrontmatter("---\nnull\n---\nbody")).toThrow(TypeError);
+    const unclosed = "---\n\n# Heading\n\nBody";
+    expect(parseFrontmatter(unclosed)).toEqual({ data: {}, content: unclosed });
+  });
+
+  test("strips leading UTF-8 BOM before parsing frontmatter", () => {
+    const r = parseFrontmatter("\uFEFF---\nid: a.b\n---\nbody");
+    expect(r).toEqual({ data: { id: "a.b" }, content: "body" });
+  });
+
+  test("accepts explicit ---yaml delimiter and matches gray-matter |+ trailing newline chomping", () => {
+    const withYamlTag = parseFrontmatter("---yaml\nid: a.b\n---\nbody");
+    expect(withYamlTag).toEqual({ data: { id: "a.b" }, content: "body" });
+
+    const withKeepChomp = parseFrontmatter("---\napplies_when: |+\n  value\n\n---\nbody");
+    expect(withKeepChomp.data.applies_when).toBe("value\n");
+  });
 });
 
 test("parseYaml parses a standalone YAML document", () => {

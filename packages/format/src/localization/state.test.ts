@@ -48,4 +48,24 @@ describe("localization state analysis", () => {
       orphaned: [],
     });
   });
+
+  test("treats prototype-named paths as orphaned and does not double-classify duplicate entries", () => {
+    const source = digest("a");
+    expect(
+      analyzeLocalizationState({
+        canonicalDigests: { "practices/a.md": source },
+        entries: [
+          { path: "practices/a.md", source_digest: source },
+          { path: "practices/a.md", source_digest: source },
+          { path: "constructor", source_digest: source },
+        ],
+        localizedPaths: ["practices/a.md", "toString"],
+      }),
+    ).toEqual({
+      current: ["practices/a.md"],
+      stale: [],
+      missing: [],
+      orphaned: ["constructor", "toString"],
+    });
+  });
 });

@@ -1,7 +1,7 @@
 /**
- * Validation report shape — consumed by validate.ts and (later) by the CLI
- * `lore validate` command and MCP server to format output. Pure types plus a
- * small constructor; no validation logic lives here.
+ * Validation report shape — consumed by validate.ts and the CLI validation
+ * commands to format output. Pure types plus a small constructor; no
+ * validation logic lives here.
  */
 
 export type ValidationLevel = "error" | "warning" | "info";
@@ -37,8 +37,13 @@ export function issue(
 
 /** Bucket a flat issue list into a report. valid is derived from errors.length. */
 export function buildReport(allIssues: ValidationIssue[]): ValidationReport {
-  const errors = allIssues.filter((i) => i.level === "error");
-  const warnings = allIssues.filter((i) => i.level === "warning");
-  const infos = allIssues.filter((i) => i.level === "info");
+  const errors: ValidationIssue[] = [];
+  const warnings: ValidationIssue[] = [];
+  const infos: ValidationIssue[] = [];
+  for (const item of allIssues) {
+    if (item.level === "error") errors.push(item);
+    else if (item.level === "warning") warnings.push(item);
+    else infos.push(item);
+  }
   return { valid: errors.length === 0, errors, warnings, infos };
 }

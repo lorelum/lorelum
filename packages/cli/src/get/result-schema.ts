@@ -1,9 +1,9 @@
-import { SeverityEnum } from "@lorelum/format";
+import { SEVERITIES } from "@lorelum/format/primitives";
 
 import type { JsonSchema } from "../output/protocol.js";
 
 const stringSchema: JsonSchema = { type: "string" };
-const severitySchema: JsonSchema = { enum: SeverityEnum.options };
+const severitySchema: JsonSchema = { enum: [...SEVERITIES] };
 
 /** The canonical runtime Practice has defaults expanded by LocalStore. */
 export const getResultSchema: JsonSchema = {

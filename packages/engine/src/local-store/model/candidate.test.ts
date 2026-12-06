@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { reactPack } from "@lorelum/format";
+import { reactPack } from "@lorelum/format/fixtures";
 
 import { createPackCandidate } from "./candidate";
 import { InvalidResourcePathError, InvalidSourcePathError, PackValidationError } from "./errors";

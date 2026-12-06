@@ -5,7 +5,7 @@ import type {
   ListService,
   StorageRoot,
 } from "@lorelum/engine";
-import { PACK_NAME_REGEX } from "@lorelum/format";
+import { PACK_NAME_REGEX } from "@lorelum/format/primitives";
 
 import type { JsonSchema, JsonValue } from "../output/protocol.js";
 import { listErrorCodes, throwListVisibleError } from "./errors.js";

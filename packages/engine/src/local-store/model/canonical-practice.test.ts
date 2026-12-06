@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { layeredDesignPractice } from "@lorelum/format";
+import { layeredDesignPractice } from "@lorelum/format/fixtures";
 
 import { canonicalizePractice } from "./canonical-practice";
 

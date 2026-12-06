@@ -4,7 +4,10 @@ import { ConfigError } from "../failure";
 import { resolveLorelumPaths } from "../paths/lorelum";
 
 export const MAX_CONFIG_BYTES = 16_384;
-export { ConfigError } from "../failure";
+// eslint-disable-next-line no-control-regex -- reject NUL/control chars and lone CR in comment-only shortcut
+const DISALLOWED_COMMENT_CHAR = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]|\r(?!\n)/;
+const HAS_YAML_CONTENT = /^[ \t]*[^ \t\r\n#]/m;
+const EMPTY_CONFIG: ConfigDocument = Object.freeze({});
 
 export interface LoadConfigOptions {
   readonly homeDirectory?: string;
@@ -23,7 +26,7 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Confi
     file = await open(path, "r");
   } catch (error) {
     if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")
-      return Object.freeze({});
+      return EMPTY_CONFIG;
     if (typeof error === "object" && error !== null && "code" in error && error.code === "EISDIR")
       throw new ConfigError({ kind: "document", source, reason: "not-file" });
     throw new ConfigError({ kind: "document", source, reason: "unreadable" });
@@ -35,13 +38,15 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Confi
     if (!info.isFile()) throw new ConfigError({ kind: "document", source, reason: "not-file" });
     if (info.size > MAX_CONFIG_BYTES)
       throw new ConfigError({ kind: "document", source, reason: "too-large" });
+    if (info.size === 0) return EMPTY_CONFIG;
     let contents: string;
     try {
       contents = await file.readFile("utf8");
     } catch {
       throw new ConfigError({ kind: "document", source, reason: "unreadable" });
     }
-    if (contents.split(/\r?\n/).every((line) => /^\s*(#.*)?$/.test(line))) return Object.freeze({});
+    if (!DISALLOWED_COMMENT_CHAR.test(contents) && !HAS_YAML_CONTENT.test(contents))
+      return EMPTY_CONFIG;
     let document: unknown;
     try {
       document = load(contents, { schema: JSON_SCHEMA });
@@ -59,11 +64,11 @@ export async function loadConfig(options: LoadConfigOptions = {}): Promise<Confi
       });
     }
     // An empty/comment-only YAML file is an empty config; explicit null is invalid.
-    if (document === undefined) return Object.freeze({});
+    if (document === undefined) return EMPTY_CONFIG;
     if (document === null || typeof document !== "object" || Array.isArray(document))
       throw new ConfigError({ kind: "document", source, reason: "root-shape" });
     return Object.freeze(document as Record<string, unknown>);
   } finally {
-    await file.close();
+    await file.close().catch(() => undefined);
   }
 }

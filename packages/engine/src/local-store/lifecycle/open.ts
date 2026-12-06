@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import { ID_REGEX } from "@lorelum/format";
+import { ID_REGEX } from "@lorelum/format/primitives";
 
 import type { LocalStoreRepository } from "../../persistence/repositories/local-store";
 import { revisionDeltaPracticeIds, type EffectivePractice, type RevisionDelta } from "../model";

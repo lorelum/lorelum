@@ -1,11 +1,11 @@
 import type { QueryRanking } from "@lorelum/backend/client";
 import { VECTOR_RETRIEVAL_METHOD_IDS } from "@lorelum/engine";
-import { SeverityEnum } from "@lorelum/format";
+import { SEVERITIES } from "@lorelum/format/primitives";
 
 import type { JsonSchema } from "../output/protocol.js";
 
 const stringSchema: JsonSchema = { type: "string" };
-const severitySchema: JsonSchema = { enum: SeverityEnum.options };
+const severitySchema: JsonSchema = { enum: [...SEVERITIES] };
 const retrievalMethodSchema: JsonSchema = { enum: [...VECTOR_RETRIEVAL_METHOD_IDS] };
 
 const queryHitSchema: JsonSchema = {
