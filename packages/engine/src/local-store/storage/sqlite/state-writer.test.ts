@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 
-import { reactPack } from "@lorelum/format";
+import { reactPack } from "@lorelum/format/fixtures";
 
 import { createPackCandidate, reconcileEffectivePractices } from "../../model";
 

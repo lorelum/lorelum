@@ -1,15 +1,17 @@
 /* eslint-disable no-await-in-loop -- Traverse and read bounded log files in order; prune oldest files first. */
-import { lstat, readdir, readFile, stat, unlink } from "node:fs/promises";
+import { lstat, readdir, readFile, unlink } from "node:fs/promises";
 import { join, relative } from "node:path";
 
 import { isLogLevel, isTraceId, type LogLevel, type TraceId } from "./context.js";
 import type { LogRecord } from "./record.js";
+import { hasCode } from "./sinks/safety.js";
 
 const MAX_FILE_BYTES = 1_048_576;
 export const DEFAULT_MAX_RECORDS = 100;
 const DEFAULT_RETENTION_DAYS = 14;
 const DEFAULT_RETENTION_FILES = 1_000;
 const DEFAULT_RETENTION_BYTES = 20 * 1_024 * 1_024;
+const MANAGED_LOG_FILE_PATTERN = /^(.+\.jsonl)(?:\.(\d+))?$/;
 
 export interface ReadManagedLogsOptions {
   readonly rootDirectory: string;
@@ -43,8 +45,58 @@ export interface PruneManagedLogsResult {
 interface ManagedFile {
   readonly path: string;
   readonly relativePath: string;
+  readonly basePath: string;
+  readonly rotationIndex: number;
   readonly size: number;
   readonly modifiedMs: number;
+}
+
+export class RingBuffer<T> {
+  private readonly items: (T | undefined)[];
+  private head = 0;
+  private count = 0;
+  truncated = false;
+
+  constructor(private readonly capacity: number) {
+    this.items = new Array<T | undefined>(capacity);
+  }
+
+  push(item: T): void {
+    if (this.count < this.capacity) {
+      this.items[(this.head + this.count) % this.capacity] = item;
+      this.count += 1;
+      return;
+    }
+    this.items[this.head] = item;
+    this.head = (this.head + 1) % this.capacity;
+    this.truncated = true;
+  }
+
+  toArray(): T[] {
+    const result: T[] = new Array<T>(this.count);
+    for (let i = 0; i < this.count; i += 1) {
+      result[i] = this.items[(this.head + i) % this.capacity]!;
+    }
+    return result;
+  }
+}
+
+export function compareIsoTime(left: LogRecord, right: LogRecord): number {
+  return left.time < right.time ? -1 : left.time > right.time ? 1 : 0;
+}
+
+function compareManagedFiles(left: ManagedFile, right: ManagedFile): number {
+  if (left.modifiedMs !== right.modifiedMs) return left.modifiedMs - right.modifiedMs;
+  // When rotations share a millisecond timestamp, higher rotation numbers
+  // (.5, .4, ..., .1) are older than the active .jsonl file (0).
+  if (left.basePath === right.basePath && left.rotationIndex !== right.rotationIndex) {
+    return right.rotationIndex - left.rotationIndex;
+  }
+  return left.relativePath < right.relativePath
+    ? -1
+    : left.relativePath > right.relativePath
+      ? 1
+      : 0;
 }
 
 function record(value: unknown): value is LogRecord {
@@ -62,27 +114,62 @@ function record(value: unknown): value is LogRecord {
 async function listManagedFiles(rootDirectory: string): Promise<ManagedFile[]> {
   const files: ManagedFile[] = [];
   async function visit(directory: string): Promise<void> {
-    const entries = await readdir(directory, { withFileTypes: true });
+    const entries = await readdir(directory, { withFileTypes: true }).catch((error: unknown) => {
+      if (hasCode(error, "ENOENT")) return [];
+      throw error;
+    });
+    const subdirectories: string[] = [];
+    const candidates: {
+      readonly path: string;
+      readonly baseName: string;
+      readonly rotationIndex: number;
+    }[] = [];
     for (const entry of entries) {
-      const path = join(directory, entry.name);
       if (entry.isSymbolicLink()) continue;
+      const path = join(directory, entry.name);
       if (entry.isDirectory()) {
-        await visit(path);
+        subdirectories.push(path);
         continue;
       }
-      if (!entry.isFile() || !/\.jsonl(?:\.\d+)?$/.test(entry.name)) continue;
-      const info = await stat(path);
-      files.push({
+      if (!entry.isFile()) continue;
+      const match = MANAGED_LOG_FILE_PATTERN.exec(entry.name);
+      if (match === null) continue;
+      candidates.push({
         path,
-        relativePath: relative(rootDirectory, path),
-        size: info.size,
-        modifiedMs: info.mtimeMs,
+        baseName: match[1]!,
+        rotationIndex: match[2] === undefined ? 0 : Number.parseInt(match[2], 10),
       });
+    }
+    if (candidates.length > 0) {
+      const stats = await Promise.all(
+        candidates.map((candidate) =>
+          lstat(candidate.path).catch((error: unknown) => {
+            if (hasCode(error, "ENOENT")) return undefined;
+            throw error;
+          }),
+        ),
+      );
+      for (let i = 0; i < candidates.length; i += 1) {
+        const info = stats[i];
+        if (info === undefined || info.isSymbolicLink() || !info.isFile()) continue;
+        const candidate = candidates[i]!;
+        const relativePath = relative(rootDirectory, candidate.path);
+        files.push({
+          path: candidate.path,
+          relativePath,
+          basePath: relative(rootDirectory, join(directory, candidate.baseName)),
+          rotationIndex: candidate.rotationIndex,
+          size: info.size,
+          modifiedMs: info.mtimeMs,
+        });
+      }
+    }
+    for (const subdirectory of subdirectories) {
+      await visit(subdirectory);
     }
   }
   const root = await lstat(rootDirectory).catch((error: unknown) => {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT")
-      return undefined;
+    if (hasCode(error, "ENOENT")) return undefined;
     throw error;
   });
   if (root === undefined) return files;
@@ -97,7 +184,7 @@ export async function readManagedLogs(
   const limit = options.limit ?? DEFAULT_MAX_RECORDS;
   if (!Number.isSafeInteger(limit) || limit < 1 || limit > 1_000)
     throw new RangeError("Log limit must be between 1 and 1000.");
-  const missing: string[] = [];
+  const missing = new Set<string>();
   let files: ManagedFile[];
   try {
     files = await listManagedFiles(options.rootDirectory);
@@ -105,18 +192,17 @@ export async function readManagedLogs(
     return { records: [], missing: ["log-root-unavailable"], truncated: false };
   }
   if (files.length === 0) return { records: [], missing: ["log-files-missing"], truncated: false };
-  const records: LogRecord[] = [];
-  let truncated = false;
-  for (const file of files.sort((left, right) => left.modifiedMs - right.modifiedMs)) {
+  const records = new RingBuffer<LogRecord>(limit);
+  for (const file of files.sort(compareManagedFiles)) {
     if (file.size > MAX_FILE_BYTES) {
-      missing.push(`log-file-oversized:${file.relativePath}`);
+      missing.add(`log-file-oversized:${file.relativePath}`);
       continue;
     }
     let text: string;
     try {
       text = await readFile(file.path, "utf8");
     } catch {
-      missing.push(`log-file-unreadable:${file.relativePath}`);
+      missing.add(`log-file-unreadable:${file.relativePath}`);
       continue;
     }
     const lines = text.split("\n");
@@ -126,7 +212,7 @@ export async function readManagedLogs(
       try {
         const parsed: unknown = JSON.parse(line);
         if (!record(parsed)) {
-          missing.push(`log-record-invalid:${file.relativePath}`);
+          missing.add(`log-record-invalid:${file.relativePath}`);
           continue;
         }
         options.onRecord?.(parsed);
@@ -134,19 +220,15 @@ export async function readManagedLogs(
         if (options.traceId !== undefined && parsed.traceId !== options.traceId) continue;
         if (options.level !== undefined && parsed.level !== options.level) continue;
         records.push(parsed);
-        if (records.length > limit) {
-          records.shift();
-          truncated = true;
-        }
       } catch {
-        if (index !== lines.length - 1) missing.push(`log-file-corrupt:${file.relativePath}`);
+        if (index !== lines.length - 1) missing.add(`log-file-corrupt:${file.relativePath}`);
       }
     }
   }
   return {
-    records: records.sort((left, right) => left.time.localeCompare(right.time)),
-    missing: [...new Set(missing)],
-    truncated,
+    records: records.toArray().sort(compareIsoTime),
+    missing: [...missing],
+    truncated: records.truncated,
   };
 }
 
@@ -163,13 +245,22 @@ export async function pruneManagedLogs(
   let retained = files.length;
   let deletedFiles = 0;
   let deletedBytes = 0;
-  for (const file of [...files].sort((left, right) => left.modifiedMs - right.modifiedMs)) {
+  for (const file of [...files].sort(compareManagedFiles)) {
     const expired = now - file.modifiedMs > maxAgeMs;
     const overLimit = retained > maxFiles || totalBytes > maxBytes;
     if (!expired && !overLimit) continue;
-    await unlink(file.path);
+    const removed = await unlink(file.path).then(
+      () => true,
+      (error: unknown) => {
+        if (hasCode(error, "ENOENT")) return false;
+        throw error;
+      },
+    );
+    // Whether this process or a concurrent pruner removed the file, it is no
+    // longer present in the retention budget.
     retained -= 1;
     totalBytes -= file.size;
+    if (!removed) continue;
     deletedFiles += 1;
     deletedBytes += file.size;
   }

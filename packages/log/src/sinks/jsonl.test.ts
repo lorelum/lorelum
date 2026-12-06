@@ -246,3 +246,56 @@ test("rotates before exceeding 1 MiB so appended records remain readable via rea
     const read = await readManagedLogs({ rootDirectory: logRoot, limit: 10 });
     expect(read.records.some((record) => record.message === "fresh-after-rotate")).toBe(true);
   }));
+
+test.skipIf(process.platform === "win32")(
+  "rejects an oversized hardlinked log file before rotating it",
+  async () =>
+    fixture(async (root) => {
+      const logRoot = join(root, "logs");
+      const path = join(logRoot, "cli", "2026-12-06.jsonl");
+      const hardlinkAlias = join(root, "hardlink-alias.jsonl");
+      await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+      const fillerLine = `${JSON.stringify(createLogRecord({ level: "info", source: "cli", message: "old", context: { pad: "x".repeat(900) } }))}\n`;
+      await writeFile(path, fillerLine.repeat(950), { mode: 0o600 });
+      await link(path, hardlinkAlias);
+
+      const sink = new JsonlFileSink(path, logRoot, root);
+      await sink.write(createLogRecord({ level: "info", source: "cli", message: "blocked" }));
+      await sink.close();
+
+      expect(sink.failure).toEqual({ category: "multiple-links", path });
+      await expect(lstat(`${path}.1`)).rejects.toMatchObject({ code: "ENOENT" });
+    }),
+);
+
+test("concurrent writers crossing the rotation threshold keep all records readable", async () =>
+  fixture(async (root) => {
+    const logRoot = join(root, "logs");
+    const path = join(logRoot, "cli", "2026-12-06.jsonl");
+    await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+    const fillerLine = `${JSON.stringify(createLogRecord({ level: "info", source: "cli", message: "old", context: { pad: "x".repeat(900) } }))}\n`;
+    await writeFile(path, fillerLine.repeat(950), { mode: 0o600 });
+
+    const sinks = [0, 1, 2].map(() => new JsonlFileSink(path, logRoot, root));
+    await Promise.all(
+      sinks.map((sink, idx) =>
+        sink.write(
+          createLogRecord({
+            level: "info",
+            source: "cli",
+            message: `concurrent-${idx}`,
+            context: { pad: "y".repeat(55_000) },
+          }),
+        ),
+      ),
+    );
+    await Promise.all(sinks.map((sink) => sink.close()));
+    for (const sink of sinks) expect(sink.failure).toBeUndefined();
+
+    const read = await readManagedLogs({ rootDirectory: logRoot, limit: 100 });
+    expect(read.missing).toEqual([]);
+    const messages = new Set(read.records.map((r) => r.message));
+    expect(messages.has("concurrent-0")).toBe(true);
+    expect(messages.has("concurrent-1")).toBe(true);
+    expect(messages.has("concurrent-2")).toBe(true);
+  }));

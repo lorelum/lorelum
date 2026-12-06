@@ -1,9 +1,7 @@
+import { PACK_RESOURCE_ROOTS, type PackResourceRoot } from "../primitives";
 import type { ValidationIssue } from "./report";
 
-/** Pack-root directories that may contain on-demand resources. */
-export const PACK_RESOURCE_ROOTS = ["references", "assets", "scripts"] as const;
-
-export type PackResourceRoot = (typeof PACK_RESOURCE_ROOTS)[number];
+export { PACK_RESOURCE_ROOTS, type PackResourceRoot };
 
 /** A resource link found in a Practice Markdown body. */
 export interface ResourceLink {
@@ -29,10 +27,11 @@ export interface InvalidResourcePathResult {
 }
 
 function hasControlCharacter(value: string): boolean {
-  return [...value].some((character) => {
-    const code = character.charCodeAt(0);
-    return code <= 31 || code === 127;
-  });
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code <= 31 || code === 127) return true;
+  }
+  return false;
 }
 
 /**
@@ -81,7 +80,6 @@ export function validateResourcePath(path: string): ResourcePathResult | Invalid
       reason: "path must start with references/, assets/, or scripts/",
     };
   }
-  if (segments.length < 2) return { valid: false, reason: "path must name a file" };
   return { valid: true, path, root };
 }
 
@@ -90,22 +88,28 @@ interface LinkMatch {
   readonly target: string;
 }
 
-function lineAndColumn(source: string, offset: number): { line: number; column: number } {
-  let line = 1;
-  let lineStart = 0;
-  for (let i = 0; i < offset; i++) {
-    if (source.charCodeAt(i) === 10) {
-      line += 1;
-      lineStart = i + 1;
-    }
+const CODE_BLOCK_BARRIER = "\u0000";
+
+function maskRange(chars: string[], start: number, end: number, replacement = " "): void {
+  for (let i = start; i < end; i += 1) {
+    if (chars[i] !== "\n") chars[i] = replacement;
   }
-  return { line, column: offset - lineStart + 1 };
 }
 
-function maskRange(chars: string[], start: number, end: number): void {
-  for (let i = start; i < end; i++) {
-    if (chars[i] !== "\n") chars[i] = " ";
+function isBlankLineStart(chars: readonly string[], newlineIndex: number): boolean {
+  let k = newlineIndex + 1;
+  while (k < chars.length && (chars[k] === " " || chars[k] === "\t" || chars[k] === "\r")) {
+    k += 1;
   }
+  return k < chars.length && chars[k] === "\n";
+}
+
+function isEscaped(chars: readonly string[], index: number): boolean {
+  let backslashes = 0;
+  for (let j = index - 1; j >= 0 && chars[j] === "\\"; j -= 1) {
+    backslashes += 1;
+  }
+  return backslashes % 2 === 1;
 }
 
 /**
@@ -114,35 +118,38 @@ function maskRange(chars: string[], start: number, end: number): void {
  * trying to become a full Markdown parser.
  */
 function maskCode(source: string): string {
-  // split("") preserves UTF-16 offsets used by RegExp#matchAll and
-  // String#indexOf; spreading by code point would shift locations after an
-  // astral character (for example an emoji in a Practice heading).
+  // split("") preserves UTF-16 offsets used by RegExp#matchAll; spreading by
+  // code point would shift locations after an astral character (for example an
+  // emoji in a Practice heading).
   const chars = source.split("");
   const lines = source.split("\n");
   let offset = 0;
-  let fence: { marker: "`" | "~"; length: number; start: number } | undefined;
+  let closingFence: RegExp | undefined;
 
   for (const line of lines) {
-    const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line);
-    if (fence === undefined && opening !== null) {
-      fence = { marker: opening[1]![0] as "`" | "~", length: opening[1]!.length, start: offset };
-      maskRange(chars, offset, offset + line.length);
-    } else if (fence === undefined && /^(?: {4}|\t)/u.test(line)) {
-      // CommonMark's indented code block form. A resource-looking link in
-      // such a line is code, not an instruction to load a Pack file.
-      maskRange(chars, offset, offset + line.length);
-    } else if (fence !== undefined) {
-      const closing = new RegExp(`^ {0,3}${fence.marker}{${fence.length},}\\s*$`).test(line);
-      maskRange(chars, offset, offset + line.length);
-      if (closing) fence = undefined;
+    if (closingFence === undefined) {
+      const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      if (opening !== null) {
+        const marker = opening[1]![0] as "`" | "~";
+        closingFence = new RegExp(`^ {0,3}${marker}{${opening[1]!.length},}\\s*$`);
+        maskRange(chars, offset, offset + line.length, CODE_BLOCK_BARRIER);
+      } else if (/^(?: {4}|\t)/u.test(line)) {
+        // CommonMark's indented code block form. A resource-looking link in
+        // such a line is code, not an instruction to load a Pack file.
+        maskRange(chars, offset, offset + line.length, CODE_BLOCK_BARRIER);
+      }
+    } else {
+      maskRange(chars, offset, offset + line.length, CODE_BLOCK_BARRIER);
+      if (closingFence.test(line)) closingFence = undefined;
     }
     offset += line.length + 1;
   }
 
-  // Inline code is processed after fenced blocks have been masked. Runs of
-  // three or more backticks are fence syntax and are intentionally skipped.
+  // Inline code is processed over the already fence-masked characters and
+  // cannot span across fenced/indented code blocks or blank lines (paragraphs).
+  // Runs of three or more backticks are fence syntax and are skipped.
   for (let i = 0; i < chars.length;) {
-    if (chars[i] !== "`" || chars[i - 1] === "\\") {
+    if (chars[i] !== "`" || isEscaped(chars, i)) {
       i += 1;
       continue;
     }
@@ -152,14 +159,33 @@ function maskCode(source: string): string {
       i += length;
       continue;
     }
-    const delimiter = "`".repeat(length);
-    const closing = source.indexOf(delimiter, i + length);
+    let closing = -1;
+    for (let j = i + length; j < chars.length;) {
+      const ch = chars[j];
+      if (ch === CODE_BLOCK_BARRIER || (ch === "\n" && isBlankLineStart(chars, j))) {
+        break;
+      }
+      if (ch !== "`") {
+        j += 1;
+        continue;
+      }
+      let run = 1;
+      while (chars[j + run] === "`") run += 1;
+      if (run === length) {
+        closing = j;
+        break;
+      }
+      j += run;
+    }
     if (closing === -1) {
       i += length;
       continue;
     }
     maskRange(chars, i, closing + length);
     i = closing + length;
+  }
+  for (let i = 0; i < chars.length; i += 1) {
+    if (chars[i] === CODE_BLOCK_BARRIER) chars[i] = " ";
   }
   return chars.join("");
 }
@@ -181,14 +207,28 @@ function markdownLinkMatches(source: string): LinkMatch[] {
 
 /** Parse real Markdown link targets using the `resource:` scheme. */
 export function parseResourceLinks(markdown: string): ResourceLink[] {
-  return markdownLinkMatches(markdown).map(({ offset, target }) => {
-    const location = lineAndColumn(markdown, offset);
-    return {
+  if (!markdown.includes("resource:")) return [];
+  const matches = markdownLinkMatches(markdown);
+  if (matches.length === 0) return [];
+  const links: ResourceLink[] = [];
+  let cursor = 0;
+  let line = 1;
+  let lineStart = 0;
+  for (const { offset, target } of matches) {
+    for (; cursor < offset; cursor += 1) {
+      if (markdown.charCodeAt(cursor) === 10) {
+        line += 1;
+        lineStart = cursor + 1;
+      }
+    }
+    links.push({
       path: target.slice("resource:".length),
       target,
-      ...location,
-    };
-  });
+      line,
+      column: offset - lineStart + 1,
+    });
+  }
+  return links;
 }
 
 /**

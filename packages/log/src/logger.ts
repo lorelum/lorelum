@@ -1,11 +1,12 @@
 import {
   allowsLogLevel,
+  pickCorrelation,
   sanitizeLogContext,
   type LogContext,
   type LogCorrelation,
   type LogLevel,
 } from "./context.js";
-import { createLogRecord } from "./record.js";
+import { createLoggerRecord, type LogRecord } from "./record.js";
 import type { LogSink } from "./sink.js";
 
 export interface Logger {
@@ -28,6 +29,7 @@ export interface CreateLoggerOptions {
 class LocalLogger implements Logger {
   readonly level: LogLevel;
   readonly source: string;
+  private readonly correlation: LogCorrelation;
 
   constructor(
     options: CreateLoggerOptions,
@@ -36,12 +38,14 @@ class LocalLogger implements Logger {
   ) {
     this.source = options.source;
     this.level = options.level ?? "info";
+    this.correlation = pickCorrelation(context);
   }
 
   with(context: LogContext & LogCorrelation): Logger {
+    const sanitized = sanitizeLogContext(context);
     return new LocalLogger(
       { source: this.source, level: this.level },
-      { ...this.context, ...sanitizeLogContext(context) },
+      sanitized === undefined ? this.context : { ...this.context, ...sanitized },
       this.sinks,
     );
   }
@@ -68,14 +72,22 @@ class LocalLogger implements Logger {
     context: LogContext | undefined,
     error: unknown,
   ): void {
-    if (!allowsLogLevel(this.level, level)) return;
-    const record = createLogRecord({
-      level,
-      source: this.source,
-      message,
-      context: { ...this.context, ...context },
-      error,
-    });
+    if (this.sinks.length === 0 || !allowsLogLevel(this.level, level)) return;
+    let record: LogRecord;
+    try {
+      record = createLoggerRecord(
+        level,
+        this.source,
+        message,
+        this.context,
+        this.correlation,
+        context,
+        error,
+      );
+    } catch {
+      // Logging must never crash caller business logic.
+      return;
+    }
     for (const sink of this.sinks) {
       try {
         const result = sink.write(record);

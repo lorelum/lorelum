@@ -20,8 +20,8 @@ const BLACK = 2;
  * @param edges Adjacency map: node id → ids it points to. Missing keys are
  *   treated as leaves (no outgoing edges).
  * @returns One array per detected cycle, each listing the node ids on it
- *   in traversal order (e.g. ["A","B","C"] means A→B→C→A). Empty when the
- *   graph is acyclic.
+ *   in traversal order including the closing node (e.g. ["A","B","C","A"]
+ *   means A→B→C→A). Empty when the graph is acyclic.
  */
 export function detectCycles(edges: Map<string, string[]>): string[][] {
   const color = new Map<string, number>();

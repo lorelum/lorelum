@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { lstat, mkdir, readdir, readFile, rename, rm } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 
-import { isPortablePackName } from "@lorelum/format";
+import { isPortablePackName } from "@lorelum/format/primitives";
 
 import { ArtifactIntegrityError } from "../errors";
 
