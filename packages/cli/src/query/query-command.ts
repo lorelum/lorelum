@@ -379,20 +379,16 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
           );
         }
         // Validate domain input before resolving or connecting to the Backend.
-        parseQueryRequest(limit === undefined ? { text } : { text, limit });
+        const parsedRequest = parseQueryRequest(limit === undefined ? { text } : { text, limit });
         const root = resolveInvocationStorageRoot(
           invocation.options.storeRoot,
           services.storageRoot,
         );
         const projectOptions = resolveProjectInvocationOptions(invocation.options);
-        const settings =
-          (await services.loadSettings?.(invocation.readConfig)) ?? DEFAULT_QUERY_SETTINGS;
-        const maxWaitMs = maxWaitOverride ?? settings.maxWaitMs;
-        const minCoveragePercent =
-          invocation.options.requireComplete === true
-            ? 100
-            : (minCoverageOverride ?? settings.minCoveragePercent);
-        const request = limit === undefined ? { text } : { text, limit };
+        const request =
+          limit === undefined
+            ? { text: parsedRequest.text }
+            : { text: parsedRequest.text, limit: parsedRequest.limit };
         const retrievalMethod =
           mode === "keyword"
             ? undefined
@@ -403,6 +399,15 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
                     ? loadSemanticRetrievalSettings({}, invocation.readConfig)
                     : services.loadSemanticSettings(invocation.readConfig))
                 ).retrievalMethod;
+        const settings =
+          retrievalMethod === undefined
+            ? DEFAULT_QUERY_SETTINGS
+            : ((await services.loadSettings?.(invocation.readConfig)) ?? DEFAULT_QUERY_SETTINGS);
+        const maxWaitMs = maxWaitOverride ?? settings.maxWaitMs;
+        const minCoveragePercent =
+          invocation.options.requireComplete === true
+            ? 100
+            : (minCoverageOverride ?? settings.minCoveragePercent);
         const project =
           mode !== "keyword" || services.resolveProjectContext === undefined
             ? undefined

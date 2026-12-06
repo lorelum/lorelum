@@ -1,24 +1,14 @@
-import type {
-  BackendClient,
-  BackendRequestOptions,
-  ReadHint,
-  SessionRef,
-  ShellToolEvent,
-} from "@lorelum/backend/client";
-import { sessionRefSchema } from "@lorelum/backend/client";
+import type { BackendClient, BackendRequestOptions, ReadHint } from "@lorelum/backend/client";
 
-import { createProcessBackendClient } from "../backend/process-client.js";
+import { sessionRefFromEnvironment } from "../runtime/session-ref.js";
 
 const reportDeadlineMs = 350;
 
-type HintClient = Pick<BackendClient, "routeToolEvent" | "recordSuccessfulGet" | "readRecentHints">;
+type HintClient = Pick<BackendClient, "recordSuccessfulGet" | "readRecentHints">;
 
-function sessionRefFromEnvironment(): SessionRef | undefined {
-  const result = sessionRefSchema.safeParse({
-    hostKey: process.env.LORELUM_HOST_KEY,
-    sessionId: process.env.LORELUM_HOST_SESSION_ID,
-  });
-  return result.success ? result.data : undefined;
+async function defaultConnect(): Promise<HintClient> {
+  const { createProcessBackendClient } = await import("../backend/process-client.js");
+  return createProcessBackendClient();
 }
 
 async function optionalRequest<T>(
@@ -52,20 +42,13 @@ async function optionalRequest<T>(
 
 /** Optional hints never start the Backend or change the host command's result. */
 export function createOptionalPracticeHints(
-  connect: () => Promise<HintClient> = createProcessBackendClient,
+  connect: () => Promise<HintClient> = defaultConnect,
   diagnostics: { readonly onReadHintsError?: (error: unknown) => void } = {},
 ) {
   return {
-    async routeToolEvent(event: ShellToolEvent): Promise<void> {
-      if (event.toolKind !== "shell") return;
-      await optionalRequest(
-        connect,
-        (client, options) => client.routeToolEvent(event, options),
-        undefined,
-      );
-    },
     async recordSuccessfulGet(cwd: string, hint: ReadHint): Promise<void> {
       const session = sessionRefFromEnvironment();
+      if (session === undefined) return;
       await optionalRequest(
         connect,
         (client, options) => client.recordSuccessfulGet(cwd, hint, session, options),

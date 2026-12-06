@@ -63,10 +63,14 @@ export async function loadManifest(packRoot: string): Promise<LocalizationManife
 export async function canonicalDigests(
   canonical: ReadonlyMap<string, string>,
 ): Promise<Record<string, string>> {
+  const entries = await Promise.all(
+    [...canonical.entries()].map(
+      async ([path, text]) => [path, await computeLocalizationSourceDigest(text)] as const,
+    ),
+  );
   const result: Record<string, string> = {};
-  for (const [path, text] of canonical) {
-    // eslint-disable-next-line no-await-in-loop -- preserve deterministic digest traversal
-    result[path] = await computeLocalizationSourceDigest(text);
+  for (const [path, digest] of entries) {
+    result[path] = digest;
   }
   return result;
 }

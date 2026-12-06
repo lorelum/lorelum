@@ -3,9 +3,6 @@ import { z } from "zod";
 
 import { sessionRefSchema } from "../sessions/model";
 
-export { shellToolEventSchema } from "../sessions/model";
-export type { ShellToolEvent } from "../sessions/model";
-
 const absolutePathSchema = z.string().min(1).max(4_096).refine(isAbsolute);
 
 /** Metadata for a Practice that was successfully read; it is not adopted guidance. */

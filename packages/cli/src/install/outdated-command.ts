@@ -34,14 +34,16 @@ export function createOutdatedCommand(services: InstallCommandServices): Command
         const root = resolveInvocationStorageRoot(options.storeRoot, resolved.storageRoot);
         const targets = await installedTargets(resolved, root, specs);
         const releases = new RegistryReleases(resolved);
+        const checks = await Promise.all(
+          targets.map((target) => checkUpdate(releases, target, selector, "pack.outdated")),
+        );
         const items: ReportItem[] = [];
-        for (const target of targets) {
+        for (const [index, target] of targets.entries()) {
           const base = {
             name: target.name,
             ...(target.installed ? { installedVersion: target.installed.version } : {}),
           };
-          // eslint-disable-next-line no-await-in-loop -- bound descriptor retrieval and preserve ordered results.
-          const check = await checkUpdate(releases, target, selector, "pack.outdated");
+          const check = checks[index]!;
           switch (check.kind) {
             case "failed":
               log?.warn(

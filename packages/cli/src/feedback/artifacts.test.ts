@@ -101,3 +101,36 @@ test.skipIf(process.platform === "win32")(
     }
   },
 );
+
+test("accepts an output directory below a symlinked ancestor such as macOS /tmp or tmpdir", async () => {
+  const base = await mkdtemp(join(tmpdir(), "lorelum-feedback-ancestor-"));
+  const nested = join(base, "sub", "out");
+  try {
+    const value = report();
+    const published = await publishFeedbackArtifact(nested, value, renderReportMarkdown(value));
+    expect(JSON.parse(await readFile(published.reportPath, "utf8"))).toMatchObject({
+      summary: "Local report",
+    });
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+});
+
+test.skipIf(process.platform === "win32")(
+  "refuses a user-owned symlinked ancestor directory",
+  async () => {
+    const parent = await realpath(await mkdtemp(join(tmpdir(), "lorelum-feedback-link-ancestor-")));
+    const outside = join(parent, "outside");
+    const linkDir = join(parent, "redirect");
+    try {
+      await Bun.write(join(outside, ".keep"), "");
+      await symlink(outside, linkDir);
+      const value = report();
+      await expect(
+        publishFeedbackArtifact(join(linkDir, "reports"), value, renderReportMarkdown(value)),
+      ).rejects.toThrow("unsafe");
+    } finally {
+      await rm(parent, { recursive: true, force: true });
+    }
+  },
+);

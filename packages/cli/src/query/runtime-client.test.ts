@@ -144,7 +144,7 @@ test("model preparation observes the caller's full semantic wait budget", async 
 test("semantic query preserves resource details from a failed preparation status", async () => {
   const resource = {
     kind: "native",
-    file: "native/darwin-arm64/llama-server",
+    file: "native/darwin-arm64/lore-model",
     check: "missing",
   } as const;
   const preparation = loadingPreparation();

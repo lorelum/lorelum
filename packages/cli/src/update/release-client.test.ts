@@ -162,3 +162,21 @@ test("classifies GitHub 403 rate limits with reset metadata and falls back anony
     details: { status: 403, retryAfterSeconds: 120 },
   });
 });
+
+test("fails as invalid-response when pagination cap stops with zero candidates and more pages remain", async () => {
+  let page = 0;
+  await expect(
+    listReleases("stable", target, async () => {
+      page += 1;
+      return new Response(JSON.stringify([]), {
+        headers: {
+          link: `<https://api.github.com/repos/lorelum/lorelum/releases?page=${page + 1}>; rel="next"`,
+        },
+      });
+    }),
+  ).rejects.toMatchObject({
+    name: "ReleaseCheckError",
+    kind: "invalid-response",
+  });
+  expect(page).toBe(3);
+});

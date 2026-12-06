@@ -65,10 +65,10 @@ test("Agent-bound text keeps the full command response and attaches one local pr
   });
 });
 
-test("Agent-bound JSON can schedule a check without consuming or changing the envelope", async () => {
+test("Agent-bound JSON skips automatic update polling and preserves the envelope", async () => {
   const result = await invoke(["query", "fixture", "--json"]);
   expect(result.code).toBe(0);
-  expect(result.deliveries).toEqual([false]);
+  expect(result.deliveries).toEqual([]);
   expect(result.stdout.trim().split("\n")).toHaveLength(1);
   const response = JSON.parse(result.stdout);
   expect(response.data).toEqual({ mode: "semantic", results: [] });

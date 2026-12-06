@@ -324,7 +324,7 @@ test("documents required invocation constraints and preserves logs --limit range
   expect(logsDescribe.value).toContain("(1-1000)");
 });
 
-test("runs offline with no Store, Backend, or network and persists one lifecycle log", async () => {
+test("runs offline with no Store, Backend, or network and skips disk log noise unless --debug is set", async () => {
   const home = await mkdtemp(join(tmpdir(), "lorelum-help-offline-"));
   try {
     for (const args of [[], ["--help"], ["pack", "--help"], ["query", "--help"]]) {
@@ -335,12 +335,23 @@ test("runs offline with no Store, Backend, or network and persists one lifecycle
       expect(result.stdout).toContain("Usage: lore");
     }
 
-    const logs = await readManagedLogs({
+    const beforeDebug = await readManagedLogs({
       rootDirectory: join(home, ".lorelum", "logs"),
       limit: 50,
     });
-    const completed = logs.records.filter((record) => record.message === "cli.command.completed");
-    expect(completed).toHaveLength(4);
+    expect(beforeDebug.records).toHaveLength(0);
+
+    const debugHelp = await runCliProcess(["--debug", "--help"], home);
+    expect(debugHelp.exitCode).toBe(0);
+    const afterDebug = await readManagedLogs({
+      rootDirectory: join(home, ".lorelum", "logs"),
+      limit: 50,
+    });
+    const completed = afterDebug.records.filter(
+      (record) => record.message === "cli.command.completed",
+    );
+    expect(completed).toHaveLength(1);
+    expect(completed[0]?.context?.command).toBe("describe");
   } finally {
     await rm(home, { recursive: true, force: true });
   }

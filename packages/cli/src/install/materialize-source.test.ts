@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { CliError, cliErrorCodes } from "../runtime/errors.js";
-import { runFixtureGit } from "./git-test-support.js";
+import { runFixtureGit } from "./git.test-helper.js";
 import {
   gitEnvironment,
   localGitEnvironment,

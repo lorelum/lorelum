@@ -4,12 +4,9 @@ import {
   clearHintWorkingSet,
   createSessionService,
   dropHintFromWorkingSet,
-  hostKeySchema,
   loadHintWorkingSet,
   pinHintInWorkingSet,
-  sessionRefSchema,
   unpinHintInWorkingSet,
-  type SessionRef,
 } from "@lorelum/backend/client";
 import { ID_REGEX } from "@lorelum/format";
 
@@ -17,6 +14,12 @@ import type { JsonSchema, JsonValue } from "../output/protocol.js";
 import type { TextRenderer } from "../output/render.js";
 import type { CommandDefinition, CommandOption } from "../registry.js";
 import { CliError, frameworkErrorCodes, invalidInvocationError } from "../runtime/errors.js";
+import {
+  HOST_KEYS,
+  parseSessionRef,
+  sessionRefFromEnvironment,
+  type SessionRef,
+} from "../runtime/session-ref.js";
 
 export const hintErrorCodes = Object.freeze({
   sessionRequired: "hint.session-required",
@@ -41,7 +44,7 @@ const sessionScopeOptions: readonly CommandOption[] = Object.freeze([
     description: "Target host key when running outside a host-bound shell (pair with --session).",
     value: { name: "host-key", required: true },
     optionRequired: false,
-    values: [...hostKeySchema.options],
+    values: [...HOST_KEYS],
   },
   {
     longFlag: "--session",
@@ -163,29 +166,23 @@ function resolveSessionScope(
         "Pass both --host <host-key> and --session <session-id> together, or omit both inside a host-bound shell.",
       );
     }
-    const parsed = sessionRefSchema.safeParse({
-      hostKey: explicitHost,
-      sessionId: explicitSession,
-    });
-    if (!parsed.success) {
+    const parsed = parseSessionRef(explicitHost, explicitSession);
+    if (parsed === undefined) {
       throw invalidInvocationError(
         "Provide a supported --host and a single-segment safe --session ID.",
       );
     }
-    return parsed.data;
+    return parsed;
   }
 
-  const parsed = sessionRefSchema.safeParse({
-    hostKey: environment.LORELUM_HOST_KEY,
-    sessionId: environment.LORELUM_HOST_SESSION_ID,
-  });
-  if (!parsed.success) {
+  const parsed = sessionRefFromEnvironment(environment);
+  if (parsed === undefined) {
     throw new CliError(
       hintErrorCodes.sessionRequired,
       "No active host session found. Run inside a host-bound shell or pass --host <host-key> --session <session-id>.",
     );
   }
-  return parsed.data;
+  return parsed;
 }
 
 function requirePracticeId(id: string | undefined, commandPath: string): string {

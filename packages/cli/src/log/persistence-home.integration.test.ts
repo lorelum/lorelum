@@ -88,12 +88,11 @@ test.skipIf(process.platform === "win32")(
       expect(rootBefore & 0o777).toBe(0o755);
 
       const cliDirectory = join(home, ".lorelum", "logs", "cli");
-      const [daySegment] = await readdir(cliDirectory);
-      if (daySegment === undefined) throw new Error("Expected one day segment directory.");
-      const segmentFile = join(cliDirectory, daySegment, `${envelope.diagnostics.traceId}.jsonl`);
+      const [dailyFile] = await readdir(cliDirectory);
+      if (dailyFile === undefined) throw new Error("Expected one daily CLI log file.");
+      const segmentFile = join(cliDirectory, dailyFile);
       expect(fullMode((await lstat(join(home, ".lorelum", "logs"))).mode) & 0o777).toBe(0o700);
       expect(fullMode((await lstat(cliDirectory)).mode) & 0o777).toBe(0o700);
-      expect(fullMode((await lstat(join(cliDirectory, daySegment))).mode) & 0o777).toBe(0o700);
       expect(fullMode((await lstat(segmentFile)).mode) & 0o777).toBe(0o600);
 
       const readBack = await runCliInHome(home, [

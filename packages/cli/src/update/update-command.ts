@@ -126,14 +126,22 @@ export function createCliUpdateCommand(services: UpdateServices = {}): CommandDe
           codes.applyUnsupported,
           "The default installer entry changed or its bundled installer is missing. Nothing was installed; use your original installer to update.",
         );
-      (services.progress ?? process.stderr).write(
-        `Installing Lorelum ${result.latestVersion}...\n`,
-      );
+      const progressWriter = services.progress ?? process.stderr;
+      progressWriter.write(`Installing Lorelum ${result.latestVersion}...\n`);
       let installed = false;
       let failureReason: InstallerFailure["reason"] = "unknown";
       let installError: unknown;
       try {
-        installed = await (services.install ?? runInstaller)(current, result.latestVersion!);
+        installed =
+          services.install !== undefined
+            ? await services.install(current, result.latestVersion!)
+            : await runInstaller(
+                current,
+                result.latestVersion!,
+                process.platform,
+                process.env,
+                progressWriter,
+              );
       } catch (error) {
         installError = error;
         // Only recognized categories cross this boundary; never relay raw
@@ -226,7 +234,7 @@ function renderUpdate(value: JsonValue): string {
     if (result.status === "available")
       lines.push(
         result.canApply
-          ? `Review them, then run: lore update --apply${result.channel !== defaultChannel() ? ` --channel ${result.channel}` : ""}`
+          ? `Review them, then run: lore update --apply${result.channel !== defaultChannel(result.currentVersion) ? ` --channel ${result.channel}` : ""}`
           : "Update using your original installation method.",
       );
   }

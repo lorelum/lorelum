@@ -1,8 +1,10 @@
 import { createModelProgressReporter } from "./progress";
 import type { OutputWriter } from "../output/protocol";
-import { lifecycleCommand } from "../backend/common";
+import { backendCliError } from "../backend/error";
+import { frameworkErrorCodes } from "../runtime/errors";
 import type { BackendClient } from "@lorelum/backend/client";
 import {
+  BackendError,
   backendErrorCodes,
   embeddingErrorCodes,
   EmbeddingError,
@@ -83,25 +85,36 @@ export function createModelCommands(services: ModelCommandServices): readonly Co
       ["status", "statusModel", "Report embedding model status without loading it."],
       ["unload", "unloadModel", "Unload the embedding model."],
     ] as const
-  ).map(([name, operation, summary]) =>
-    lifecycleCommand({
-      name: `model.${name}`,
-      summary,
-      resultSchema: modelStatusResultSchema,
-      errorCodes: [...backendErrorCodes, ...embeddingErrorCodes],
-      execute: async (invocation) => {
+  ).map(([name, operation, summary]) => ({
+    name: `model.${name}`,
+    summary,
+    positionals: [],
+    options: [],
+    resultSchema: modelStatusResultSchema,
+    errorCodes: [...frameworkErrorCodes, ...backendErrorCodes, ...embeddingErrorCodes],
+    exitCodes: [0, 2],
+    async handler(invocation) {
+      try {
         const client = await services.createClient(
           invocation.traceId,
           invocation.options.debug === true,
         );
-        return toResult(
-          operation === "loadModel"
-            ? await client.loadModel({
-                onProgress: createModelProgressReporter(services.progressWriter ?? process.stderr),
-              })
-            : await client[operation](),
-        );
-      },
-    }),
-  );
+        return {
+          data: toResult(
+            operation === "loadModel"
+              ? await client.loadModel({
+                  onProgress: createModelProgressReporter(
+                    services.progressWriter ?? process.stderr,
+                  ),
+                })
+              : await client[operation](),
+          ),
+        };
+      } catch (error) {
+        if (error instanceof BackendError || error instanceof EmbeddingError)
+          throw await backendCliError(error);
+        throw error;
+      }
+    },
+  }));
 }

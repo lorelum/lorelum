@@ -1,5 +1,11 @@
 import { defaultLogDirectory } from "@lorelum/config";
-import { collectTraceLogs, type LogContext, type LogRecord, type TraceId } from "@lorelum/log";
+import {
+  collectTraceLogs,
+  type LogContext,
+  type LogRecord,
+  type TraceId,
+  type TraceLogCollection,
+} from "@lorelum/log";
 
 export interface TraceDiagnosticFact {
   readonly event: string;
@@ -78,19 +84,11 @@ function factFromRecord(record: LogRecord): TraceDiagnosticFact {
   };
 }
 
-/**
- * A narrow feedback-default projection. It reads only managed same-trace
- * records and intentionally drops generic context such as query/raw output.
- */
-export async function readTraceDiagnosticFacts(
+/** Projects diagnostic facts from an already-collected trace log set without re-scanning disk. */
+export function projectTraceDiagnosticFacts(
   traceId: TraceId,
-  options: ReadTraceDiagnosticFactsOptions = {},
-): Promise<TraceDiagnosticProjection> {
-  const collection = await collectTraceLogs({
-    rootDirectory: options.logDirectory ?? defaultLogDirectory(),
-    traceId,
-    limit: 1_000,
-  });
+  collection: TraceLogCollection,
+): TraceDiagnosticProjection {
   const direct = collection.directRecords.filter(
     (record) =>
       record.level === "error" ||
@@ -111,4 +109,20 @@ export async function readTraceDiagnosticFacts(
         ? [...new Set([...collection.missing, "trace-diagnostics-not-found"])]
         : collection.missing,
   };
+}
+
+/**
+ * A narrow feedback-default projection. It reads only managed same-trace
+ * records and intentionally drops generic context such as query/raw output.
+ */
+export async function readTraceDiagnosticFacts(
+  traceId: TraceId,
+  options: ReadTraceDiagnosticFactsOptions = {},
+): Promise<TraceDiagnosticProjection> {
+  const collection = await collectTraceLogs({
+    rootDirectory: options.logDirectory ?? defaultLogDirectory(),
+    traceId,
+    limit: 1_000,
+  });
+  return projectTraceDiagnosticFacts(traceId, collection);
 }

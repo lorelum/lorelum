@@ -1,40 +1,28 @@
 #!/usr/bin/env bun
 
-import { hasDaemonLaunchEnvironment } from "@lorelum/backend/config";
-import { sessionRefSchema } from "@lorelum/backend/client";
-import { commandHelpInvocation, commandShellPath } from "./command-path.js";
-import { createProgram, type CliRuntime } from "./create-program.js";
-import { writeHelpResponse } from "./help/render.js";
 import {
-  createHookEndpoint,
-  hookStartEvents,
-  parseHookInvocation,
-  type HookServiceOverrides,
-} from "./hook/command.js";
-import { runHook } from "./hook/runner.js";
-import type { TextInput } from "./hook/types.js";
-import { resolveOutputFormat } from "./output/format-selection.js";
-import { renderResult, type OutputFormat } from "./output/render.js";
+  loadConfig,
+  resolveLoggingSettings,
+  type ConfigDocument,
+  type ConfigReader,
+} from "@lorelum/config";
+import {
+  createTraceId,
+  noopEmitter,
+  type LogContext,
+  type Logger as LocalLogger,
+  type TraceId,
+} from "@lorelum/log";
+import type { CliRuntime } from "./create-program.js";
+import type { HookServiceOverrides } from "./hook/command.js";
+import { extractHookPayloadMeta, parseHookInvocation } from "./hook/parse-invocation.js";
+import type { HookHost, HookRunResult, JsonObject, TextInput } from "./hook/types.js";
 import type { OutputWriter } from "./output/protocol.js";
-import {
-  commandRegistry,
-  discoveryCommandName,
-  rootCommand,
-  snapshotCommandDefinitions,
-  type CommandDefinition,
-  type KnownCommand,
-} from "./registry.js";
-import { invalidInvocationError, toVisibleCliError } from "./runtime/errors.js";
+import type { OutputFormat } from "./output/render.js";
+import type { CommandDefinition, KnownCommand } from "./registry.js";
 import type { LogLevel } from "./runtime/logger.js";
-import { configurationFailureFrom } from "./runtime/config-failure.js";
-import { createProcessLogRuntime } from "./log/runtime.js";
-import { createTraceId, noopEmitter, type TraceId } from "@lorelum/log";
-import { toolVersion } from "./output/protocol.js";
-import {
-  createAutoUpdateService,
-  runAutoUpdateWorker,
-  type AutoUpdateService,
-} from "./update/auto-check.js";
+import { sessionRefFromEnvironment } from "./runtime/session-ref.js";
+import type { AutoUpdateService } from "./update/auto-check.js";
 
 export interface RunOptions {
   /** Complete registry replacement; omit to use the immutable built-in `commandRegistry`. */
@@ -57,38 +45,236 @@ export interface RunOptions {
   environment?: Readonly<Record<string, string | undefined>>;
 }
 
+function isSimpleVersionInvocation(arguments_: readonly string[]): OutputFormat | undefined {
+  if (arguments_.length === 1 && (arguments_[0] === "--version" || arguments_[0] === "-V")) {
+    return "text";
+  }
+  if (arguments_.length === 2) {
+    const [a, b] = arguments_;
+    if (
+      (a === "--json" && (b === "--version" || b === "-V")) ||
+      ((a === "--version" || a === "-V") && b === "--json")
+    ) {
+      return "json";
+    }
+  }
+  return undefined;
+}
+
+interface BufferedHookEvent {
+  readonly level: "warn" | "error";
+  readonly message: string;
+  readonly context?: LogContext;
+  readonly error?: unknown;
+}
+
+function createBufferedHookLogger(
+  host: HookHost,
+  events: BufferedHookEvent[],
+  baseContext: LogContext = {},
+): LocalLogger {
+  return {
+    source: `hook.${host}`,
+    level: "info",
+    debug() {},
+    info() {},
+    warn(message, context, error) {
+      events.push({
+        level: "warn",
+        message,
+        context: context === undefined ? baseContext : { ...baseContext, ...context },
+        error,
+      });
+    },
+    error(message, context, error) {
+      events.push({
+        level: "error",
+        message,
+        context: context === undefined ? baseContext : { ...baseContext, ...context },
+        error,
+      });
+    },
+    with(extra) {
+      return createBufferedHookLogger(host, events, { ...baseContext, ...extra });
+    },
+  };
+}
+
+function isMeaningfulHookResponse(host: HookHost, response: JsonObject): boolean {
+  const keys = Object.keys(response);
+  if (keys.length === 0) return false;
+  // Antigravity PreToolUse must return `{ decision: "allow" }` on no-op calls.
+  if (host === "agy" && keys.length === 1 && response.decision === "allow") return false;
+  return true;
+}
+
 /** Executes one argv invocation and owns its single protocol response and exit code. */
 export async function run(arguments_: string[], options: RunOptions = {}): Promise<number> {
   const stdout = options.stdout ?? process.stdout;
   const stderr = options.stderr ?? process.stderr;
   const traceId = options.traceId ?? createTraceId();
+
+  // Fast path: Hooks never need Commander, CLI command registry, or Engine/Format unless triggered.
   const hook = parseHookInvocation(arguments_);
   if (hook !== undefined) {
-    const runtime = await createProcessLogRuntime(stderr, traceId, {
-      debug: hook.debug ?? false,
-      source: "hook",
-      host: hook.host,
-      ...(options.logDirectory === undefined ? {} : { rootDirectory: options.logDirectory }),
-      persist:
-        (options.stdout === undefined && options.stderr === undefined) ||
-        options.logDirectory !== undefined,
-    });
+    const startedAt = Date.now();
+    let serialized: string | undefined;
+    let stdinError: unknown;
     try {
-      runtime.log.info("hook.started", { event: hookStartEvents[hook.host] });
-      return await runHook(
-        createHookEndpoint(hook.host, options.hookServices, hook.storeRoot, runtime.log),
-        {
-          host: hook.host,
-          stdin: options.stdin ?? standardInput,
-          stdout,
-          stderr,
-          log: runtime.log,
-        },
+      serialized = await (options.stdin ?? standardInput).text();
+    } catch (error) {
+      stdinError = error;
+    }
+    let parsedPayload: unknown;
+    if (serialized !== undefined) {
+      try {
+        parsedPayload = JSON.parse(serialized);
+      } catch {
+        parsedPayload = undefined;
+      }
+    }
+    const meta = extractHookPayloadMeta(hook.host, parsedPayload);
+    let configDocument: Promise<ConfigDocument> | undefined;
+    const readConfig: ConfigReader = () => (configDocument ??= loadConfig());
+    const logging = await resolveLoggingSettings({ debug: hook.debug ?? false, readConfig });
+    const persist =
+      (options.stdout === undefined && options.stderr === undefined) ||
+      options.logDirectory !== undefined;
+    const eagerLogging =
+      logging.effectiveLevel === "debug" ||
+      logging.kind === "fallback" ||
+      options.logDirectory !== undefined;
+
+    const [{ createHookEndpoint }, { runHook }, logRuntimeModule] = await Promise.all([
+      import("./hook/command.js"),
+      import("./hook/runner.js"),
+      eagerLogging ? import("./log/runtime.js") : Promise.resolve(undefined),
+    ]);
+    let runtime =
+      eagerLogging && logRuntimeModule !== undefined
+        ? await logRuntimeModule.createProcessLogRuntime(stderr, traceId, {
+            debug: hook.debug ?? false,
+            source: "hook",
+            host: hook.host,
+            ...(meta.session === undefined ? {} : { session: meta.session }),
+            ...(options.logDirectory === undefined ? {} : { rootDirectory: options.logDirectory }),
+            persist,
+            readConfig,
+          })
+        : undefined;
+
+    const bufferedEvents: BufferedHookEvent[] = [];
+    const hookLogger = runtime?.log ?? createBufferedHookLogger(hook.host, bufferedEvents);
+
+    let runResult: HookRunResult | undefined;
+    try {
+      const endpoint = await createHookEndpoint(
+        hook.host,
+        options.hookServices,
+        hook.storeRoot,
+        hookLogger,
+        readConfig,
       );
+      const hookStdin: TextInput =
+        stdinError !== undefined
+          ? { text: () => Promise.reject(stdinError) }
+          : { text: async () => serialized ?? "" };
+      const exitCode = await runHook(endpoint, {
+        host: hook.host,
+        stdin: hookStdin,
+        stdout,
+        stderr,
+        ...(runtime === undefined ? {} : { log: runtime.log }),
+        onResult(result) {
+          runResult = result;
+        },
+      });
+      const hasAction =
+        runResult !== undefined &&
+        !runResult.degraded &&
+        isMeaningfulHookResponse(hook.host, runResult.response);
+      const meaningful = bufferedEvents.length > 0 || runResult?.degraded === true || hasAction;
+      if (meaningful && (persist || runtime !== undefined)) {
+        if (runtime === undefined) {
+          const { createProcessLogRuntime } = await import("./log/runtime.js");
+          runtime = await createProcessLogRuntime(stderr, traceId, {
+            debug: hook.debug ?? false,
+            source: "hook",
+            host: hook.host,
+            ...(meta.session === undefined ? {} : { session: meta.session }),
+            ...(options.logDirectory === undefined ? {} : { rootDirectory: options.logDirectory }),
+            persist,
+            readConfig,
+          });
+          for (const event of bufferedEvents) {
+            runtime.log[event.level](event.message, event.context, event.error);
+          }
+          if (runResult?.degraded) {
+            runtime.log.error(
+              "hook.degraded",
+              {
+                host: hook.host,
+                ...(meta.event === undefined ? {} : { event: meta.event }),
+                durationMs: Date.now() - startedAt,
+              },
+              runResult.error,
+            );
+          }
+        }
+        if (hasAction) {
+          runtime.log.info("hook.completed", {
+            ...(meta.event === undefined ? {} : { event: meta.event }),
+            durationMs: Date.now() - startedAt,
+          });
+        }
+      }
+      return exitCode;
     } finally {
-      await runtime.flush();
+      await runtime?.flush();
     }
   }
+
+  // Fast path: plain `--version` / `-V` skips loading the 42-command registry, Commander, and Engine.
+  const simpleVersionFormat =
+    options.registry === undefined &&
+    options.runtime === undefined &&
+    options.logDirectory === undefined
+      ? isSimpleVersionInvocation(arguments_)
+      : undefined;
+  if (simpleVersionFormat !== undefined) {
+    const [{ createVersionData }, { renderResult }, { renderVersionText }] = await Promise.all([
+      import("./version.js"),
+      import("./output/render.js"),
+      import("./output/presentation.js"),
+    ]);
+    renderResult(stdout, simpleVersionFormat, {
+      kind: "success",
+      command: "version",
+      data: await createVersionData(import.meta.path),
+      textRenderer: renderVersionText,
+      diagnostics: { traceId },
+    });
+    return 0;
+  }
+
+  const [
+    { commandHelpInvocation, commandShellPath },
+    { writeHelpResponse },
+    { resolveOutputFormat },
+    { renderResult },
+    { commandRegistry, discoveryCommandName, rootCommand, snapshotCommandDefinitions },
+    { invalidInvocationError, toVisibleCliError },
+    { configurationFailureFrom },
+  ] = await Promise.all([
+    import("./command-path.js"),
+    import("./help/render.js"),
+    import("./output/format-selection.js"),
+    import("./output/render.js"),
+    import("./registry.js"),
+    import("./runtime/errors.js"),
+    import("./runtime/config-failure.js"),
+  ]);
+
   const invocationId = crypto.randomUUID();
   const startedAt = Date.now();
   let command: KnownCommand | "unknown" = "unknown";
@@ -96,38 +282,40 @@ export async function run(arguments_: string[], options: RunOptions = {}): Promi
   let outputFormat: OutputFormat = "text";
   let visibleErrorCodes = rootCommand.errorCodes;
 
+  const definitions =
+    options.registry === undefined ? commandRegistry : snapshotCommandDefinitions(options.registry);
+  const selection = resolveOutputFormat(arguments_, definitions);
+  const isStaticReadOnly =
+    selection.canShortCircuitHelp ||
+    selection.helpRequested ||
+    selection.response?.command === "version" ||
+    (selection.definition === rootCommand &&
+      selection.format === "text" &&
+      arguments_.length === 0);
+  const shouldPersist =
+    ((options.stdout === undefined && options.stderr === undefined) ||
+      options.logDirectory !== undefined) &&
+    (!isStaticReadOnly || selection.debugRequested);
+
+  const session = sessionRefFromEnvironment(options.environment ?? process.env);
   const processRuntime =
     options.runtime === undefined
-      ? await createProcessLogRuntime(stderr, traceId, {
-          debug: arguments_.includes("--debug"),
+      ? await (
+          await import("./log/runtime.js")
+        ).createProcessLogRuntime(stderr, traceId, {
+          debug: selection.debugRequested,
+          ...(session === undefined ? {} : { session }),
           ...(options.logDirectory === undefined ? {} : { rootDirectory: options.logDirectory }),
-          persist:
-            (options.stdout === undefined && options.stderr === undefined) ||
-            options.logDirectory !== undefined,
+          persist: shouldPersist,
         })
       : undefined;
-  const runtime = options.runtime ?? processRuntime;
-  if (runtime === undefined) throw new Error("CLI runtime was not constructed.");
+  const runtime = options.runtime ?? processRuntime!;
   const diagnostics = runtime.diagnostics ?? noopEmitter;
-  if (arguments_.includes("--debug")) runtime.log?.debug("command.debug-enabled", { invocationId });
-  diagnostics.emit({
-    time: new Date().toISOString(),
-    level: "info",
-    component: "cli",
-    event: "cli.command.started",
-    traceId,
-    invocationId,
-  });
+  if (selection.debugRequested) runtime.log?.debug("command.debug-enabled", { invocationId });
+
   try {
-    const definitions =
-      options.registry === undefined
-        ? commandRegistry
-        : snapshotCommandDefinitions(options.registry);
-    const selection = resolveOutputFormat(arguments_, definitions);
     if (selection.definition !== rootCommand || selection.response !== undefined) {
       command = selection.commandName as KnownCommand | "unknown";
-    } else if (selection.helpTarget?.kind === "group" && selection.canShortCircuitHelp) {
-      command = discoveryCommandName;
     }
     outputFormat = selection.format;
     visibleErrorCodes = selection.definition?.errorCodes ?? rootCommand.errorCodes;
@@ -138,9 +326,12 @@ export async function run(arguments_: string[], options: RunOptions = {}): Promi
     }
     if (selection.canShortCircuitHelp && selection.helpTarget !== undefined) {
       if (selection.logLevel !== undefined) runtime.logger.setLevel(selection.logLevel as LogLevel);
-      if (selection.helpTarget.kind === "group") command = discoveryCommandName;
+      if (selection.helpTarget.kind === "root" || selection.helpTarget.kind === "group") {
+        command = discoveryCommandName;
+      }
       writeHelpResponse(stdout, outputFormat, selection.helpTarget, definitions, traceId);
     } else {
+      const { createProgram } = await import("./create-program.js");
       const program = createProgram(
         runtime,
         stdout,
@@ -153,21 +344,17 @@ export async function run(arguments_: string[], options: RunOptions = {}): Promi
             commandExitCode = exitCode;
           },
           async updateNotice(name, format, commandOptions) {
+            if (format !== "text") return undefined;
             if (!agentUpdateCommands.has(name)) return undefined;
             // Use the parsed option so keyword never enters the automatic sidecar.
             if (name === "query" && commandOptions.mode === "keyword") return undefined;
-            const environment = options.environment ?? process.env;
-            const session = sessionRefSchema.safeParse({
-              hostKey: environment.LORELUM_HOST_KEY,
-              sessionId: environment.LORELUM_HOST_SESSION_ID,
-            });
-            if (!session.success) return undefined;
-            return (
+            if (session === undefined) return undefined;
+            const autoUpdate =
               options.autoUpdate ??
-              createAutoUpdateService(
+              (await import("./update/auto-check.js")).createAutoUpdateService(
                 runtime.readConfig === undefined ? {} : { readConfig: runtime.readConfig },
-              )
-            ).poll(format === "text");
+              );
+            return autoUpdate.poll(true);
           },
         },
         definitions,
@@ -246,15 +433,29 @@ const standardInput: TextInput = {
   text: () => Bun.stdin.text(),
 };
 
-const agentUpdateCommands: ReadonlySet<string> = new Set(["query", "get", "list", "pack.list"]);
+const agentUpdateCommands: ReadonlySet<string> = new Set(["query", "get", "pack.list"]);
+
+function hasDaemonLaunchEnv(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): boolean {
+  return (
+    Boolean(env.LORELUM_BACKEND_DIRECTORY) &&
+    Boolean(env.LORELUM_BACKEND_INSTANCE) &&
+    Boolean(env.LORELUM_BACKEND_PORT)
+  );
+}
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
-  if (await runAutoUpdateWorker(args)) {
-    // The private, finite worker owns its own network deadline and has no output.
+  if (args[0] === "--internal-update-check") {
+    const { runAutoUpdateWorker } = await import("./update/auto-check.js");
+    await runAutoUpdateWorker(args);
   } else if (isInternalBackendDaemonLaunch(args)) {
-    const { currentBuildInfo } = await import("@lorelum/backend/control");
-    const { runBackendDaemon } = await import("@lorelum/backend/daemon");
+    const [{ currentBuildInfo }, { runBackendDaemon }, { toolVersion }] = await Promise.all([
+      import("@lorelum/backend/control"),
+      import("@lorelum/backend/daemon"),
+      import("./output/protocol.js"),
+    ]);
     await runBackendDaemon({ build: await currentBuildInfo(import.meta.path, toolVersion) });
   } else {
     process.exitCode = await run(args);
@@ -264,9 +465,10 @@ if (import.meta.main) {
 export function isInternalBackendServeInvocation(args: readonly string[]): boolean {
   return args.length === 1 && args[0] === "--internal-backend-serve";
 }
+
 export function isInternalBackendDaemonLaunch(
   args: readonly string[],
   environment?: Readonly<Record<string, string | undefined>>,
 ): boolean {
-  return isInternalBackendServeInvocation(args) && hasDaemonLaunchEnvironment(environment);
+  return isInternalBackendServeInvocation(args) && hasDaemonLaunchEnv(environment);
 }

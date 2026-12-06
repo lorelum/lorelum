@@ -277,7 +277,7 @@ test("returns preparing as a successful exit-1 result", async () => {
 test("surfaces a terminal embedding failure instead of an indexing result", async () => {
   const resource = {
     kind: "native",
-    file: "native/darwin-arm64/llama-server",
+    file: "native/darwin-arm64/lore-model",
     check: "missing",
   } as const;
   const result = await invoke(

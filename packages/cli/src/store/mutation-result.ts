@@ -45,13 +45,6 @@ export const mutationResultProperties: Readonly<Record<string, JsonSchema>> = {
   cleanupPending: { type: "boolean" },
 };
 
-export const mutationResultSchema: JsonSchema = {
-  type: "object",
-  additionalProperties: false,
-  required: mutationResultRequired,
-  properties: mutationResultProperties,
-};
-
 export interface MutationResultData {
   readonly generation: number;
   readonly effectiveRevision: number;

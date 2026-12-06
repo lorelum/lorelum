@@ -1,4 +1,4 @@
-import type { SessionRef } from "@lorelum/backend/client";
+import type { SessionRef } from "../runtime/session-ref.js";
 import type { JsonValue, OutputWriter } from "../output/protocol.js";
 import type { Logger } from "@lorelum/log";
 
@@ -37,10 +37,17 @@ export interface HookEndpoint {
   fallback(payload: unknown): JsonObject;
 }
 
+export interface HookRunResult {
+  readonly response: JsonObject;
+  readonly degraded: boolean;
+  readonly error?: unknown;
+}
+
 export interface HookIO {
   readonly host: HookHost;
   readonly stdin: TextInput;
   readonly stdout: OutputWriter;
   readonly stderr: OutputWriter;
   readonly log?: Logger;
+  readonly onResult?: (result: HookRunResult) => void;
 }
