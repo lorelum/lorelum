@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "buildIdentity": "9d89aa588f39fe56897c3ca6c427a958886598f2c73d63938a10a6a8be953423",
+  "buildIdentity": "472f19331602ead383c3707350c35c8ed935266e1fd93481bba82dd54aa7331c",
   "recipeIdentity": "c58d534882ba95dcaa405c1864f45ba1b63a12cdab62d52126847a308ae64b3c",
   "platform": "win32",
   "arch": "x64",
@@ -34,7 +34,7 @@
     {
       "path": "lore-model.exe",
       "bytes": 964909,
-      "sha256": "52ea890792b17c10ab731047f1228d9c3f377e6261597f4f7be884657a6623ac"
+      "sha256": "88414be1b7a137aa8635c4cdaf190debe6424cc9c38ef39995cac9425b132678"
     },
     {
       "path": "THIRD_PARTY_NOTICES.txt",

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "buildIdentity": "fb7ab88c449f868c8383b18a05e02781eb2114f3b45ebf2fe289a1d1aa5f4e50",
+  "buildIdentity": "a5421ee4274bbbb14b5d1711f08f55420b7e0a682faeb368829e45a4ad86b860",
   "recipeIdentity": "f02e47863563325c7e7e37bbeeeea37431d02eefe9446ae72f860fc6399995de",
   "platform": "linux",
   "arch": "x64",
@@ -28,8 +28,8 @@
   "files": [
     {
       "path": "lore-model",
-      "bytes": 321792,
-      "sha256": "e2604de0eec59b217bc9cd1d36371fa51e7857bbd2793e5a8174f818d3f1bb71"
+      "bytes": 321840,
+      "sha256": "620c9a805985c3ce14fe08eb80334febccf3eba5b15b54a86656fdf018eab770"
     },
     {
       "path": "THIRD_PARTY_NOTICES.txt",
