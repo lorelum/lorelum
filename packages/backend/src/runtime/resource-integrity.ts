@@ -1,11 +1,10 @@
 /* eslint-disable no-await-in-loop -- Digest reads must be bounded and ordered. */
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
-import { createHash } from "node:crypto";
 import { noopEmitter, type LogEmitter } from "@lorelum/log";
 import { EmbeddingError, type ResourceFailure } from "../modules/embedding/errors";
 
-const HASH_CHUNK_BYTES = 256 * 1024;
+const HASH_CHUNK_BYTES = 4 * 1024 * 1024;
 
 type ResourceIdentity = Pick<ResourceFailure, "kind" | "file">;
 
@@ -58,7 +57,7 @@ export async function verifyResource(
   });
   const file = await open(
     path,
-    constants.O_RDONLY | (resource.kind === "native" ? constants.O_NOFOLLOW : 0),
+    constants.O_RDONLY | (resource.kind === "native" ? (constants.O_NOFOLLOW ?? 0) : 0),
   ).catch((error: unknown) => {
     if (signal.aborted) throw error;
     throw invalid(
@@ -94,8 +93,8 @@ export async function verifyResource(
         ),
       );
     }
-    const hash = createHash("sha256");
-    const chunk = Buffer.allocUnsafe(HASH_CHUNK_BYTES);
+    const hash = new Bun.CryptoHasher("sha256");
+    const chunk = Buffer.allocUnsafe(Math.min(HASH_CHUNK_BYTES, Math.max(1, bytes)));
     let size = 0;
     while (true) {
       signal.throwIfAborted();

@@ -35,7 +35,7 @@ build/rebuild 被 Backend 接受后，CLI 最多观察约一秒。ready 时直�
 lore --store-root /path/to/store index operation <operation-id>
 ```
 
-`index operation` 只读取指定 operation，不会启动 Backend。daemon restart 后未完成 target 保留进度并进入 `waiting-for-source`；下一次同一 Store 或同一 `projectRootId` 的 query/build/rebuild 会 reattach 当前 source 并继续。已确认失败的 operation 保留稳定错误码并以 exit code `2` 返回；它不会再被表示为 `queued`、`preparing` 或 `building`。journal 不保存项目绝对路径、Practice 正文或私有异常信息。
+`index operation` 只读取当前 daemon 内存中的指定 operation，不会启动 Backend。daemon 重启后旧 operation ID 会返回 `backend.operation-expired`，但已完成的 batch progress 和向量仍保留在缓存中，下一次同一 Store 或项目目录的 query/build/rebuild 会自动续建。已确认失败的 operation 保留稳定错误码并以 exit code `2` 返回；它不会再被表示为 `queued`、`preparing` 或 `building`。
 
 `index operation <operation-id>` 不读取当前 `query.retrievalMethod`，也不把 operation 改绑到新方法。已接受的 operation 继续使用其原 VectorExecution（encoding 与 method recipe）、Profile 和 artifact target；后续方法切换只影响新的 status/build/rebuild/query。
 
@@ -85,7 +85,7 @@ canonical Practice 仍在 LocalStore 或项目 layer source；artifact 不是正
 | --- | --- |
 | `query.config-invalid` | 本次 status/build/rebuild 读取的方法配置非法；修正 `query.retrievalMethod`。operation lookup 不读取当前方法配置。 |
 | `backend.*` | 自动启动未能安全完成，或 Backend 在操作中断开；检查 `lore backend ...`。 |
-| `backend.operation-expired` | 找不到该 operation 的持久记录；查看 `index status` 后按当前 context 再次 build。未完成且保留记录的 operation 重启后会显示为 `waiting-for-source`，并在下次同一 source command 时 reattach。 |
+| `backend.operation-expired` | 当前运行中的 daemon 不再持有该 operation（例如已重启或超容量淘汰）；查看 `index status` 或按当前 context 再次 query/build，已写入缓存的 batch 进度会自动续建。 |
 | `embedding.*` | 自动准备被禁用、失败或无法继续；已确认失败的 operation 会保留该码。查看 `lore model status`，修复后用 `lore model load` 重试。 |
 | `embedding.busy`、`backend.busy` | Backend 仍在启动、停止或处理模型状态转换；等待该状态收敛后重试。不同 index target 会被排队而不是因此返回 `backend.busy`。 |
 | `store.busy`、`store.recovery-required` | Store 正在变更或需要恢复；等待变更完成，或先修复 Store 后再重试。 |
@@ -95,4 +95,4 @@ canonical Practice 仍在 LocalStore 或项目 layer source；artifact 不是正
 
 `lore pack install` 在 canonical Pack commit 成功后，会对同一个 `--store-root` 提交普通 `index build`，同步时重新读取当前 `query.retrievalMethod`，与普通 query 和 index 命令一致：未设置时使用 multi-view，显式 single-vector 配置则继续使用 single。在短观察期内 ready 时，`indexSync.state` 为 `ready`；下载或索引仍在继续时，它为 `pending`，并携带 operation ID 和 phase。它会复用所选方法的 no-op 或增量规则，不会强制 rebuild。
 
-若 Backend 启动失败、自动下载失败或 index 发布失败，Pack 仍已安装，`pack install` 仍返回 `ok: true`，但 `data.indexSync.state` 是 `failed` 并给出稳定错误码和恢复提示。调用方依赖 semantic query 时必须检查 `ready`/`pending`/`failed`；显式 `index build` 可以在资源恢复后重试。持久的非终态 operation 在 daemon restart 后保留已验证 progress；ProjectContext 下会等待下一次同 source query/build/rebuild 安全 reattach，不会扫描或记录项目绝对路径。
+若 Backend 启动失败、自动下载失败或 index 发布失败，Pack 仍已安装，`pack install` 仍返回 `ok: true`，但 `data.indexSync.state` 是 `failed` 并给出稳定错误码和恢复提示。调用方依赖 semantic query 时必须检查 `ready`/`pending`/`failed`；显式 `index build` 可以在资源恢复后重试。未完成构建在 daemon 重启后会保留已写入缓存的 batch progress，下一次同 Store 或项目目录的 query/build/rebuild 会自动续建。

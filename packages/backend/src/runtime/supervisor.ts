@@ -16,25 +16,16 @@ import { BACKEND_URL, PROTOCOL_VERSION } from "../protocol/constants";
 import { BackendError } from "../protocol/errors";
 import type { BackendStatus } from "../modules/backend/model";
 import {
-  assessRuntimeActivity,
   grantTaskLease,
   initializeActivityRecord,
-  readActivityRecord,
   releaseTaskLease,
   removeActivityRecord,
   renewTaskLease,
-  setRuntimeActivity,
   withActivityLock,
   type LeaseGrant,
-  type RuntimeActivityAssessment,
   type RuntimeActivityReason,
 } from "./activity-state";
-import {
-  isDirectChildProcess,
-  isSameProcess,
-  processIdentity,
-  type ProcessIdentity,
-} from "./process-identity";
+import { isSameProcess, processIdentity, type ProcessIdentity } from "./process-identity";
 import { readRecord, removeRecord, writeRecord, type RuntimeRecord } from "./runtime-state";
 import { withStartupLock } from "./startup-lock";
 
@@ -52,7 +43,7 @@ export interface BackendSupervisorOptions {
   readonly timeoutMs?: number;
   /** Internal lifecycle-test injection; never exposed through CLI configuration. */
   readonly createClient?: (record: RuntimeRecord, deadline?: number) => BackendClient;
-  /** Internal compatibility-test override; released CLIs always use PROTOCOL_VERSION. */
+  /** Internal test override for exercising protocol-mismatch recovery; released CLIs always use PROTOCOL_VERSION. */
   readonly protocolVersion?: number;
 }
 
@@ -103,11 +94,8 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
   const settings = resolveBackendSettings(options.config?.settings);
   const embedding = resolveEmbeddingConfig(options.config?.embedding);
   const timeoutMs = options.timeoutMs ?? settings.startupTimeoutMs;
-  const client = (
-    record: RuntimeRecord,
-    deadline?: number,
-    protocolVersion = options.protocolVersion ?? PROTOCOL_VERSION,
-  ) =>
+  const expectedProtocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
+  const client = (record: RuntimeRecord, deadline?: number) =>
     options.createClient?.(record, deadline) ??
     createBackendClient({
       identity: record,
@@ -120,7 +108,9 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
           deadline === undefined ? settings.requestTimeoutMs : deadline - Date.now(),
         ),
       ),
-      protocolVersion,
+      ...(options.protocolVersion === undefined
+        ? {}
+        : { protocolVersion: options.protocolVersion }),
     });
 
   async function status(): Promise<BackendStatus> {
@@ -130,20 +120,6 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
       return stopped;
     }
     return client(record).status();
-  }
-
-  async function inspectActivity(record: RuntimeRecord): Promise<RuntimeActivityAssessment> {
-    if (
-      record.modelProcess !== undefined &&
-      !(await isDirectChildProcess(record.modelProcess, record))
-    ) {
-      return { state: "unknown", reason: "unknown-activity" };
-    }
-    try {
-      return assessRuntimeActivity(await readActivityRecord(directory), record.instanceId);
-    } catch {
-      return { state: "unknown", reason: "unknown-activity" };
-    }
   }
 
   async function withVerifiedRecord<T>(run: (record: RuntimeRecord) => Promise<T>): Promise<T> {
@@ -173,29 +149,14 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
       withVerifiedRecord(async (record) => {
         const owner = await currentProcessIdentity();
         return withActivityLock(directory, timeoutMs, () =>
-          grantTaskLease(
-            directory,
-            record.instanceId,
-            owner,
-            ttlMs,
-            Date.now(),
-            record.protocolVersion,
-          ),
+          grantTaskLease(directory, record.instanceId, owner, ttlMs),
         );
       }),
     renewTaskLease: (leaseId, ttlMs) =>
       withVerifiedRecord(async (record) => {
         const owner = await currentProcessIdentity();
         return withActivityLock(directory, timeoutMs, () =>
-          renewTaskLease(
-            directory,
-            record.instanceId,
-            leaseId,
-            owner,
-            ttlMs,
-            Date.now(),
-            record.protocolVersion,
-          ),
+          renewTaskLease(directory, record.instanceId, leaseId, owner, ttlMs),
         );
       }),
     releaseTaskLease: (leaseId) =>
@@ -218,9 +179,9 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
         if (
           startOptions?.requireCurrentBuild &&
           (previous.buildIdentity !== options.buildIdentity ||
-            previous.protocolVersion !== (options.protocolVersion ?? PROTOCOL_VERSION))
+            previous.protocolVersion !== expectedProtocolVersion)
         ) {
-          const handoff = await stopIfIdleLocked(previous);
+          const handoff = await stopIfIdleLocked(previous, true);
           if (handoff.state === "deferred") return handoff;
           return launch(Date.now() + timeoutMs);
         }
@@ -239,47 +200,28 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
     });
   }
 
-  async function stopIfIdleLocked(knownRecord?: RuntimeRecord): Promise<BackendHandoffResult> {
+  async function stopIfIdleLocked(
+    knownRecord?: RuntimeRecord,
+    alreadyVerified = false,
+  ): Promise<BackendHandoffResult> {
     const record = knownRecord ?? (await readRecord(directory));
     if (record === undefined) return { state: "stopped" };
-    if (!(await isSameProcess(record))) {
+    if (!alreadyVerified && !(await isSameProcess(record))) {
       if (await isListening(address)) return { state: "deferred", reason: "unknown-activity" };
       await removeRecord(directory, record.instanceId);
       await removeActivityRecord(directory, record.instanceId);
       return { state: "stopped" };
     }
-    // Protocol 4 introduced guarded stop. Its authenticated control contract still applies
-    // during a v4→v5 handoff, including protection for in-flight requests.
-    if (record.protocolVersion === 4 || record.protocolVersion === PROTOCOL_VERSION) {
-      const lifecycle = await verifiedLifecycle(record);
-      const deadline = shutdownDeadline(record);
-      const result = await client(record, undefined, record.protocolVersion).stopIfIdle();
-      if (result.state === "deferred") return result;
-      if (!(await waitForExit(lifecycle.targets, deadline)))
-        throw new BackendError("backend.deadline-exceeded");
-      await removeRecord(directory, record.instanceId);
-      await removeActivityRecord(directory, record.instanceId);
-      return { state: "stopped" };
+    if (record.protocolVersion !== expectedProtocolVersion) {
+      return { state: "deferred", reason: "unknown-activity" };
     }
-    // Older protocols only expose their existing durable long-task/lease guard.
-    const assessment = await withActivityLock(directory, timeoutMs, async () => {
-      const current = await inspectActivity(record);
-      if (current.state !== "idle") return current;
-      await setRuntimeActivity(directory, record.instanceId, "handoff-stop", true);
-      return current;
-    });
-    if (assessment.state !== "idle") return { state: "deferred", reason: assessment.reason };
-    try {
-      await stopVerified(record);
-      return { state: "stopped" };
-    } catch (error) {
-      await withActivityLock(directory, timeoutMs, async () => {
-        await setRuntimeActivity(directory, record.instanceId, "handoff-stop", false).catch(
-          () => undefined,
-        );
-      });
-      throw error;
-    }
+    const deadline = shutdownDeadline(record);
+    const result = await client(record).stopIfIdle();
+    if (result.state === "deferred") return result;
+    if (!(await waitForExit(record, deadline))) throw new BackendError("backend.deadline-exceeded");
+    await removeRecord(directory, record.instanceId);
+    await removeActivityRecord(directory, record.instanceId);
+    return { state: "stopped" };
   }
 
   async function stopLocked(): Promise<BackendStatus> {
@@ -291,77 +233,34 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
       await removeActivityRecord(directory, record.instanceId);
       return stopped;
     }
-    await stopVerified(record);
-    return stopped;
-  }
-
-  async function stopVerified(record: RuntimeRecord): Promise<void> {
-    const lifecycle = await verifiedLifecycle(record);
-    const deadline = shutdownDeadline(lifecycle.daemon);
-    if (lifecycle.daemon.protocolVersion !== (options.protocolVersion ?? PROTOCOL_VERSION)) {
-      await stopProtocolMismatchedLifecycle(lifecycle.daemon, lifecycle.targets, deadline);
-      await removeRecord(directory, lifecycle.daemon.instanceId);
-      await removeActivityRecord(directory, lifecycle.daemon.instanceId);
-      return;
+    const deadline = shutdownDeadline(record);
+    if (record.protocolVersion !== expectedProtocolVersion) {
+      await stopProtocolMismatchedLifecycle(record, deadline);
+    } else {
+      await client(record).stop();
+      if (!(await waitForExit(record, deadline)))
+        throw new BackendError("backend.deadline-exceeded");
     }
-    await client(lifecycle.daemon).stop();
-    if (!(await waitForExit(lifecycle.targets, deadline)))
-      throw new BackendError("backend.deadline-exceeded");
-    await removeRecord(directory, lifecycle.daemon.instanceId);
-    await removeActivityRecord(directory, lifecycle.daemon.instanceId);
+    await removeRecord(directory, record.instanceId);
+    await removeActivityRecord(directory, record.instanceId);
+    return stopped;
   }
 
   async function stopProtocolMismatchedLifecycle(
     daemon: RuntimeRecord,
-    targets: readonly ProcessIdentity[],
     deadline: number,
   ): Promise<void> {
     await signalProcess(daemon, "SIGTERM");
-    if (await waitForExit(targets, deadline)) return;
-
-    for (const target of targets) {
-      if (await isSameProcess(target)) await signalProcess(target, "SIGKILL");
-    }
-    if (!(await waitForExit(targets, Date.now() + FORCE_TERMINATION_WAIT_MS)))
+    if (await waitForExit(daemon, deadline)) return;
+    await signalProcess(daemon, "SIGKILL");
+    if (!(await waitForExit(daemon, Date.now() + FORCE_TERMINATION_WAIT_MS)))
       throw new BackendError("backend.deadline-exceeded");
-  }
-
-  async function verifiedLifecycle(record: RuntimeRecord): Promise<{
-    readonly daemon: RuntimeRecord;
-    readonly targets: readonly ProcessIdentity[];
-  }> {
-    const current = await readRecord(directory);
-    if (
-      current === undefined ||
-      current.instanceId !== record.instanceId ||
-      !(await isSameProcess(current))
-    )
-      throw new BackendError("backend.state-invalid", {
-        cause: new Error(
-          current === undefined
-            ? "Runtime record disappeared during lifecycle verification"
-            : current.instanceId !== record.instanceId
-              ? `Runtime record instanceId changed (${record.instanceId} -> ${current.instanceId})`
-              : `Recorded daemon PID ${current.pid} does not match running process identity`,
-        ),
-      });
-    const targets: ProcessIdentity[] = [current];
-    if (current.modelProcess !== undefined) {
-      if (!(await isDirectChildProcess(current.modelProcess, current)))
-        throw new BackendError("backend.state-invalid", {
-          cause: new Error(
-            `Recorded model PID ${current.modelProcess.pid} is not a verified direct child of daemon PID ${current.pid}`,
-          ),
-        });
-      targets.push(current.modelProcess);
-    }
-    return { daemon: current, targets };
   }
 
   function shutdownDeadline(record: RuntimeRecord): number {
     return (
       Date.now() +
-      resolveBackendSettings(record.settings).shutdownTimeoutMs +
+      (record.settings?.shutdownTimeoutMs ?? settings.shutdownTimeoutMs) +
       settings.requestTimeoutMs +
       1_000
     );
@@ -407,11 +306,11 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
       const record: RuntimeRecord = {
         ...process,
         settings,
-        ...(embedding === undefined ? {} : { embedding }),
+        embedding,
         instanceId,
         secret: randomBytes(32).toString("hex"),
         buildIdentity: options.buildIdentity,
-        protocolVersion: options.protocolVersion ?? PROTOCOL_VERSION,
+        protocolVersion: expectedProtocolVersion,
       };
       await writeRecord(directory, record);
       await withActivityLock(directory, timeoutMs, () =>
@@ -486,13 +385,9 @@ export async function signalProcess(
   }
 }
 
-async function waitForExit(
-  targets: readonly ProcessIdentity[],
-  deadline: number,
-): Promise<boolean> {
+async function waitForExit(target: ProcessIdentity, deadline: number): Promise<boolean> {
   while (true) {
-    const running = await Promise.all(targets.map((target) => isSameProcess(target)));
-    if (!running.some(Boolean)) return true;
+    if (!(await isSameProcess(target))) return true;
     if (Date.now() >= deadline) return false;
     await Bun.sleep(25);
   }

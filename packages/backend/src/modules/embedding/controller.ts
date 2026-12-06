@@ -1,30 +1,20 @@
-import { BACKEND_ROUTES } from "../../protocol/constants";
 import { Elysia, status } from "elysia";
+import { BACKEND_ROUTES } from "../../protocol/constants";
 import {
   reject,
   requestDiagnosticLevel,
   requestTraceId,
   requireJson,
 } from "../../plugins/local-auth";
-import { errorSchema } from "../../protocol/errors";
 import {
   embeddingRequestSchema,
-  embeddingResultSchema,
   emptyModelRequestSchema,
-  modelStatusSchema,
-  modelPreparationSchema,
   modelPreparationParamsSchema,
 } from "./dto";
 import { EmbeddingError, isEmbeddingInputError } from "./errors";
 import type { EmbeddingService } from "./service";
 
-const modelResponses = {
-  200: modelStatusSchema,
-  202: modelStatusSchema,
-  400: errorSchema,
-  503: errorSchema,
-};
-const modelMutation = { body: emptyModelRequestSchema, response: modelResponses };
+const modelMutation = { body: emptyModelRequestSchema };
 
 export function embeddingController(service: EmbeddingService, available: () => boolean) {
   return new Elysia({ normalize: false })
@@ -32,9 +22,7 @@ export function embeddingController(service: EmbeddingService, available: () => 
       if (!available()) return reject(503, "backend.busy");
       if (request.method === "POST") return requireJson(request);
     })
-    .get(BACKEND_ROUTES.modelStatus, () => service.status(), {
-      response: modelResponses,
-    })
+    .get(BACKEND_ROUTES.modelStatus, () => service.status())
     .post(
       BACKEND_ROUTES.modelLoad,
       ({ request }) =>
@@ -52,31 +40,17 @@ export function embeddingController(service: EmbeddingService, available: () => 
           const result = service.beginModelPreparation(preparationDiagnosticContext(request));
           return status(result.status.state === "ready" ? 200 : 202, result);
         }),
-      {
-        body: emptyModelRequestSchema,
-        response: {
-          200: modelPreparationSchema,
-          202: modelPreparationSchema,
-          400: errorSchema,
-          503: errorSchema,
-        },
-      },
+      modelMutation,
     )
     .get(
       BACKEND_ROUTES.modelPreparation,
       ({ params }) => invoke(async () => service.modelPreparation(params.preparationId)),
-      {
-        params: modelPreparationParamsSchema,
-        response: { 200: modelPreparationSchema, 400: errorSchema, 503: errorSchema },
-      },
+      { params: modelPreparationParamsSchema },
     )
     .post(
       BACKEND_ROUTES.embeddings,
       ({ body }) => invoke(() => service.embed(body.kind, body.inputs)),
-      {
-        body: embeddingRequestSchema,
-        response: { 200: embeddingResultSchema, 400: errorSchema, 503: errorSchema },
-      },
+      { body: embeddingRequestSchema },
     );
 }
 

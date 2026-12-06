@@ -68,7 +68,6 @@ export async function prepareModel(
   );
   if (cached) return verify(destination);
   if (!config.download.enabled) throw new EmbeddingError("embedding.not-configured");
-  if (!config.download.url) throw new EmbeddingError("embedding.download-unavailable");
   signal.throwIfAborted();
   // Reuse the existing crash-released SQLite writer lock; never create a PID lock protocol.
   return withStartupLock(directory, 0, async () => {

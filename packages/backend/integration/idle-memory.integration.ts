@@ -7,11 +7,16 @@ import { tmpdir } from "node:os";
 import { promisify } from "node:util";
 import { createBackendSupervisor } from "../src/runtime/supervisor";
 import { createBackendClient, type BackendClient } from "../src/client/client";
-import { readRecord, type RuntimeRecord } from "../src/runtime/runtime-state";
+import { readRecord } from "../src/runtime/runtime-state";
 import { isSameProcess, type ProcessIdentity } from "../src/runtime/process-identity";
 import { DEFAULT_BACKEND_SETTINGS } from "../src/config/model";
 import { assertUnitVector, modelPathFromArgs } from "./support/native";
-import { readRssMiB, waitUntil, waitForProcessExit } from "./support/process";
+import {
+  findChildProcessIdentity,
+  readRssMiB,
+  waitUntil,
+  waitForProcessExit,
+} from "./support/process";
 
 // footprint is a macOS physical-memory measurement, not interchangeable with RSS.
 assert.equal(process.platform, "darwin", "Idle memory acceptance requires macOS footprint");
@@ -32,7 +37,7 @@ const supervisor = createBackendSupervisor({
   baseUrl,
 });
 const execFileAsync = promisify(execFile);
-type NativeIdentity = NonNullable<RuntimeRecord["modelProcess"]>;
+type NativeIdentity = ProcessIdentity;
 type MemorySample = {
   phase: string;
   elapsedMs: number;
@@ -113,23 +118,22 @@ try {
   assert.equal((await client.statusModel()).state, "ready");
   assert.equal((await client.unloadModel()).state, "unloaded");
   await waitForProcessExit(native);
+  const recordAfterUnload = await readRecord(runtimeDirectory);
   assert.equal(
-    (await readRecord(runtimeDirectory))?.modelProcess,
+    recordAfterUnload ? await findChildProcessIdentity(recordAfterUnload.pid) : undefined,
     undefined,
-    "Unload must clear sleeping native ownership",
+    "Unload must stop the native child process",
   );
 
   assert.equal((await client.loadModel()).state, "ready");
   const reloaded = await nativeIdentity();
   assert.notDeepEqual(reloaded, native, "Explicit unload/reload must create a new native identity");
-  assert.equal(reloaded.nativeBuild, native.nativeBuild, "Reload must use the same native build");
   const afterReload = await encode(client, "reload-mixed", mixed);
   const reloadConsistency = compareLayouts(referenceLayouts, afterReload);
   await sample("after-reload", reloaded);
   assert.equal((await client.unloadModel()).state, "unloaded");
   await waitForProcessExit(reloaded);
   evidence = {
-    nativeBuildIdentity: native.nativeBuild,
     longInputTokens: 2002,
     idleThresholdSeconds: 60,
     observationBudgetSeconds: 90,
@@ -176,8 +180,9 @@ try {
 
 async function nativeIdentity(): Promise<NativeIdentity> {
   const record = await readRecord(runtimeDirectory);
-  assert(record?.modelProcess, "Loaded model must publish its native identity");
-  const identity = record.modelProcess;
+  assert(record, "Daemon runtime record must exist while model is loaded");
+  const identity = await findChildProcessIdentity(record.pid);
+  assert(identity, "Loaded model must have a running native child process");
   if (
     !ownedNative.some(
       (owned) => owned.pid === identity.pid && owned.startedAt === identity.startedAt,

@@ -17,16 +17,15 @@ import {
   createQueryEmbeddingAdapter,
 } from "../modules/index/embedding-adapter";
 import { ContentAddressedSemanticRuntime } from "../modules/query/content-addressed-semantic-runtime";
-import { SemanticOperationJournal } from "../modules/query/project-operation-journal";
 import { isSameProcess } from "./process-identity";
 import {
-  assessRuntimeActivityV4,
+  assessRuntimeActivity,
   readActivityRecord,
   removeActivityRecord,
   setRuntimeActivity,
   withActivityLock,
 } from "./activity-state";
-import { readRecord, removeRecord, writeRecord } from "./runtime-state";
+import { readRecord, removeRecord } from "./runtime-state";
 import { createPrivateJsonlSink, type PrivateJsonlSink } from "./private-jsonl-sink";
 import type { BuildInfo } from "../protocol/build-provenance";
 
@@ -95,17 +94,6 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
     createRuntime: (prepared, preparationId) =>
       createEmbeddingProcess(
         { ...prepared!, threads: embeddingConfig.threads },
-        async (modelProcess) => {
-          const current = await readRecord(directory);
-          if (!current || current.instanceId !== instanceId)
-            throw new BackendError("backend.state-invalid");
-          const withoutModel = { ...current };
-          delete withoutModel.modelProcess;
-          await writeRecord(
-            directory,
-            modelProcess ? { ...withoutModel, modelProcess } : withoutModel,
-          );
-        },
         { diagnostics, ...(preparationId === undefined ? {} : { preparationId }) },
       ),
   });
@@ -123,7 +111,7 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
     onTryBeginIdleStop: () =>
       withActivityLock(directory, settings.requestTimeoutMs, async () => {
         const activity = await readActivityRecord(directory).catch(() => undefined);
-        const assessment = assessRuntimeActivityV4(activity, instanceId);
+        const assessment = assessRuntimeActivity(activity, instanceId);
         if (assessment.state === "idle")
           await setRuntimeActivity(directory, instanceId, "handoff-stop", true);
         return assessment;
@@ -149,7 +137,6 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
     createEmbeddingAdapter(embedding),
     createQueryEmbeddingAdapter(embedding),
     embedding,
-    new SemanticOperationJournal(directory),
     (active) => updateActivity("index-operation", active),
     diagnostics,
   );

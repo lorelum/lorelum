@@ -268,7 +268,7 @@ test("embedding endpoints share authentication and private error mapping", async
 test("model failure status and HTTP errors retain structured resource details", async () => {
   const resource = {
     kind: "native",
-    file: "native/darwin-arm64/llama-server",
+    file: "native/darwin-arm64/lore-model",
     check: "missing",
   } as const;
   const f = fixture({

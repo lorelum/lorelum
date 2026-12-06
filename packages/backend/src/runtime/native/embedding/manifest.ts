@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import { lstat, readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -30,10 +29,8 @@ export const NATIVE_SYSTEM_DEPENDENCIES: Readonly<
   // the MinGW runtime is linked statically and UCRT resolves through system API sets.
   // Windows DLL names are case-insensitive; entries are compared lowercased.
   "win32-x64": new Set([
-    "advapi32.dll",
     "kernel32.dll",
     "shell32.dll",
-    "ws2_32.dll",
     "api-ms-win-crt-convert-l1-1-0.dll",
     "api-ms-win-crt-environment-l1-1-0.dll",
     "api-ms-win-crt-filesystem-l1-1-0.dll",
@@ -315,9 +312,7 @@ function isMissingFile(error: unknown): boolean {
 }
 
 export async function sha256File(path: string): Promise<string> {
-  return createHash("sha256")
-    .update(await readFile(path))
-    .digest("hex");
+  return new Bun.CryptoHasher("sha256").update(await readFile(path)).digest("hex");
 }
 
 export function parseNativeArtifactManifest(value: unknown): NativeArtifactManifest {

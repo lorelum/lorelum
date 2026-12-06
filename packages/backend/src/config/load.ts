@@ -186,6 +186,6 @@ export async function loadBackendConfig(
       },
       { value: options.overrides, source: { kind: "override", label: "Backend overrides" } },
     ]),
-    ...(embedding === undefined ? {} : { embedding }),
+    embedding,
   });
 }

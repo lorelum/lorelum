@@ -1,16 +1,20 @@
 import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { open, rename, rm, unlink } from "node:fs/promises";
+import { unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 
 import { BackendError } from "../protocol/errors";
-import { PROTOCOL_VERSION } from "../protocol/constants";
 import { sqliteExclusiveLock } from "./coordination/sqlite-exclusive-lock";
-import { assertPrivateFile, checkDirectory, hasCode } from "./runtime-state";
+import {
+  checkDirectory,
+  hasCode,
+  readPrivateJsonFile,
+  writePrivateJsonFile,
+} from "./runtime-state";
 import type { ProcessIdentity } from "./process-identity";
 
 const MAX_ACTIVITY_RECORD_BYTES = 8_192;
+const uuidSchema = z.string().uuid();
 const activityKinds = [
   "daemon-startup",
   "model-preparation",
@@ -27,17 +31,17 @@ const processIdentitySchema = z.strictObject({
 });
 
 export const hostTaskLeaseSchema = z.strictObject({
-  leaseId: z.string().uuid(),
+  leaseId: uuidSchema,
   owner: processIdentitySchema,
   heartbeatAt: z.string().datetime(),
   expiresAt: z.string().datetime(),
 });
 export type HostTaskLease = z.infer<typeof hostTaskLeaseSchema>;
 
-export const runtimeActivityRecordSchema = z
+const runtimeActivityStructureSchema = z
   .strictObject({
     schemaVersion: z.literal(1),
-    instanceId: z.string().uuid(),
+    instanceId: uuidSchema,
     activities: z.array(z.enum(activityKinds)).max(activityKinds.length),
     leases: z.array(hostTaskLeaseSchema).max(32),
   })
@@ -48,10 +52,15 @@ export const runtimeActivityRecordSchema = z
     if (new Set(record.leases.map((lease) => lease.leaseId)).size !== record.leases.length) {
       context.addIssue({ code: "custom", message: "Runtime lease IDs must be unique." });
     }
+  });
+
+export const runtimeActivityRecordSchema = runtimeActivityStructureSchema.superRefine(
+  (record, context) => {
     if (Buffer.byteLength(JSON.stringify(record), "utf8") > MAX_ACTIVITY_RECORD_BYTES) {
       context.addIssue({ code: "custom", message: "Runtime activity record is too large." });
     }
-  });
+  },
+);
 export type RuntimeActivityRecord = z.infer<typeof runtimeActivityRecordSchema>;
 
 export type RuntimeActivityAssessment =
@@ -80,75 +89,36 @@ export async function withActivityLock<T>(
 export async function readActivityRecord(
   directory: string,
 ): Promise<RuntimeActivityRecord | undefined> {
-  if (!(await checkDirectory(directory))) return undefined;
   const path = activityPath(directory);
-  if (!(await assertPrivateFile(path))) return undefined;
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW).catch(
-    (error: unknown) => {
-      if (hasCode(error, "ENOENT")) return undefined;
-      throw new BackendError("backend.state-invalid", { cause: error });
-    },
-  );
-  if (file === undefined) return undefined;
-  try {
-    const info = await file.stat();
-    if (info.size > MAX_ACTIVITY_RECORD_BYTES) {
-      throw new BackendError("backend.state-invalid", {
-        cause: new Error(
-          `Activity record ${path} size ${info.size} exceeds max ${MAX_ACTIVITY_RECORD_BYTES}`,
-        ),
-      });
-    }
-    if (process.platform !== "win32") {
-      const uid = process.getuid?.();
-      if (info.uid !== uid || (info.mode & 0o077) !== 0) {
-        throw new BackendError("backend.state-invalid", {
-          cause: new Error(
-            `Activity record ${path} ownership/mode invalid (uid=${info.uid}, expected=${uid}, mode=0${(info.mode & 0o777).toString(8)})`,
-          ),
-        });
-      }
-    }
-    const parsed = runtimeActivityRecordSchema.safeParse(JSON.parse(await file.readFile("utf8")));
-    if (!parsed.success) {
-      throw new BackendError("backend.state-invalid", {
-        cause: new Error(`Activity record ${path} schema invalid: ${parsed.error.message}`),
-      });
-    }
-    return parsed.data;
-  } catch (error) {
-    if (error instanceof BackendError) throw error;
-    throw new BackendError("backend.state-invalid", { cause: error });
-  } finally {
-    await file.close();
+  const raw = await readPrivateJsonFile(directory, path, MAX_ACTIVITY_RECORD_BYTES);
+  if (raw === undefined) return undefined;
+  const parsed = runtimeActivityStructureSchema.safeParse(raw);
+  if (!parsed.success) {
+    throw new BackendError("backend.state-invalid", {
+      cause: new Error(`Activity record ${path} schema invalid: ${parsed.error.message}`),
+    });
   }
+  return parsed.data;
 }
 
 export async function writeActivityRecord(
   directory: string,
   record: z.input<typeof runtimeActivityRecordSchema>,
 ): Promise<void> {
-  const parsed = runtimeActivityRecordSchema.safeParse(record);
+  const parsed = runtimeActivityStructureSchema.safeParse(record);
   if (!parsed.success) {
     throw new BackendError("backend.state-invalid", {
       cause: new Error(`Activity record write schema invalid: ${parsed.error.message}`),
     });
   }
   await checkDirectory(directory, true);
-  const serialized = JSON.stringify(parsed.data);
-  const temporary = join(directory, `activity-${randomUUID()}.tmp`);
-  const file = await open(temporary, "wx", 0o600);
-  try {
-    await file.writeFile(serialized);
-    await file.sync();
-  } finally {
-    await file.close();
-  }
-  try {
-    await rename(temporary, activityPath(directory));
-  } finally {
-    await rm(temporary, { force: true }).catch(() => undefined);
-  }
+  await writePrivateJsonFile(
+    activityPath(directory),
+    join(directory, `activity-${randomUUID()}.tmp`),
+    JSON.stringify(parsed.data),
+    MAX_ACTIVITY_RECORD_BYTES,
+    true,
+  );
 }
 
 export async function initializeActivityRecord(
@@ -191,7 +161,6 @@ export async function grantTaskLease(
   owner: ProcessIdentity,
   ttlMs: number,
   now = Date.now(),
-  protocolVersion = PROTOCOL_VERSION,
 ): Promise<LeaseGrant> {
   const current = await requiredActivityRecord(directory, instanceId);
   const leaseId = randomUUID();
@@ -199,7 +168,7 @@ export async function grantTaskLease(
   const next: RuntimeActivityRecord = {
     ...current,
     leases: [
-      ...current.leases.filter((lease) => protocolVersion < 4 || Date.parse(lease.expiresAt) > now),
+      ...current.leases.filter((lease) => Date.parse(lease.expiresAt) > now),
       {
         leaseId,
         owner,
@@ -219,10 +188,8 @@ export async function renewTaskLease(
   owner: ProcessIdentity,
   ttlMs: number,
   now = Date.now(),
-  protocolVersion = PROTOCOL_VERSION,
 ): Promise<LeaseGrant> {
-  if (!z.string().uuid().safeParse(leaseId).success)
-    throw new BackendError("backend.invalid-request");
+  if (!uuidSchema.safeParse(leaseId).success) throw new BackendError("backend.invalid-request");
   const current = await requiredActivityRecord(directory, instanceId);
   const currentLease = current.leases.find((lease) => lease.leaseId === leaseId);
   if (currentLease === undefined) throw new BackendError("backend.operation-expired");
@@ -230,10 +197,7 @@ export async function renewTaskLease(
   const next: RuntimeActivityRecord = {
     ...current,
     leases: current.leases
-      .filter(
-        (lease) =>
-          protocolVersion < 4 || lease.leaseId === leaseId || Date.parse(lease.expiresAt) > now,
-      )
+      .filter((lease) => lease.leaseId === leaseId || Date.parse(lease.expiresAt) > now)
       .map((lease) =>
         lease.leaseId === leaseId
           ? { ...lease, owner, heartbeatAt: new Date(now).toISOString(), expiresAt }
@@ -249,8 +213,7 @@ export async function releaseTaskLease(
   instanceId: string,
   leaseId: string,
 ): Promise<void> {
-  if (!z.string().uuid().safeParse(leaseId).success)
-    throw new BackendError("backend.invalid-request");
+  if (!uuidSchema.safeParse(leaseId).success) throw new BackendError("backend.invalid-request");
   const current = await requiredActivityRecord(directory, instanceId);
   if (!current.leases.some((lease) => lease.leaseId === leaseId))
     throw new BackendError("backend.operation-expired");
@@ -270,22 +233,8 @@ export async function removeActivityRecord(directory: string, instanceId: string
   }
 }
 
+/** Expired leases do not protect a daemon from an idle handoff. */
 export function assessRuntimeActivity(
-  record: RuntimeActivityRecord | undefined,
-  instanceId: string,
-  now = Date.now(),
-): RuntimeActivityAssessment {
-  if (record === undefined || record.instanceId !== instanceId)
-    return { state: "unknown", reason: "unknown-activity" };
-  if (record.activities.length > 0) return { state: "active", reason: "active-long-task" };
-  if (record.leases.some((lease) => Date.parse(lease.expiresAt) <= now))
-    return { state: "unknown", reason: "unknown-activity" };
-  if (record.leases.length > 0) return { state: "active", reason: "active-long-task" };
-  return { state: "idle", reason: "idle" };
-}
-
-/** v4 lease semantics: expired leases no longer protect a daemon from an idle handoff. */
-export function assessRuntimeActivityV4(
   record: RuntimeActivityRecord | undefined,
   instanceId: string,
   now = Date.now(),

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { open, rename, unlink } from "node:fs/promises";
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 
 import { BackendError } from "../../protocol/errors";
 import { hasCode } from "../../runtime/runtime-state";
@@ -11,12 +11,12 @@ import {
   existingSessionDirectory,
   type SessionService,
 } from "../sessions/service";
-import { persistedReadHintSchema, type ReadHint } from "./model";
+import type { ReadHint } from "./model";
 
 export const MAX_PINNED_HINTS = 3;
 
-const READS_FILENAME = "practice-reads.jsonl";
-const STATE_FILENAME = "hint-state.json";
+export const READS_FILENAME = "practice-reads.jsonl";
+export const STATE_FILENAME = "hint-state.json";
 const MAX_STATE_BYTES = 512 * 1024;
 
 export type HintWorkingSetErrorCode = "hint.not-found" | "hint.pin-limit";
@@ -63,6 +63,47 @@ function splitLines(contents: string): string[] {
   const lines = contents.split("\n");
   if (lines.at(-1) === "") lines.pop();
   return lines;
+}
+
+const ISO_DATETIME_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/** Fast structural validator for our own daemon-written JSONL lines. */
+function parsePersistedHint(record: unknown, session: SessionRef): ReadHint | undefined {
+  if (typeof record !== "object" || record === null) return undefined;
+  const entry = record as Record<string, unknown>;
+  if (entry.hostKey !== session.hostKey || entry.sessionId !== session.sessionId) return undefined;
+  if (typeof entry.cwd !== "string" || entry.cwd.length === 0 || !isAbsolute(entry.cwd)) {
+    return undefined;
+  }
+  if (typeof entry.readAt !== "string" || !ISO_DATETIME_RE.test(entry.readAt)) return undefined;
+  const rawHint = entry.hint;
+  if (typeof rawHint !== "object" || rawHint === null) return undefined;
+  const hint = rawHint as Record<string, unknown>;
+  if (
+    typeof hint.id !== "string" ||
+    hint.id.length === 0 ||
+    hint.id.length > 1_024 ||
+    typeof hint.digest !== "string" ||
+    hint.digest.length === 0 ||
+    hint.digest.length > 256 ||
+    typeof hint.title !== "string" ||
+    hint.title.length === 0 ||
+    hint.title.length > 4_096
+  ) {
+    return undefined;
+  }
+  if (
+    hint.appliesWhen !== undefined &&
+    (typeof hint.appliesWhen !== "string" || hint.appliesWhen.length > 8_192)
+  ) {
+    return undefined;
+  }
+  return {
+    id: hint.id,
+    digest: hint.digest,
+    title: hint.title.slice(0, 100),
+    ...(hint.appliesWhen === undefined ? {} : { appliesWhen: hint.appliesWhen.slice(0, 120) }),
+  };
 }
 
 function parseState(raw: string): HintWorkingSetState {
@@ -149,17 +190,10 @@ async function readPrivateTextFile(
   }
 }
 
-async function loadSessionFiles(
-  sessions: SessionService,
-  session: SessionRef,
-): Promise<{
+async function loadSessionFilesFromDirectory(sessionDirectory: string): Promise<{
   readonly lines: readonly string[];
   readonly state: HintWorkingSetState;
 }> {
-  const sessionDirectory = await existingSessionDirectory(sessions, session);
-  if (sessionDirectory === undefined) {
-    return { lines: [], state: EMPTY_STATE };
-  }
   // Read hint-state.json before append-only practice-reads.jsonl so concurrent append+clear
   // never pairs an older reads line count with a newer clear watermark.
   const stateRaw = await readPrivateTextFile(join(sessionDirectory, STATE_FILENAME), {
@@ -173,6 +207,20 @@ async function loadSessionFiles(
     lines: readsRaw === undefined ? [] : splitLines(readsRaw),
     state: stateRaw === undefined ? EMPTY_STATE : parseState(stateRaw),
   };
+}
+
+async function loadSessionFiles(
+  sessions: SessionService,
+  session: SessionRef,
+): Promise<{
+  readonly lines: readonly string[];
+  readonly state: HintWorkingSetState;
+}> {
+  const sessionDirectory = await existingSessionDirectory(sessions, session);
+  if (sessionDirectory === undefined) {
+    return { lines: [], state: EMPTY_STATE };
+  }
+  return loadSessionFilesFromDirectory(sessionDirectory);
 }
 
 async function writeState(
@@ -222,45 +270,34 @@ function buildView(
   lines: readonly string[],
   session: SessionRef,
   rawState: HintWorkingSetState,
+  activeOnly = false,
 ): {
   readonly view: HintWorkingSetView;
   readonly activeById: ReadonlyMap<string, ReadHint>;
   readonly normalizedState: HintWorkingSetState;
 } {
   const normalizedState = normalizeStateForLines(rawState, lines.length);
-  const historicalIds = new Set<string>();
+  const historicalIds = activeOnly ? undefined : new Set<string>();
   const activeById = new Map<string, ReadHint>();
   let historicalReadCount = 0;
+  const stopAt = activeOnly ? normalizedState.clearedBeforeLine : 0;
 
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
+  for (let index = lines.length - 1; index >= stopAt; index -= 1) {
     const line = lines[index]!;
     if (line.length === 0) continue;
     try {
-      const record: unknown = JSON.parse(line);
-      const result = persistedReadHintSchema.safeParse(record);
-      if (
-        !result.success ||
-        result.data.hostKey !== session.hostKey ||
-        result.data.sessionId !== session.sessionId
-      ) {
-        continue;
-      }
+      const hint = parsePersistedHint(JSON.parse(line), session);
+      if (hint === undefined) continue;
       historicalReadCount += 1;
-      const id = result.data.hint.id;
-      historicalIds.add(id);
+      const id = hint.id;
+      historicalIds?.add(id);
 
       if (index < normalizedState.clearedBeforeLine) continue;
       const droppedBefore = normalizedState.droppedBeforeLine[id];
       if (droppedBefore !== undefined && index < droppedBefore) continue;
       if (activeById.has(id)) continue;
 
-      activeById.set(id, {
-        ...result.data.hint,
-        title: result.data.hint.title.slice(0, 100),
-        ...(result.data.hint.appliesWhen === undefined
-          ? {}
-          : { appliesWhen: result.data.hint.appliesWhen.slice(0, 120) }),
-      });
+      activeById.set(id, hint);
     } catch {
       // A damaged or incomplete JSONL line does not hide prior complete records.
     }
@@ -286,8 +323,10 @@ function buildView(
   }
 
   let hiddenCount = 0;
-  for (const id of historicalIds) {
-    if (!activeById.has(id)) hiddenCount += 1;
+  if (historicalIds !== undefined) {
+    for (const id of historicalIds) {
+      if (!activeById.has(id)) hiddenCount += 1;
+    }
   }
 
   return {
@@ -301,6 +340,15 @@ function buildView(
     activeById,
     normalizedState,
   };
+}
+
+/** Load only active hints from a verified session directory, skipping cleared historical lines. */
+export async function loadActiveHintsFromDirectory(
+  sessionDirectory: string,
+  session: SessionRef,
+): Promise<readonly WorkingSetHintItem[]> {
+  const { lines, state } = await loadSessionFilesFromDirectory(sessionDirectory);
+  return buildView(lines, session, state, true).view.items;
 }
 
 /** Load active read-Practice hints for one session, applying `hint-state.json` if present. */
