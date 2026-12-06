@@ -5,7 +5,7 @@ import { resolveLorelumPaths } from "@lorelum/config";
 
 import type { EffectivePractice } from "../../local-store";
 import type { PersistentKeywordIndexPaths } from "../keyword/persistent-keyword-index";
-import type { SemanticIndexPaths } from "../semantic/index/paths";
+import type { SemanticIndexPaths } from "../semantic/index/reader";
 
 export const CONTENT_ARTIFACT_CACHE_VERSION = "v1";
 

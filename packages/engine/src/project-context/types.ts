@@ -1,4 +1,4 @@
-import type { EffectivePractice, PracticeSource, StorageRoot } from "../local-store";
+import type { EffectivePractice, StorageRoot } from "../local-store";
 import type { ContentAddressedCorpus } from "../query/artifacts/cache";
 
 export type ProjectContextState = "ready" | "degraded";
@@ -63,12 +63,4 @@ export class InvalidProjectRootError extends Error {
     super("The selected project root must be a directory containing .lorelum.");
     this.name = "InvalidProjectRootError";
   }
-}
-
-export interface ProjectPracticeCandidate {
-  readonly effectivePractice: EffectivePractice;
-  readonly source: PracticeSource;
-  readonly layerDepth: number;
-  readonly sourceKey: string;
-  readonly priority: number;
 }

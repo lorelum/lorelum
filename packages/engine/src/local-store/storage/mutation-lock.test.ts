@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,14 +15,33 @@ async function withRoot(run: (root: string) => Promise<void>): Promise<void> {
   }
 }
 
+async function readOwner(root: string) {
+  const dir = lockPath(root);
+  const entries = await readdir(dir);
+  const ownerFile = entries.find(
+    (name) => name === "owner.json" || (name.startsWith("owner-") && name.endsWith(".json")),
+  );
+  if (ownerFile === undefined) throw new Error("No owner file in lock directory");
+  return parseLockRecord(await readFile(join(dir, ownerFile), "utf8"), dir);
+}
+
+async function spawnExitedChildPid(): Promise<number> {
+  const child = Bun.spawn([process.execPath, "-e", "process.exit(0)"], {
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  await child.exited;
+  return child.pid;
+}
+
 test("mutation lock round-trips and releases", async () => {
   await withRoot(async (root) => {
     const handle = await acquireMutationLock(root);
-    const record = parseLockRecord(await readFile(lockPath(root), "utf8"), lockPath(root));
+    const record = await readOwner(root);
     expect(record.pid).toBe(process.pid);
     expect(record.ownerToken).toMatch(/[0-9a-f-]{36}/);
     await handle.release();
-    await expect(readFile(lockPath(root), "utf8")).rejects.toThrow();
+    await expect(readOwner(root)).rejects.toThrow();
   });
 });
 
@@ -30,7 +49,7 @@ test("mutation lock is exclusive across handles", async () => {
   await withRoot(async (root) => {
     const first = await acquireMutationLock(root);
     await expect(
-      acquireMutationLock(root, { waitMs: 150, pollIntervalMs: 20 }),
+      acquireMutationLock(root, { waitMs: 120, pollIntervalMs: 15 }),
     ).rejects.toBeInstanceOf(StoreBusyError);
     await first.release();
     const second = await acquireMutationLock(root);
@@ -39,17 +58,20 @@ test("mutation lock is exclusive across handles", async () => {
 });
 
 test("mutation lock reclaims a stale lock whose holder is gone", async () => {
+  const deadPid = await spawnExitedChildPid();
   await withRoot(async (root) => {
-    // A PID that cannot be alive: pid 1 is the init process on POSIX, but on
-    // Windows there is no pid 1; use an implausibly large safe integer so
-    // `process.kill` reliably reports the process as gone.
+    await mkdir(lockPath(root), { recursive: true });
     await writeFile(
-      lockPath(root),
-      JSON.stringify({ pid: Number.MAX_SAFE_INTEGER, startedAt: new Date().toISOString() }),
+      join(lockPath(root), "owner-dead-holder.json"),
+      JSON.stringify({
+        pid: deadPid,
+        startedAt: new Date().toISOString(),
+        ownerToken: "dead-holder",
+      }),
       "utf8",
     );
     const handle = await acquireMutationLock(root);
-    const record = parseLockRecord(await readFile(lockPath(root), "utf8"), lockPath(root));
+    const record = await readOwner(root);
     expect(record.pid).toBe(process.pid);
     await handle.release();
   });
@@ -58,53 +80,49 @@ test("mutation lock reclaims a stale lock whose holder is gone", async () => {
 test("mutation lock release never clobbers a newer holder", async () => {
   await withRoot(async (root) => {
     const first = await acquireMutationLock(root);
-    // Simulate a stale reclaim by another process: replace the file.
     await writeFile(
-      lockPath(root),
-      JSON.stringify({ pid: 424242, startedAt: new Date().toISOString() }),
+      join(lockPath(root), "owner-other-holder.json"),
+      JSON.stringify({
+        pid: 424242,
+        startedAt: new Date().toISOString(),
+        ownerToken: "other-holder",
+      }),
       "utf8",
     );
     await first.release();
-    const record = parseLockRecord(await readFile(lockPath(root), "utf8"), lockPath(root));
+    const record = await readOwner(root);
     expect(record.pid).toBe(424242);
   });
 });
 
-test("a reused PID with a different process start is reclaimed", async () => {
+test("mutation lock recovers from an interrupted acquire or reclaim leaving an empty .lock dir", async () => {
   await withRoot(async (root) => {
-    await writeFile(
-      lockPath(root),
-      JSON.stringify({
-        pid: process.pid,
-        startedAt: new Date(0).toISOString(),
-        processStartedAt: new Date(0).toISOString(),
-        ownerToken: "old-process-owner",
-      }),
-      "utf8",
-    );
-    const next = await acquireMutationLock(root, { waitMs: 100, pollIntervalMs: 5 });
-    const record = parseLockRecord(await readFile(lockPath(root), "utf8"), lockPath(root));
-    expect(record.ownerToken).not.toBe("old-process-owner");
-    await next.release();
+    await mkdir(lockPath(root), { recursive: true });
+    await writeFile(join(lockPath(root), "owner.tmp-crashed"), "partial", "utf8");
+    const oldTime = new Date(Date.now() - 5_000);
+    await utimes(lockPath(root), oldTime, oldTime);
+
+    const handle = await acquireMutationLock(root, { waitMs: 500, pollIntervalMs: 15 });
+    const record = await readOwner(root);
+    expect(record.pid).toBe(process.pid);
+    await handle.release();
   });
 });
 
 test("concurrent stale reclaimers elect one remover and preserve the next holder", async () => {
+  const deadPid = await spawnExitedChildPid();
   await withRoot(async (root) => {
+    await mkdir(lockPath(root), { recursive: true });
     await writeFile(
-      lockPath(root),
+      join(lockPath(root), "owner-crashed-owner.json"),
       JSON.stringify({
-        pid: Number.MAX_SAFE_INTEGER,
+        pid: deadPid,
         startedAt: new Date().toISOString(),
         ownerToken: "crashed-owner",
       }),
       "utf8",
     );
 
-    // Separate Bun processes exercise the actual cross-process race. The
-    // atomic per-record reclaim guard lets exactly one attempt remove the
-    // stale path; the others must observe the guard/changed path and never
-    // unlink a subsequently-created holder.
     const moduleUrl = new URL("./mutation-lock.ts", import.meta.url).href;
     const childScript = `
       const lock = await import(${JSON.stringify(moduleUrl)});
@@ -134,7 +152,7 @@ test("concurrent stale reclaimers elect one remover and preserve the next holder
     expect(outcomes.filter(Boolean)).toHaveLength(1);
 
     const next = await acquireMutationLock(root);
-    const record = parseLockRecord(await readFile(lockPath(root), "utf8"), lockPath(root));
+    const record = await readOwner(root);
     expect(record.pid).toBe(process.pid);
     expect(record.ownerToken).not.toBe("crashed-owner");
     await next.release();

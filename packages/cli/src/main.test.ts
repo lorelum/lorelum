@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { lstat, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -95,23 +95,6 @@ test("only a bound omp lookup reads stdin as one literal positional", async () =
   ).toBe(2);
   expect(reads).toBe(2);
   expect(received).toEqual([[target], ["ordinary"], [target], ["ordinary"]]);
-});
-
-test("pack migrate reports the missing Store root instead of creating it", async () => {
-  const home = await mkdtemp(join(tmpdir(), "lorelum-migrate-"));
-  try {
-    const root = join(home, "wrong-store");
-    const result = await runCliProcess(["--store-root", root, "pack", "migrate", "--json"], home);
-    expect(result.exitCode).toBe(2);
-    expect(JSON.parse(result.stdout)).toMatchObject({
-      command: "pack.migrate",
-      ok: false,
-      error: { code: "usage.invalid", message: expect.stringContaining(root) },
-    });
-    await expect(lstat(root)).rejects.toMatchObject({ code: "ENOENT" });
-  } finally {
-    await rm(home, { recursive: true, force: true });
-  }
 });
 
 test("CLI update reports a complete JSON result without invoking the installer", async () => {
@@ -249,7 +232,6 @@ test("returns machine-readable root capability discovery when explicitly request
         { name: "pack.install" },
         { name: "pack.update" },
         { name: "pack.outdated" },
-        { name: "pack.migrate" },
         { name: "update" },
         { name: "registry.add" },
         { name: "registry.list" },

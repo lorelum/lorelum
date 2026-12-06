@@ -11,7 +11,6 @@ import {
 
 import { canonicalizePractice } from "../local-store/model/canonical-practice";
 import { isPracticeSourcePath } from "../local-store/model/candidate";
-import { deepFreeze } from "../local-store/model/freeze";
 import type { EffectivePractice, PackSnapshot, PracticeSource } from "../local-store/model/types";
 
 export interface LoadedProjectPack {
@@ -45,8 +44,8 @@ function relativePath(rootPath: string, path: string): string {
   return relative(rootPath, path).split(sep).join("/");
 }
 
-function snapshotPack(pack: Pack): PackSnapshot {
-  return deepFreeze(structuredClone(pack)) as PackSnapshot;
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
 }
 
 async function readRegularFile(root: string, path: string, budget: Budget): Promise<string> {
@@ -65,6 +64,11 @@ async function readRegularFile(root: string, path: string, budget: Budget): Prom
   if (info.size > MAX_FILE_BYTES) {
     throw new ProjectPackLoadError(
       `Project Pack file ${rel} exceeds ${MAX_FILE_BYTES} bytes (${info.size})`,
+    );
+  }
+  if (budget.totalBytes + info.size > MAX_TOTAL_BYTES) {
+    throw new ProjectPackLoadError(
+      `Project Pack exceeds total size budget (${MAX_TOTAL_BYTES} bytes)`,
     );
   }
   let content: Buffer;
@@ -97,6 +101,22 @@ async function discoverPracticePaths(
     throw new ProjectPackLoadError(
       `Project Pack exceeds max directory depth (${MAX_DIRECTORY_DEPTH})`,
     );
+  }
+  if (depth === 0) {
+    let dirInfo;
+    try {
+      dirInfo = await lstat(directory);
+    } catch (error) {
+      throw new ProjectPackLoadError(
+        `Cannot stat project Pack directory ${relativePath(root, directory) || "."}`,
+        { cause: error },
+      );
+    }
+    if (dirInfo.isSymbolicLink() || !dirInfo.isDirectory()) {
+      throw new ProjectPackLoadError(
+        `Project Pack directory ${relativePath(root, directory)} is ${dirInfo.isSymbolicLink() ? "a symlink" : "not a directory"}`,
+      );
+    }
   }
   budget.directories += 1;
   if (budget.directories > MAX_DIRECTORIES) {
@@ -143,14 +163,17 @@ async function discoverPracticePaths(
     }
   }
   /* eslint-enable no-await-in-loop */
-  return Object.freeze(paths.sort());
+  return paths.sort();
 }
 
 /**
  * Decode a project Pack without turning one malformed Practice into a Pack-wide
- * outage. Pack metadata and filesystem containment remain all-or-nothing.
+ * outage. Pack metadata, containment, and total size budgets remain all-or-nothing.
  */
-export async function loadProjectPack(rootPath: string): Promise<LoadedProjectPack> {
+export async function loadProjectPack(
+  rootPath: string,
+  options?: { readonly isEnabled?: (packName: string) => boolean },
+): Promise<LoadedProjectPack> {
   let root;
   try {
     root = await lstat(rootPath);
@@ -178,15 +201,20 @@ export async function loadProjectPack(rootPath: string): Promise<LoadedProjectPa
     throw new ProjectPackLoadError("Failed to parse project Pack pack.yaml", { cause: error });
   }
 
+  if (options?.isEnabled !== undefined && !options.isEnabled(pack.name)) {
+    return { pack: pack as PackSnapshot, practices: [], ignoredPracticeIds: [] };
+  }
+
   const paths = await discoverPracticePaths(rootPath, join(rootPath, "practices"), budget);
   const sources: PracticeSource[] = [];
   const ignoredPracticeIds: string[] = [];
   const seenIds = new Set<string>();
   for (const path of paths) {
+    // eslint-disable-next-line no-await-in-loop -- reads share one bounded total-byte budget
+    const text = await readRegularFile(rootPath, path, budget);
     let raw: unknown;
     try {
-      // eslint-disable-next-line no-await-in-loop -- Reads share one bounded budget and first-seen ID ordering.
-      const frontmatter = parseFrontmatter(await readRegularFile(rootPath, path, budget));
+      const frontmatter = parseFrontmatter(text);
       raw = { ...frontmatter.data, body: frontmatter.content };
     } catch {
       ignoredPracticeIds.push(relativePath(rootPath, path));
@@ -197,39 +225,33 @@ export async function loadProjectPack(rootPath: string): Promise<LoadedProjectPa
       typeof raw === "object" && raw !== null && "id" in raw && typeof raw.id === "string"
         ? raw.id
         : relativePath(rootPath, path);
-    if (!parsed.success || seenIds.has(parsed.success ? parsed.data.id : "")) {
+    if (!parsed.success || seenIds.has(parsed.data.id)) {
       ignoredPracticeIds.push(parsed.success ? parsed.data.id : declaredId);
       continue;
     }
     seenIds.add(parsed.data.id);
     const canonicalPractice = canonicalizePractice(parsed.data);
-    const sourcePath = relativePath(rootPath, path);
-    sources.push(
-      Object.freeze({
-        packName: pack.name,
-        practiceId: parsed.data.id,
-        contentDigest: canonicalPractice.contentDigest,
-        sourcePath,
-        canonicalPractice,
-      }),
-    );
+    sources.push({
+      packName: pack.name,
+      practiceId: parsed.data.id,
+      contentDigest: canonicalPractice.contentDigest,
+      sourcePath: relativePath(rootPath, path),
+      canonicalPractice,
+    });
   }
 
-  const practices = sources
-    .map(
-      (source): EffectivePractice =>
-        Object.freeze({
-          practiceId: source.practiceId,
-          contentDigest: source.contentDigest,
-          canonicalContent: source.canonicalPractice.canonicalContent,
-          practice: source.canonicalPractice.practice,
-          sources: Object.freeze([source]),
-        }),
-    )
-    .sort((left, right) => left.practiceId.localeCompare(right.practiceId));
-  return Object.freeze({
-    pack: snapshotPack(pack),
-    practices: Object.freeze(practices),
-    ignoredPracticeIds: Object.freeze(ignoredPracticeIds.sort()),
-  });
+  const practices: EffectivePractice[] = sources
+    .map((source) => ({
+      practiceId: source.practiceId,
+      contentDigest: source.contentDigest,
+      canonicalContent: source.canonicalPractice.canonicalContent,
+      practice: source.canonicalPractice.practice,
+      sources: [source],
+    }))
+    .sort((left, right) => compareCodeUnits(left.practiceId, right.practiceId));
+  return {
+    pack: pack as PackSnapshot,
+    practices,
+    ignoredPracticeIds: ignoredPracticeIds.sort(compareCodeUnits),
+  };
 }

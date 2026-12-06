@@ -10,13 +10,8 @@ import {
   InvalidProjectRootError,
   ContentAddressedSemanticProgressService,
   contentSemanticArtifactId,
-  contentSemanticIndexPaths,
-  recentContentArtifactPredecessors,
-  revisionDeltaPracticeIds,
   resolveProjectContext,
-  withContentArtifactLease,
   type ContentAddressedCorpus,
-  type ContentAddressedSemanticProgressSeed,
   type EmbeddingPort,
   type EncodingContract,
   type VectorExecution,
@@ -139,7 +134,6 @@ interface SemanticTarget {
   readonly execution: VectorExecution;
   /** Store revision is only an opaque cache checkpoint, never an artifact key. */
   readonly sourceRevision?: number;
-  readonly seed?: ContentAddressedSemanticProgressSeed;
   readonly context?: QueryContextSummary;
   readonly isCurrent: () => Promise<boolean>;
 }
@@ -203,84 +197,6 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
   }
   private operationKey(target: Pick<SemanticTarget, "cacheScopeId" | "artifactId">): string {
     return `${target.cacheScopeId}:${target.artifactId}`;
-  }
-
-  /**
-   * Catalog rows are advisory: validate their bounded source checkpoint against
-   * the Store's retained history before touching a predecessor artifact.
-   */
-  private async storeDeltaSeed(input: {
-    readonly root: StorageRoot;
-    readonly cacheRoot: string;
-    readonly targetSlotId: string;
-    readonly artifactId: string;
-    readonly corpus: ContentAddressedCorpus;
-    readonly effectiveRevision: number;
-  }): Promise<ContentAddressedSemanticProgressSeed | undefined> {
-    const readChanges = this.store.readEffectivePracticeChanges;
-    if (readChanges === undefined) return undefined;
-    const predecessors = await recentContentArtifactPredecessors(input.cacheRoot, {
-      kind: "semantic",
-      sourceSlotId: input.targetSlotId,
-      limit: 2,
-    });
-    for (const predecessor of predecessors) {
-      if (
-        predecessor.artifactId === input.artifactId ||
-        predecessor.sourceRevision === undefined ||
-        predecessor.sourceRevision >= input.effectiveRevision
-      ) {
-        continue;
-      }
-      // eslint-disable-next-line no-await-in-loop -- predecessor validation is bounded and must preserve recency order.
-      const changes = await readChanges.call(this.store, input.root, predecessor.sourceRevision);
-      const touchedPracticeIds = revisionDeltaPracticeIds(
-        changes?.deltas.map((change) => change.delta) ?? [],
-        true,
-      );
-      const currentTouched = input.corpus.practices
-        .filter((practice) => touchedPracticeIds.includes(practice.practiceId))
-        .sort((left, right) => left.practiceId.localeCompare(right.practiceId));
-      const returnedTouched = [...(changes?.currentPractices ?? [])].sort((left, right) =>
-        left.practiceId.localeCompare(right.practiceId),
-      );
-      if (
-        changes === undefined ||
-        changes.identity.effectiveRevision !== input.effectiveRevision ||
-        currentTouched.length !== returnedTouched.length ||
-        currentTouched.some(
-          (practice, index) =>
-            practice.practiceId !== returnedTouched[index]?.practiceId ||
-            practice.contentDigest !== returnedTouched[index]?.contentDigest,
-        )
-      ) {
-        continue;
-      }
-      if (touchedPracticeIds.length === 0) continue;
-      return Object.freeze({
-        kind: "store-delta",
-        artifactId: predecessor.artifactId,
-        sourceDocumentCount: predecessor.documentCount,
-        touchedPracticeIds,
-      });
-    }
-    return undefined;
-  }
-
-  private async predecessorSeed(
-    cacheRoot: string,
-    targetSlotId: string,
-    artifactId: string,
-  ): Promise<ContentAddressedSemanticProgressSeed | undefined> {
-    const predecessors = await recentContentArtifactPredecessors(cacheRoot, {
-      kind: "semantic",
-      sourceSlotId: targetSlotId,
-      limit: 2,
-    });
-    const predecessor = predecessors.find((candidate) => candidate.artifactId !== artifactId);
-    return predecessor === undefined
-      ? undefined
-      : Object.freeze({ kind: "artifact", artifactId: predecessor.artifactId });
   }
 
   private async record(
@@ -348,7 +264,6 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       execution,
     );
     const artifactId = contentSemanticArtifactId(corpus, execution.profile.profileId);
-    const seed = await this.predecessorSeed(request.cacheRoot, targetSlotId, artifactId);
     return Object.freeze({
       kind: "project",
       sourceId: snapshot.projectRootId,
@@ -358,7 +273,6 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       corpus,
       cacheRoot: request.cacheRoot,
       execution,
-      ...(seed === undefined ? {} : { seed }),
       context: Object.freeze({
         state: snapshot.state,
         warnings: snapshot.warnings.map((warning) =>
@@ -405,16 +319,6 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     const execution = this.executionFor(request);
     const targetSlotId = this.targetSlotId("store", sourceId, cacheScopeId, execution);
     const artifactId = contentSemanticArtifactId(corpus, execution.profile.profileId);
-    const deltaSeed = await this.storeDeltaSeed({
-      root,
-      cacheRoot: request.cacheRoot,
-      targetSlotId,
-      artifactId,
-      corpus,
-      effectiveRevision: snapshot.identity.effectiveRevision,
-    });
-    const seed =
-      deltaSeed ?? (await this.predecessorSeed(request.cacheRoot, targetSlotId, artifactId));
     return Object.freeze({
       kind: "store",
       sourceId,
@@ -425,7 +329,6 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       cacheRoot: request.cacheRoot,
       execution,
       sourceRevision: snapshot.identity.effectiveRevision,
-      ...(seed === undefined ? {} : { seed }),
       isCurrent: async () => {
         const current = await this.store.readSnapshotIdentity(root);
         return (
@@ -606,12 +509,6 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
           });
         },
         this.queryEmbedding,
-        force
-          ? undefined
-          : (target.seed ??
-              (previous?.artifactId === undefined || previous.artifactId === target.artifactId
-                ? undefined
-                : { kind: "artifact", artifactId: previous.artifactId })),
         {
           sourceSlotId: target.targetSlotId,
           ...(target.sourceRevision === undefined ? {} : { sourceRevision: target.sourceRevision }),
@@ -719,26 +616,19 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
   ): Promise<ContentAddressedSemanticQueryResult> {
     const progress = this.progress(target);
     const complete = async () => {
-      const paths = contentSemanticIndexPaths(
-        target.cacheRoot,
+      const services = createContentAddressedSemanticServices(
         target.corpus,
-        target.execution.profile.profileId,
+        target.cacheRoot,
+        target.execution,
+        this.queryEmbedding,
+        policy.ranking,
+        target.targetSlotId,
       );
-      return withContentArtifactLease(paths.directory, async () => {
-        const services = createContentAddressedSemanticServices(
-          target.corpus,
-          target.cacheRoot,
-          target.execution,
-          this.queryEmbedding,
-          policy.ranking,
-          target.targetSlotId,
-        );
-        const result = await services.query.query(services.root, query);
-        return Object.freeze({
-          ...result,
-          ranking: policy.ranking,
-          ...(target.corpus.practices.length === 0 ? { emptyReason: "corpus-empty" as const } : {}),
-        });
+      const result = await services.query.query(services.root, query);
+      return Object.freeze({
+        ...result,
+        ranking: policy.ranking,
+        ...(target.corpus.practices.length === 0 ? { emptyReason: "corpus-empty" as const } : {}),
       });
     };
     if ((await progress.status()).state === "ready")

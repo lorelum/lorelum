@@ -20,7 +20,8 @@ export interface ListService {
   listPack(request: ListPackRequest): Promise<ListPackPracticesResult>;
 }
 
-type ListStore = Pick<LocalStore, "open" | "readInstalledPackDetails">;
+type ListStore = Pick<LocalStore, "open" | "readInstalledPackDetails"> &
+  Partial<Pick<LocalStore, "readInstalledPackCatalog" | "readInstalledPackPractices">>;
 
 export interface ListServiceOptions {
   readonly store?: ListStore;
@@ -32,47 +33,65 @@ export function createListService(options: ListServiceOptions = {}): ListService
   const store = options.store ?? createLocalStore();
   const fallbackStorageRoot = options.storageRoot ?? defaultStorageRoot();
 
-  return Object.freeze({
+  return {
     async list(request: ListRequest = {}): Promise<ListPacksResult> {
-      const opened = await store.open(request.storageRoot ?? fallbackStorageRoot);
-      return Object.freeze({
+      const root = request.storageRoot ?? fallbackStorageRoot;
+      if (store.readInstalledPackCatalog !== undefined) {
+        return store.readInstalledPackCatalog(root);
+      }
+      const opened = await store.open(root);
+      return {
         ...retrievePacks({
           packs: opened.packs,
           effectivePractices: opened.effectivePractices,
         }),
         generation: opened.generation,
         effectiveRevision: opened.effectiveRevision,
-      });
+      };
     },
 
     async listPackDetails(request: ListRequest = {}): Promise<ListPackDetailsResult> {
       const opened = await store.readInstalledPackDetails(
         request.storageRoot ?? fallbackStorageRoot,
       );
-      return Object.freeze({
+      return {
         ...retrievePackDetails({ packs: opened.packs }),
         generation: opened.generation,
         effectiveRevision: opened.effectiveRevision,
-      });
+      };
     },
 
     async listPack(request: ListPackRequest): Promise<ListPackPracticesResult> {
       if (typeof request.packName !== "string" || request.packName.trim().length === 0) {
         throw new UnknownPackError(String(request.packName));
       }
-
-      const opened = await store.open(request.storageRoot ?? fallbackStorageRoot);
+      const root = request.storageRoot ?? fallbackStorageRoot;
+      if (store.readInstalledPackPractices !== undefined) {
+        const result = await store.readInstalledPackPractices(root, request.packName);
+        if (result === undefined) throw new UnknownPackError(request.packName);
+        return {
+          pack: result.pack,
+          practices: result.practices.map((row) => ({
+            id: row.practiceId,
+            title: row.title,
+            applies_when: row.appliesWhen,
+          })),
+          generation: result.generation,
+          effectiveRevision: result.effectiveRevision,
+        };
+      }
+      const opened = await store.open(root);
       const retrieved = retrievePackPractices({
         packName: request.packName,
         packs: opened.packs,
         effectivePractices: opened.effectivePractices,
       });
       if (retrieved === null) throw new UnknownPackError(request.packName);
-      return Object.freeze({
+      return {
         ...retrieved,
         generation: opened.generation,
         effectiveRevision: opened.effectiveRevision,
-      });
+      };
     },
-  });
+  };
 }

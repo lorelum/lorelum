@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { access, mkdir, stat } from "node:fs/promises";
 import { relative } from "node:path";
 
@@ -23,13 +23,10 @@ export interface ContentArtifactCacheArtifactRecord {
   readonly kind: ContentArtifactCacheArtifactKind;
   readonly profileId?: string;
   readonly corpusDigest: string;
-  /** Opaque current-source slot used only for bounded predecessor lookup. */
   readonly sourceSlotId?: string;
-  /** Optional source-local Store revision; never a filesystem locator. */
   readonly sourceRevision?: number;
   readonly documentCount: number;
   readonly state: ContentArtifactCacheArtifactState;
-  /** Must point at a generated cache file, never a source file. */
   readonly filePath: string;
   readonly verified: boolean;
 }
@@ -40,22 +37,14 @@ export interface ContentArtifactCacheCatalogStatus {
   readonly semanticArtifactCount: number;
 }
 
-function validRecord(record: ContentArtifactCacheArtifactRecord): boolean {
-  return (
-    DIGEST.test(record.artifactId) &&
-    DIGEST.test(record.corpusDigest) &&
-    (record.profileId === undefined || DIGEST.test(record.profileId)) &&
-    (record.sourceSlotId === undefined || DIGEST.test(record.sourceSlotId)) &&
-    (record.sourceRevision === undefined ||
-      (record.sourceSlotId !== undefined &&
-        Number.isSafeInteger(record.sourceRevision) &&
-        record.sourceRevision >= 0)) &&
-    Number.isSafeInteger(record.documentCount) &&
-    record.documentCount >= 0
-  );
+export interface ContentArtifactCachePredecessor {
+  readonly artifactId: string;
+  readonly corpusDigest: string;
+  readonly documentCount: number;
+  readonly sourceRevision?: number;
 }
 
-async function exists(path: string): Promise<boolean> {
+async function fileExists(path: string): Promise<boolean> {
   try {
     await access(path);
     return true;
@@ -87,20 +76,16 @@ function safeRelativeArtifactPath(cacheRoot: string, filePath: string): string |
   return path;
 }
 
-/** Best-effort catalog write. A failure never invalidates an already verified artifact. */
+/** Best-effort catalog write on artifact publication. Never fails an active query. */
 export async function recordContentArtifactCacheArtifact(
   cacheRoot: string,
   record: ContentArtifactCacheArtifactRecord,
 ): Promise<void> {
-  if (!validRecord(record) || !(await exists(record.filePath))) return;
   const relativePath = safeRelativeArtifactPath(cacheRoot, record.filePath);
   if (relativePath === undefined) return;
-  let fileSize: number;
-  try {
-    fileSize = (await stat(record.filePath)).size;
-  } catch {
-    return;
-  }
+  const info = await stat(record.filePath).catch(() => undefined);
+  if (info === undefined) return;
+
   try {
     await withCatalogWriter(cacheRoot, async () => {
       const paths = contentArtifactCachePaths(cacheRoot);
@@ -125,9 +110,7 @@ export async function recordContentArtifactCacheArtifact(
               target: contentArtifacts.artifactId,
               set: {
                 kind: record.kind,
-                ...(record.profileId === undefined
-                  ? { profileId: null }
-                  : { profileId: record.profileId }),
+                profileId: record.profileId ?? null,
                 corpusDigest: record.corpusDigest,
                 documentCount: record.documentCount,
                 lastAccessedAt: timestamp,
@@ -148,9 +131,7 @@ export async function recordContentArtifactCacheArtifact(
               .onConflictDoUpdate({
                 target: [contentArtifactSources.artifactId, contentArtifactSources.sourceSlotId],
                 set: {
-                  ...(record.sourceRevision === undefined
-                    ? { sourceRevision: null }
-                    : { sourceRevision: record.sourceRevision }),
+                  sourceRevision: record.sourceRevision ?? null,
                   lastAccessedAt: timestamp,
                 },
               })
@@ -162,7 +143,7 @@ export async function recordContentArtifactCacheArtifact(
               artifactId: record.artifactId,
               state: record.state,
               relativePath,
-              byteSize: fileSize,
+              byteSize: info.size,
               publishedAt: timestamp,
               ...(record.verified ? { verifiedAt: timestamp } : {}),
             })
@@ -170,9 +151,9 @@ export async function recordContentArtifactCacheArtifact(
               target: [contentArtifactIndexes.artifactId, contentArtifactIndexes.state],
               set: {
                 relativePath,
-                byteSize: fileSize,
+                byteSize: info.size,
                 publishedAt: timestamp,
-                ...(record.verified ? { verifiedAt: timestamp } : { verifiedAt: null }),
+                verifiedAt: record.verified ? timestamp : null,
               },
             })
             .run();
@@ -182,8 +163,7 @@ export async function recordContentArtifactCacheArtifact(
       }
     });
   } catch {
-    // The artifact remains usable and its next access can repopulate the
-    // advisory catalog. Never fail a current query because bookkeeping lost a race.
+    // Advisory catalog bookkeeping never blocks query execution.
   }
 }
 
@@ -194,7 +174,7 @@ export async function removeContentArtifactCacheArtifactRecords(
   const ids = [...new Set(artifactIds.filter((id) => DIGEST.test(id)))];
   if (ids.length === 0) return;
   const paths = contentArtifactCachePaths(cacheRoot);
-  if (!(await exists(paths.catalog))) return;
+  if (!(await fileExists(paths.catalog))) return;
   try {
     await withCatalogWriter(cacheRoot, async () => {
       const connection = openSqliteConnection(paths.catalog, projectCacheDatabaseDefinition.schema);
@@ -209,7 +189,7 @@ export async function removeContentArtifactCacheArtifactRecords(
       }
     });
   } catch {
-    // Leftover metadata is harmless and will be reconciled by the next record.
+    // Advisory metadata; safe to ignore cleanup races.
   }
 }
 
@@ -217,90 +197,35 @@ export async function contentArtifactCacheCatalogStatus(
   cacheRoot: string,
 ): Promise<ContentArtifactCacheCatalogStatus> {
   const paths = contentArtifactCachePaths(cacheRoot);
-  if (!(await exists(paths.catalog))) {
+  if (!(await fileExists(paths.catalog))) {
     return { artifactCount: 0, keywordArtifactCount: 0, semanticArtifactCount: 0 };
   }
+  let connection:
+    | ReturnType<typeof openSqliteConnection<typeof projectCacheDatabaseDefinition.schema>>
+    | undefined;
   try {
-    const connection = openSqliteConnection(paths.catalog, projectCacheDatabaseDefinition.schema, {
+    connection = openSqliteConnection(paths.catalog, projectCacheDatabaseDefinition.schema, {
       readonly: true,
     });
-    try {
-      const rows = connection.orm
-        .select({ kind: contentArtifacts.kind })
-        .from(contentArtifacts)
-        .all();
-      return {
-        artifactCount: rows.length,
-        keywordArtifactCount: rows.filter((row) => row.kind === "keyword").length,
-        semanticArtifactCount: rows.filter((row) => row.kind === "semantic").length,
-      };
-    } finally {
-      connection.close();
+    const rows = connection.orm
+      .select({ kind: contentArtifacts.kind, total: count() })
+      .from(contentArtifacts)
+      .groupBy(contentArtifacts.kind)
+      .all();
+    let keywordArtifactCount = 0;
+    let semanticArtifactCount = 0;
+    let artifactCount = 0;
+    for (const row of rows) {
+      artifactCount += row.total;
+      if (row.kind === "keyword") keywordArtifactCount = row.total;
+      else if (row.kind === "semantic") semanticArtifactCount = row.total;
     }
+    return { artifactCount, keywordArtifactCount, semanticArtifactCount };
   } catch {
     return { artifactCount: 0, keywordArtifactCount: 0, semanticArtifactCount: 0 };
+  } finally {
+    connection?.close();
   }
-}
-
-/**
- * Return a bounded predecessor set for one opaque source slot. The catalog is
- * advisory, so stale rows merely suppress reuse instead of affecting the
- * canonical current query.
- */
-export async function recentContentArtifactIds(
-  cacheRoot: string,
-  input: {
-    readonly kind: ContentArtifactCacheArtifactKind;
-    readonly sourceSlotId: string;
-    readonly limit: number;
-  },
-): Promise<readonly string[]> {
-  if (!DIGEST.test(input.sourceSlotId) || !Number.isSafeInteger(input.limit) || input.limit < 1) {
-    return Object.freeze([]);
-  }
-  const paths = contentArtifactCachePaths(cacheRoot);
-  if (!(await exists(paths.catalog))) return Object.freeze([]);
-  try {
-    const connection = openSqliteConnection(paths.catalog, projectCacheDatabaseDefinition.schema, {
-      readonly: true,
-    });
-    try {
-      const rows = connection.orm
-        .select({ artifactId: contentArtifacts.artifactId })
-        .from(contentArtifactSources)
-        .innerJoin(
-          contentArtifacts,
-          eq(contentArtifactSources.artifactId, contentArtifacts.artifactId),
-        )
-        .where(
-          and(
-            eq(contentArtifacts.kind, input.kind),
-            eq(contentArtifactSources.sourceSlotId, input.sourceSlotId),
-          ),
-        )
-        .orderBy(desc(contentArtifactSources.lastAccessedAt))
-        .limit(input.limit)
-        .all();
-      return Object.freeze(
-        rows.map((row) => row.artifactId).filter((artifactId) => DIGEST.test(artifactId)),
-      );
-    } finally {
-      connection.close();
-    }
-  } catch {
-    return Object.freeze([]);
-  }
-}
-
-/**
- * Return bounded, non-canonical predecessor metadata for a source slot. The
- * caller must still verify the artifact and source continuity before reuse.
- */
-export interface ContentArtifactCachePredecessor {
-  readonly artifactId: string;
-  readonly corpusDigest: string;
-  readonly documentCount: number;
-  readonly sourceRevision?: number;
 }
 
 export async function recentContentArtifactPredecessors(
@@ -312,62 +237,47 @@ export async function recentContentArtifactPredecessors(
   },
 ): Promise<readonly ContentArtifactCachePredecessor[]> {
   if (!DIGEST.test(input.sourceSlotId) || !Number.isSafeInteger(input.limit) || input.limit < 1) {
-    return Object.freeze([]);
+    return [];
   }
   const paths = contentArtifactCachePaths(cacheRoot);
-  if (!(await exists(paths.catalog))) return Object.freeze([]);
+  if (!(await fileExists(paths.catalog))) return [];
+  let connection:
+    | ReturnType<typeof openSqliteConnection<typeof projectCacheDatabaseDefinition.schema>>
+    | undefined;
   try {
-    const connection = openSqliteConnection(paths.catalog, projectCacheDatabaseDefinition.schema, {
+    connection = openSqliteConnection(paths.catalog, projectCacheDatabaseDefinition.schema, {
       readonly: true,
     });
-    try {
-      const rows = connection.orm
-        .select({
-          artifactId: contentArtifacts.artifactId,
-          corpusDigest: contentArtifacts.corpusDigest,
-          documentCount: contentArtifacts.documentCount,
-          sourceRevision: contentArtifactSources.sourceRevision,
-        })
-        .from(contentArtifactSources)
-        .innerJoin(
-          contentArtifacts,
-          eq(contentArtifactSources.artifactId, contentArtifacts.artifactId),
-        )
-        .where(
-          and(
-            eq(contentArtifacts.kind, input.kind),
-            eq(contentArtifactSources.sourceSlotId, input.sourceSlotId),
-          ),
-        )
-        .orderBy(desc(contentArtifactSources.lastAccessedAt))
-        .limit(input.limit)
-        .all();
-      return Object.freeze(
-        rows.flatMap((row) => {
-          if (
-            !DIGEST.test(row.artifactId) ||
-            !DIGEST.test(row.corpusDigest) ||
-            !Number.isSafeInteger(row.documentCount) ||
-            row.documentCount < 0 ||
-            (row.sourceRevision !== null &&
-              (!Number.isSafeInteger(row.sourceRevision) || row.sourceRevision < 0))
-          ) {
-            return [];
-          }
-          return [
-            Object.freeze({
-              artifactId: row.artifactId,
-              corpusDigest: row.corpusDigest,
-              documentCount: row.documentCount,
-              ...(row.sourceRevision === null ? {} : { sourceRevision: row.sourceRevision }),
-            }),
-          ];
-        }),
-      );
-    } finally {
-      connection.close();
-    }
+    const rows = connection.orm
+      .select({
+        artifactId: contentArtifacts.artifactId,
+        corpusDigest: contentArtifacts.corpusDigest,
+        documentCount: contentArtifacts.documentCount,
+        sourceRevision: contentArtifactSources.sourceRevision,
+      })
+      .from(contentArtifactSources)
+      .innerJoin(
+        contentArtifacts,
+        eq(contentArtifactSources.artifactId, contentArtifacts.artifactId),
+      )
+      .where(
+        and(
+          eq(contentArtifacts.kind, input.kind),
+          eq(contentArtifactSources.sourceSlotId, input.sourceSlotId),
+        ),
+      )
+      .orderBy(desc(contentArtifactSources.lastAccessedAt))
+      .limit(input.limit)
+      .all();
+    return rows.map((row) => ({
+      artifactId: row.artifactId,
+      corpusDigest: row.corpusDigest,
+      documentCount: row.documentCount,
+      ...(row.sourceRevision === null ? {} : { sourceRevision: row.sourceRevision }),
+    }));
   } catch {
-    return Object.freeze([]);
+    return [];
+  } finally {
+    connection?.close();
   }
 }

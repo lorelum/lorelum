@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import type { DocumentVector, QueryVector } from "../../representation";
 import { SemanticIndexQueryError } from "../../errors";
-import { bestMultiViewInput, prepareMultiViewScorer } from "./scoring";
+import { prepareMultiViewScorer } from "./scoring";
 
 function document(inputKey: string, channel: string, values: readonly number[]): DocumentVector {
   return {
@@ -23,7 +23,6 @@ test("task-card maximum balances body maximum/mean evidence", () => {
     document("body:0001", "body", [0, 1]),
   ];
   expect(prepareMultiViewScorer(queries, 2).score(vectors)).toBeCloseTo(0.4, 6);
-  expect(bestMultiViewInput(queries, vectors, 2).inputKey).toBe("body:0000");
 });
 
 test("additional identical body chunks cannot linearly raise a score", () => {

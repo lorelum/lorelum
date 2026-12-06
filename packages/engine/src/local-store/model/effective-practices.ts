@@ -1,6 +1,5 @@
 import { InvalidPracticeSourceError, PracticeConflictError } from "./errors";
 import { isPracticeSourcePath } from "./candidate";
-import { canonicalizePractice } from "./canonical-practice";
 import type {
   EffectivePractice,
   PackCandidate,
@@ -20,11 +19,6 @@ function compareSources(left: PracticeSource, right: PracticeSource): number {
   );
 }
 
-/**
- * Validate each source at the public merge/removal boundary, including snapshots
- * supplied by cold open or recovery. Assemblers in the same synchronous call
- * reuse these validated sources without re-deriving their canonical content.
- */
 function assertValidSource(source: PracticeSource, expectedPackName?: string): void {
   if (expectedPackName !== undefined && source.packName !== expectedPackName) {
     throw new InvalidPracticeSourceError(source.practiceId, "pack name differs from its candidate");
@@ -41,17 +35,14 @@ function assertValidSource(source: PracticeSource, expectedPackName?: string): v
       "source path is not a normalized Practice path",
     );
   }
-  const canonical = canonicalizePractice(source.canonicalPractice.practice);
-  if (
-    source.contentDigest !== canonical.contentDigest ||
-    source.canonicalPractice.contentDigest !== canonical.contentDigest ||
-    source.canonicalPractice.canonicalContent !== canonical.canonicalContent
-  ) {
+  if (source.contentDigest !== source.canonicalPractice.contentDigest) {
     throw new InvalidPracticeSourceError(source.practiceId, "canonical content or digest mismatch");
   }
 }
 
-function buildEffectivePractices(sources: readonly PracticeSource[]): readonly EffectivePractice[] {
+export function buildEffectivePractices(
+  sources: readonly PracticeSource[],
+): readonly EffectivePractice[] {
   const byPracticeId = new Map<string, PracticeSource[]>();
   for (const source of sources) {
     const group = byPracticeId.get(source.practiceId);
@@ -61,61 +52,48 @@ function buildEffectivePractices(sources: readonly PracticeSource[]): readonly E
 
   const effectivePractices: EffectivePractice[] = [];
   for (const [practiceId, group] of byPracticeId) {
-    const orderedSources = [...group].sort(compareSources);
-    const primary = orderedSources[0];
-    if (primary === undefined) continue;
-    for (const source of orderedSources.slice(1)) {
+    group.sort(compareSources);
+    const primary = group[0]!;
+    for (let i = 1; i < group.length; i++) {
+      const source = group[i]!;
       if (source.contentDigest !== primary.contentDigest) {
         throw new PracticeConflictError(practiceId, source.packName, primary.packName);
       }
     }
-    effectivePractices.push(
-      Object.freeze({
-        practiceId,
-        contentDigest: primary.contentDigest,
-        canonicalContent: primary.canonicalPractice.canonicalContent,
-        practice: primary.canonicalPractice.practice,
-        sources: Object.freeze(orderedSources),
-      }),
-    );
+    effectivePractices.push({
+      practiceId,
+      contentDigest: primary.contentDigest,
+      canonicalContent: primary.canonicalPractice.canonicalContent,
+      practice: primary.canonicalPractice.practice,
+      sources: group,
+    });
   }
-  return [...effectivePractices].sort((left, right) =>
-    compareCodeUnits(left.practiceId, right.practiceId),
-  );
+  effectivePractices.sort((left, right) => compareCodeUnits(left.practiceId, right.practiceId));
+  return effectivePractices;
 }
 
-function effectiveDigestMap(practices: readonly EffectivePractice[]): Map<string, string> {
-  return new Map(practices.map((practice) => [practice.practiceId, practice.contentDigest]));
-}
-
-/**
- * Diff two Effective Practice sets by `practiceId` + `contentDigest` into the
- * vector-seam delta. Exported so reindex can report what changed relative to
- * the previous state without re-deriving the rule (ADR 0007 §4).
- */
 export function diffEffectivePractices(
   previous: readonly EffectivePractice[],
   next: readonly EffectivePractice[],
 ): RevisionDelta {
-  const previousDigests = effectiveDigestMap(previous);
-  const nextDigests = effectiveDigestMap(next);
+  const previousDigests = new Map(previous.map((p) => [p.practiceId, p.contentDigest]));
+  const nextDigests = new Map(next.map((p) => [p.practiceId, p.contentDigest]));
   const added: string[] = [];
   const changed: string[] = [];
   const invalidated: string[] = [];
 
   for (const [practiceId, digest] of nextDigests) {
-    const previousDigest = previousDigests.get(practiceId);
-    if (previousDigest === undefined) added.push(practiceId);
-    else if (previousDigest !== digest) changed.push(practiceId);
+    const prev = previousDigests.get(practiceId);
+    if (prev === undefined) added.push(practiceId);
+    else if (prev !== digest) changed.push(practiceId);
   }
   for (const practiceId of previousDigests.keys()) {
     if (!nextDigests.has(practiceId)) invalidated.push(practiceId);
   }
-  return Object.freeze({
-    added: Object.freeze([...added].sort(compareCodeUnits)),
-    changed: Object.freeze([...changed].sort(compareCodeUnits)),
-    invalidated: Object.freeze([...invalidated].sort(compareCodeUnits)),
-  });
+  added.sort(compareCodeUnits);
+  changed.sort(compareCodeUnits);
+  invalidated.sort(compareCodeUnits);
+  return { added, changed, invalidated };
 }
 
 /** Deduplicate Practice IDs touched by a sequence of Effective Practice revisions. */
@@ -135,9 +113,8 @@ export function revisionDeltaPracticeIds(
 }
 
 /**
- * Reconcile one candidate into the complete active source set. Set
- * `replacePackName` for an upgrade, which removes that Pack's old sources
- * before conflict checking the candidate's complete replacement snapshot.
+ * Reconcile one candidate into the active source set in O(N).
+ * Set `replacePackName` for upgrades so that Pack's old sources are dropped before conflict checks.
  */
 export function reconcileEffectivePractices(
   existingSources: readonly PracticeSource[],
@@ -152,28 +129,30 @@ export function reconcileEffectivePractices(
   }
   for (const source of candidate.sources) assertValidSource(source, candidate.pack.name);
   for (const source of existingSources) assertValidSource(source);
+
   const previous = buildEffectivePractices(existingSources);
   const retainedSources = existingSources.filter((source) => source.packName !== replacePackName);
+  const retainedById = new Map<string, PracticeSource>();
+  for (const retained of retainedSources) {
+    if (!retainedById.has(retained.practiceId)) retainedById.set(retained.practiceId, retained);
+  }
   for (const source of candidate.sources) {
-    const conflict = retainedSources.find(
-      (retained) =>
-        retained.practiceId === source.practiceId &&
-        retained.contentDigest !== source.contentDigest,
-    );
-    if (conflict !== undefined) {
-      throw new PracticeConflictError(source.practiceId, candidate.pack.name, conflict.packName);
+    const retained = retainedById.get(source.practiceId);
+    if (retained !== undefined && retained.contentDigest !== source.contentDigest) {
+      throw new PracticeConflictError(source.practiceId, candidate.pack.name, retained.packName);
     }
   }
+
   const sources = [...retainedSources, ...candidate.sources].sort(compareSources);
   const effectivePractices = buildEffectivePractices(sources);
   const delta = diffEffectivePractices(previous, effectivePractices);
-  return Object.freeze({
-    sources: Object.freeze(sources),
-    effectivePractices: Object.freeze(effectivePractices),
+  return {
+    sources,
+    effectivePractices,
     delta,
     advancesEffectiveRevision:
       delta.added.length > 0 || delta.changed.length > 0 || delta.invalidated.length > 0,
-  });
+  };
 }
 
 /** Rebuild the Effective Practice view after removing all sources of one Pack. */
@@ -188,11 +167,11 @@ export function removePackSources(
     .sort(compareSources);
   const effectivePractices = buildEffectivePractices(sources);
   const delta = diffEffectivePractices(previous, effectivePractices);
-  return Object.freeze({
-    sources: Object.freeze(sources),
-    effectivePractices: Object.freeze(effectivePractices),
+  return {
+    sources,
+    effectivePractices,
     delta,
     advancesEffectiveRevision:
       delta.added.length > 0 || delta.changed.length > 0 || delta.invalidated.length > 0,
-  });
+  };
 }

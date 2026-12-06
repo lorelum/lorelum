@@ -55,7 +55,7 @@ export const rootNavigationSections: readonly RootSectionSpec[] = Object.freeze(
       {
         kind: "group",
         prefix: "pack",
-        summary: "More Pack commands (outdated, update, remove, migrate)",
+        summary: "More Pack commands (outdated, update, remove)",
       },
       { kind: "command", id: "init", summary: "Set up a Lorelum project" },
     ],

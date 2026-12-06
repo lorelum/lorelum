@@ -1,4 +1,4 @@
-import { asc, desc, gt, lt } from "drizzle-orm";
+import { asc, gt, lt } from "drizzle-orm";
 
 import type { RevisionDelta } from "../../model";
 import { effectiveRevisionLog } from "../../../persistence/schemas/local-store";
@@ -14,12 +14,6 @@ export interface EffectiveRevisionLogEntry {
 
 export const EFFECTIVE_REVISION_LOG_RETENTION = 1_024;
 
-function assertRevision(value: unknown): asserts value is number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0) {
-    throw new SqliteStateError("effective revision log row is malformed");
-  }
-}
-
 /** Append a canonical-state change record in the caller's write transaction. */
 export function appendEffectiveRevisionLog(
   database: LocalStoreDatabase,
@@ -27,7 +21,9 @@ export function appendEffectiveRevisionLog(
   delta: RevisionDelta,
 ): void {
   try {
-    assertRevision(revision);
+    if (!Number.isSafeInteger(revision) || revision < 0) {
+      throw new SqliteStateError("effective revision log row is malformed");
+    }
     database
       .insert(effectiveRevisionLog)
       .values({
@@ -36,13 +32,7 @@ export function appendEffectiveRevisionLog(
         createdAt: new Date().toISOString(),
       })
       .run();
-    const latest = database
-      .select({ revision: effectiveRevisionLog.revision })
-      .from(effectiveRevisionLog)
-      .orderBy(desc(effectiveRevisionLog.revision))
-      .limit(1)
-      .get();
-    const minimumRevision = (latest?.revision ?? 0) - (EFFECTIVE_REVISION_LOG_RETENTION - 1);
+    const minimumRevision = revision - (EFFECTIVE_REVISION_LOG_RETENTION - 1);
     if (minimumRevision > 0) {
       database
         .delete(effectiveRevisionLog)
@@ -61,7 +51,9 @@ export function readEffectiveRevisionLog(
   afterRevision: number,
 ): readonly EffectiveRevisionLogEntry[] {
   try {
-    assertRevision(afterRevision);
+    if (!Number.isSafeInteger(afterRevision) || afterRevision < 0) {
+      throw new SqliteStateError("effective revision log row is malformed");
+    }
     const rows = database
       .select({
         revision: effectiveRevisionLog.revision,
@@ -71,15 +63,10 @@ export function readEffectiveRevisionLog(
       .where(gt(effectiveRevisionLog.revision, afterRevision))
       .orderBy(asc(effectiveRevisionLog.revision))
       .all();
-    return Object.freeze(
-      rows.map((row) => {
-        assertRevision(row.revision);
-        if (typeof row.deltaJson !== "string") {
-          throw new SqliteStateError("effective revision log row is malformed");
-        }
-        return Object.freeze({ revision: row.revision, delta: parseRevisionDelta(row.deltaJson) });
-      }),
-    );
+    return rows.map((row) => ({
+      revision: row.revision,
+      delta: parseRevisionDelta(row.deltaJson),
+    }));
   } catch (error) {
     if (error instanceof SqliteStateError) throw error;
     throw new SqliteStateError("cannot read effective revision log", error);
