@@ -7,7 +7,6 @@ import { openSqliteConnection } from "../../../persistence/database/connection";
 import { migrateSqlite } from "../../../persistence/database/migrator";
 import {
   projectSemanticIndexDatabaseDefinition,
-  semanticIndexDatabaseDefinition,
   semanticProgressIndexDatabaseDefinition,
 } from "../../../persistence/definitions";
 import {
@@ -25,8 +24,11 @@ import { createVectorExecution } from "../profile";
 import type { DocumentVector, PracticeVectorProjection } from "../representation";
 import { initializeSemanticIndex, verifySemanticIndexIntegrity } from "./database";
 import { metadataFor } from "./metadata";
-import type { SemanticIndexPaths } from "./paths";
-import { openSemanticIndexReaderAt, type SemanticIndexReader } from "./reader";
+import {
+  openSemanticIndexReaderAt,
+  type SemanticIndexPaths,
+  type SemanticIndexReader,
+} from "./reader";
 import { dotProduct } from "../vector";
 
 const profile = createVectorExecution(
@@ -60,7 +62,10 @@ async function withIndex(
     writer: join(directory, "writer"),
   };
   try {
-    const connection = openSqliteConnection(paths.active, semanticIndexDatabaseDefinition.schema);
+    const connection = openSqliteConnection(
+      paths.active,
+      projectSemanticIndexDatabaseDefinition.schema,
+    );
     try {
       initializeSemanticIndex(
         connection,
@@ -204,7 +209,10 @@ test.each([NaN, Infinity, -Infinity])("rejects non-finite injected scores: %s", 
 
 test("rejects grouped inputs that disagree on canonical content", async () => {
   await withIndex([document("a", 2)], async (paths) => {
-    const connection = openSqliteConnection(paths.active, semanticIndexDatabaseDefinition.schema);
+    const connection = openSqliteConnection(
+      paths.active,
+      projectSemanticIndexDatabaseDefinition.schema,
+    );
     try {
       const rows = connection.orm.select().from(semanticVectors).all();
       connection.orm.delete(semanticVectors).run();
@@ -259,7 +267,10 @@ test("distinguishes missing, corrupt, and incompatible artifacts", async () => {
     await expect(openSemanticIndexReaderAt(paths, otherProfile)).rejects.toBeInstanceOf(
       SemanticIndexIncompatibleError,
     );
-    const connection = openSqliteConnection(paths.active, semanticIndexDatabaseDefinition.schema);
+    const connection = openSqliteConnection(
+      paths.active,
+      projectSemanticIndexDatabaseDefinition.schema,
+    );
     try {
       connection.orm.update(semanticIndexMetadata).set({ indexVersion: 2 }).run();
     } finally {
@@ -271,11 +282,7 @@ test("distinguishes missing, corrupt, and incompatible artifacts", async () => {
   });
 });
 
-test.each([
-  semanticIndexDatabaseDefinition,
-  projectSemanticIndexDatabaseDefinition,
-  semanticProgressIndexDatabaseDefinition,
-])(
+test.each([projectSemanticIndexDatabaseDefinition, semanticProgressIndexDatabaseDefinition])(
   "$id rejects main single-vector artifacts before reading current input columns",
   async (definition) => {
     const directory = await mkdtemp(join(tmpdir(), "lorelum-reader-legacy-"));
@@ -355,7 +362,10 @@ test.each([
   { name: "non-finite vector", vector: Buffer.from(new Float32Array([NaN, 0]).buffer) },
 ])("opens metadata but rejects an actual corrupt vector read: $name", async ({ vector }) => {
   await withIndex([document("a")], async (paths) => {
-    const connection = openSqliteConnection(paths.active, semanticIndexDatabaseDefinition.schema);
+    const connection = openSqliteConnection(
+      paths.active,
+      projectSemanticIndexDatabaseDefinition.schema,
+    );
     try {
       connection.orm.update(semanticVectors).set({ vector }).run();
       expect(() => verifySemanticIndexIntegrity(connection)).toThrow(SemanticIndexError);
@@ -378,7 +388,10 @@ test.each(["normalization", "input identity", "practice count"] as const)(
   "full audit rejects invalid persisted %s without making metadata an audit",
   async (invalid) => {
     await withIndex([document("a")], async (paths) => {
-      const connection = openSqliteConnection(paths.active, semanticIndexDatabaseDefinition.schema);
+      const connection = openSqliteConnection(
+        paths.active,
+        projectSemanticIndexDatabaseDefinition.schema,
+      );
       try {
         if (invalid === "normalization") {
           connection.orm
@@ -400,3 +413,16 @@ test.each(["normalization", "input identity", "practice count"] as const)(
     });
   },
 );
+
+test("chunked semantic index initialization handles >600 multi-view practices without hitting SQLite parameter limits", async () => {
+  const large = Array.from({ length: 650 }, (_, index) =>
+    document(`platform.p-${String(index).padStart(4, "0")}`, 6),
+  );
+  await withIndex(large, async (paths) => {
+    await withReader(paths, (reader) => {
+      expect(reader.metadata.vectorCount).toBe(650);
+      const hits = reader.search({ score: (vectors) => vectors.length }, new Set());
+      expect(hits).toHaveLength(650);
+    });
+  });
+});

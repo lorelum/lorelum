@@ -1,4 +1,4 @@
-import { asc, eq, inArray } from "drizzle-orm";
+import { asc, countDistinct, eq, inArray } from "drizzle-orm";
 
 import type { EffectivePractice } from "../../model";
 import {
@@ -16,27 +16,35 @@ import type { InstalledPackManifestEntry } from "../manifest/manifest-store";
 import { LOCAL_STORE_SCHEMA_VERSION } from "./migrations";
 
 export interface StoreMetadataSnapshot {
-  schemaVersion: number;
-  generation: number;
-  effectiveRevision: number;
+  readonly schemaVersion: number;
+  readonly generation: number;
+  readonly effectiveRevision: number;
 }
 
 export interface EffectivePracticeSnapshot {
-  metadata: StoreMetadataSnapshot;
-  effectivePractices: readonly EffectivePractice[];
+  readonly metadata: StoreMetadataSnapshot;
+  readonly effectivePractices: readonly EffectivePractice[];
 }
 
-/** One SQLite read transaction used by cold-open consistency verification. */
 export interface LocalStoreSnapshot extends EffectivePracticeSnapshot {
-  activePacks: readonly InstalledPackManifestEntry[];
+  readonly activePacks: readonly InstalledPackManifestEntry[];
 }
 
-/**
- * Read the store metadata row, or `undefined` when the database has never
- * been written (a freshly migrated store). Callers that must distinguish
- * "empty store" from "corrupt store" use this instead of the throwing
- * materializer.
- */
+export interface PackPracticeRow {
+  readonly practiceId: string;
+  readonly title: string;
+  readonly appliesWhen: string;
+}
+
+function parseOptionalJson<T>(raw: string | null): T | undefined {
+  if (raw === null) return undefined;
+  try {
+    return JSON.parse(raw) as T;
+  } catch {
+    return undefined;
+  }
+}
+
 export function readStoreMetadata(database: LocalStoreDatabase): StoreMetadataSnapshot | undefined {
   try {
     const row = database
@@ -49,43 +57,41 @@ export function readStoreMetadata(database: LocalStoreDatabase): StoreMetadataSn
       .where(eq(localStoreMetadata.singleton, 1))
       .get();
     if (row === undefined) return undefined;
-    if (
-      row.schemaVersion !== LOCAL_STORE_SCHEMA_VERSION ||
-      typeof row.generation !== "number" ||
-      typeof row.effectiveRevision !== "number"
-    ) {
+    if (row.schemaVersion !== LOCAL_STORE_SCHEMA_VERSION) {
       throw new SqliteStateError("LocalStore metadata row is missing or malformed");
     }
-    return Object.freeze({
+    return {
       schemaVersion: row.schemaVersion,
       generation: row.generation,
       effectiveRevision: row.effectiveRevision,
-    });
+    };
   } catch (error) {
     if (error instanceof SqliteStateError) throw error;
     throw new SqliteStateError("cannot read LocalStore metadata", error);
   }
 }
 
+const PRACTICE_COLUMNS = {
+  practice_id: effectivePractices.practiceId,
+  content_digest: effectivePractices.contentDigest,
+  canonical_content: effectivePractices.canonicalContent,
+  title: effectivePractices.title,
+  stage: effectivePractices.stage,
+  tech_stack_json: effectivePractices.techStackJson,
+  applies_when: effectivePractices.appliesWhen,
+  severity: effectivePractices.severity,
+  effective_revision: effectivePractices.effectiveRevision,
+  pack_name: practiceSources.packName,
+  source_path: practiceSources.sourcePath,
+  source_digest: practiceSources.contentDigest,
+} as const;
+
 export function materializeEffectivePractices(
   database: LocalStoreDatabase,
   metadata: StoreMetadataSnapshot,
 ): readonly EffectivePractice[] {
   const rows = database
-    .select({
-      practice_id: effectivePractices.practiceId,
-      content_digest: effectivePractices.contentDigest,
-      canonical_content: effectivePractices.canonicalContent,
-      title: effectivePractices.title,
-      stage: effectivePractices.stage,
-      tech_stack_json: effectivePractices.techStackJson,
-      applies_when: effectivePractices.appliesWhen,
-      severity: effectivePractices.severity,
-      effective_revision: effectivePractices.effectiveRevision,
-      pack_name: practiceSources.packName,
-      source_path: practiceSources.sourcePath,
-      source_digest: practiceSources.contentDigest,
-    })
+    .select(PRACTICE_COLUMNS)
     .from(effectivePractices)
     .leftJoin(practiceSources, eq(practiceSources.practiceId, effectivePractices.practiceId))
     .orderBy(
@@ -98,30 +104,16 @@ export function materializeEffectivePractices(
   return materializePracticeRows(rows, metadata);
 }
 
-/** Materializes a bounded subset while retaining the same row validation as full reads. */
 export function materializeEffectivePracticesByIds(
   database: LocalStoreDatabase,
   metadata: StoreMetadataSnapshot,
   ids: readonly string[],
 ): readonly EffectivePractice[] {
-  if (ids.length === 0) return Object.freeze([]);
-  const uniqueIds = [...new Set(ids)].sort();
+  if (ids.length === 0) return [];
+  const uniqueIds = [...new Set(ids)];
   try {
     const rows = database
-      .select({
-        practice_id: effectivePractices.practiceId,
-        content_digest: effectivePractices.contentDigest,
-        canonical_content: effectivePractices.canonicalContent,
-        title: effectivePractices.title,
-        stage: effectivePractices.stage,
-        tech_stack_json: effectivePractices.techStackJson,
-        applies_when: effectivePractices.appliesWhen,
-        severity: effectivePractices.severity,
-        effective_revision: effectivePractices.effectiveRevision,
-        pack_name: practiceSources.packName,
-        source_path: practiceSources.sourcePath,
-        source_digest: practiceSources.contentDigest,
-      })
+      .select(PRACTICE_COLUMNS)
       .from(effectivePractices)
       .leftJoin(practiceSources, eq(practiceSources.practiceId, effectivePractices.practiceId))
       .where(inArray(effectivePractices.practiceId, uniqueIds))
@@ -138,7 +130,6 @@ export function materializeEffectivePracticesByIds(
   }
 }
 
-/** Materializes Effective Practices and sources from one deterministically ordered SQL statement. */
 export function readEffectivePracticeSnapshot(
   database: LocalStoreDatabase,
 ): EffectivePracticeSnapshot {
@@ -148,10 +139,10 @@ export function readEffectivePracticeSnapshot(
       if (metadata === undefined) {
         throw new SqliteStateError("LocalStore metadata row is missing");
       }
-      return Object.freeze({
+      return {
         metadata,
         effectivePractices: materializeEffectivePractices(database, metadata),
-      });
+      };
     });
   } catch (error) {
     if (error instanceof SqliteStateError) throw error;
@@ -159,7 +150,7 @@ export function readEffectivePracticeSnapshot(
   }
 }
 
-/** Read the Active Pack rows deterministically ordered by pack name. */
+/** Read Active Pack rows ordered by packName, including persisted metadata. */
 export function readActivePackEntries(
   database: LocalStoreDatabase,
 ): readonly InstalledPackManifestEntry[] {
@@ -171,64 +162,89 @@ export function readActivePackEntries(
         artifactDigest: activePacks.artifactDigest,
         storageKey: activePacks.storageKey,
         installedAt: activePacks.installedAt,
+        description: activePacks.description,
+        appliesToJson: activePacks.appliesToJson,
+        updateSourceJson: activePacks.updateSourceJson,
       })
       .from(activePacks)
       .orderBy(asc(activePacks.packName))
       .all();
-    return Object.freeze(
-      rows.map((row) => {
-        if (
-          typeof row.packName !== "string" ||
-          typeof row.packVersion !== "string" ||
-          typeof row.artifactDigest !== "string" ||
-          typeof row.storageKey !== "string" ||
-          typeof row.installedAt !== "string"
-        ) {
-          throw new SqliteStateError("active Pack row is malformed");
-        }
-        return Object.freeze({
-          packName: row.packName,
-          packVersion: row.packVersion,
-          artifactDigest: row.artifactDigest,
-          storageKey: row.storageKey,
-          installedAt: row.installedAt,
-        });
-      }),
-    );
+    return rows.map((row) => {
+      const appliesTo = parseOptionalJson<readonly string[]>(row.appliesToJson);
+      const updateSource = parseOptionalJson<unknown>(row.updateSourceJson);
+      return {
+        packName: row.packName,
+        packVersion: row.packVersion,
+        artifactDigest: row.artifactDigest,
+        storageKey: row.storageKey,
+        installedAt: row.installedAt,
+        ...(row.description === null ? {} : { description: row.description }),
+        ...(appliesTo === undefined ? {} : { appliesTo }),
+        ...(updateSource === undefined ? {} : { updateSource }),
+      };
+    });
   } catch (error) {
     if (error instanceof SqliteStateError) throw error;
     throw new SqliteStateError("cannot materialize Active Pack rows", error);
   }
 }
 
-/** Read the bounded Practice-ID set owned by one active Pack. */
+/** Fast practice count per installed Pack via GROUP BY (zero body materialization). */
+export function readPackPracticeCounts(database: LocalStoreDatabase): ReadonlyMap<string, number> {
+  try {
+    const rows = database
+      .select({
+        packName: practiceSources.packName,
+        practiceCount: countDistinct(practiceSources.practiceId),
+      })
+      .from(practiceSources)
+      .groupBy(practiceSources.packName)
+      .all();
+    return new Map(rows.map((row) => [row.packName, row.practiceCount]));
+  } catch (error) {
+    throw new SqliteStateError("cannot count Pack Practices", error);
+  }
+}
+
+/** Fast Practice summary rows for one installed Pack (zero canonical_content JSON parse). */
+export function readPackPracticeSummaries(
+  database: LocalStoreDatabase,
+  packName: string,
+): readonly PackPracticeRow[] {
+  try {
+    return database
+      .select({
+        practiceId: effectivePractices.practiceId,
+        title: effectivePractices.title,
+        appliesWhen: effectivePractices.appliesWhen,
+      })
+      .from(practiceSources)
+      .innerJoin(effectivePractices, eq(effectivePractices.practiceId, practiceSources.practiceId))
+      .where(eq(practiceSources.packName, packName))
+      .orderBy(asc(effectivePractices.practiceId))
+      .all();
+  } catch (error) {
+    throw new SqliteStateError("cannot read Pack Practice summaries", error);
+  }
+}
+
 export function readPracticeIdsForPack(
   database: LocalStoreDatabase,
   packName: string,
 ): readonly string[] {
   try {
-    const rows = database
+    return database
       .select({ practiceId: practiceSources.practiceId })
       .from(practiceSources)
       .where(eq(practiceSources.packName, packName))
       .orderBy(asc(practiceSources.practiceId))
-      .all();
-    const ids = rows.map((row) => row.practiceId);
-    if (ids.some((id) => typeof id !== "string")) {
-      throw new SqliteStateError("Practice source ID is malformed");
-    }
-    return Object.freeze(ids as string[]);
+      .all()
+      .map((row) => row.practiceId);
   } catch (error) {
-    if (error instanceof SqliteStateError) throw error;
     throw new SqliteStateError("cannot read Pack Practice IDs", error);
   }
 }
 
-/**
- * Read metadata, Active Packs, Effective Practices, and source rows from one
- * SQLite snapshot. Cold open pairs this with manifest A/B reads so it never
- * compares different committed generations.
- */
 export function readLocalStoreSnapshot(
   database: LocalStoreDatabase,
 ): LocalStoreSnapshot | undefined {
@@ -236,11 +252,11 @@ export function readLocalStoreSnapshot(
     return database.transaction(() => {
       const metadata = readStoreMetadata(database);
       if (metadata === undefined) return undefined;
-      return Object.freeze({
+      return {
         metadata,
         activePacks: readActivePackEntries(database),
         effectivePractices: materializeEffectivePractices(database, metadata),
-      });
+      };
     });
   } catch (error) {
     if (error instanceof SqliteStateError) throw error;

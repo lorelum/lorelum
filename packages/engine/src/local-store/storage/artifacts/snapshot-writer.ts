@@ -1,23 +1,12 @@
+import { createHash } from "node:crypto";
 import { mkdir, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 import type { PackCandidate } from "../../model";
 import { ArtifactIntegrityError } from "../errors";
 
-/**
- * Rebuild a Pack snapshot directory from an in-memory candidate. The public
- * install/upgrade API takes a `PackCandidate` (ADR 0007 §13), so the immutable
- * snapshot is reconstructed from the validated data: `pack.yaml`, each
- * Practice's frontmatter, and `decisions.yaml` are serialized as JSON, which
- * is a strict YAML 1.2 subset — `@lorelum/format`'s `parseYaml` and the
- * guarded frontmatter parser both accept it, so the workspace keeps its
- * single YAML dependency.
- *
- * The snapshot is sealed (projection written, digest computed) by the caller
- * via `sealSnapshot` + `promoteArtifact`; this module only materializes the
- * author-visible files. A candidate with no decisions writes no
- * `decisions.yaml`, which is a valid v1 pack (ADR 0007 §10).
- */
+const NUL = Buffer.from([0]);
+const LF = Buffer.from([10]);
 
 function frontmatterFields(
   practice: PackCandidate["sources"][number]["canonicalPractice"]["practice"],
@@ -34,80 +23,68 @@ function frontmatterFields(
   };
 }
 
-/** Materialize a candidate into an unsealed snapshot directory. */
+/**
+ * Materialize a candidate into a staging snapshot directory and compute its
+ * exact SHA-256 artifact digest directly from the written bytes (no disk re-read).
+ */
 export async function writeSnapshotFromCandidate(
   snapshotPath: string,
   candidate: PackCandidate,
-): Promise<void> {
-  // pack.yaml as JSON (YAML subset): keeps the digest byte-stable across
-  // rebuilds and needs no YAML serializer in the engine package.
-  await mkdir(snapshotPath, { recursive: true });
-  try {
-    await writeFile(join(snapshotPath, "pack.yaml"), JSON.stringify(candidate.pack), "utf8");
-  } catch (error) {
-    throw new ArtifactIntegrityError(
-      snapshotPath,
-      "cannot write pack.yaml: " + (error instanceof Error ? error.message : String(error)),
-    );
-  }
+): Promise<string> {
+  const files: { readonly rel: string; readonly bytes: Uint8Array }[] = [];
+  const packBytes = Buffer.from(JSON.stringify(candidate.pack), "utf8");
+  files.push({ rel: "pack.yaml", bytes: packBytes });
 
-  // decisions.yaml as a top-level JSON array (YAML sequence) when present.
   if (candidate.decisions.length > 0) {
-    try {
-      await writeFile(
-        join(snapshotPath, "decisions.yaml"),
-        JSON.stringify(candidate.decisions),
-        "utf8",
-      );
-    } catch (error) {
-      throw new ArtifactIntegrityError(
-        snapshotPath,
-        "cannot write decisions.yaml: " + (error instanceof Error ? error.message : String(error)),
-      );
-    }
+    files.push({
+      rel: "decisions.yaml",
+      bytes: Buffer.from(JSON.stringify(candidate.decisions), "utf8"),
+    });
   }
 
-  // Materialize each Practice file; writes are independent per source.
+  for (const source of candidate.sources) {
+    const practice = source.canonicalPractice.practice;
+    const frontmatter = JSON.stringify(frontmatterFields(practice));
+    const body = practice.body ?? "";
+    files.push({
+      rel: source.sourcePath,
+      bytes: Buffer.from(`---\n${frontmatter}\n---\n${body}`, "utf8"),
+    });
+  }
+
+  for (const resource of candidate.resources) {
+    files.push({ rel: resource.sourcePath, bytes: resource.bytes });
+  }
+
+  // Create each unique parent directory once before writing files in parallel.
+  const dirs = new Set<string>([snapshotPath]);
+  for (const file of files) {
+    dirs.add(dirname(join(snapshotPath, file.rel)));
+  }
+  await Promise.all([...dirs].map((dir) => mkdir(dir, { recursive: true })));
+
   await Promise.all(
-    candidate.sources.map(async (source) => {
-      const practice = source.canonicalPractice.practice;
-      const markdownPath = join(snapshotPath, source.sourcePath);
+    files.map(async (file) => {
       try {
-        await mkdir(join(markdownPath, ".."), { recursive: true });
-        const frontmatter = JSON.stringify(frontmatterFields(practice));
-        const body = practice.body ?? "";
-        await writeFile(markdownPath, `---\n${frontmatter}\n---\n${body}`, "utf8");
+        await writeFile(join(snapshotPath, file.rel), file.bytes);
       } catch (error) {
         throw new ArtifactIntegrityError(
           snapshotPath,
-          "cannot write " +
-            source.sourcePath +
-            ": " +
-            (error instanceof Error ? error.message : String(error)),
+          `cannot write ${file.rel}: ${error instanceof Error ? error.message : String(error)}`,
+          error,
         );
       }
     }),
   );
 
-  // Resources are intentionally materialized verbatim and remain outside the
-  // canonical Practice projection. Their paths were validated when the
-  // candidate was constructed; `writeFile` accepts Uint8Array without text
-  // conversion, preserving binary assets exactly.
-  await Promise.all(
-    candidate.resources.map(async (resource) => {
-      const resourcePath = join(snapshotPath, resource.sourcePath);
-      try {
-        await mkdir(dirname(resourcePath), { recursive: true });
-        await writeFile(resourcePath, resource.bytes);
-      } catch (error) {
-        throw new ArtifactIntegrityError(
-          snapshotPath,
-          "cannot write " +
-            resource.sourcePath +
-            ": " +
-            (error instanceof Error ? error.message : String(error)),
-        );
-      }
-    }),
-  );
+  // Compute exact path-NUL-content-LF SHA-256 digest in memory.
+  files.sort((l, r) => (l.rel < r.rel ? -1 : l.rel > r.rel ? 1 : 0));
+  const hash = createHash("sha256");
+  for (const file of files) {
+    hash.update(file.rel, "utf8");
+    hash.update(NUL);
+    hash.update(file.bytes);
+    hash.update(LF);
+  }
+  return hash.digest("hex");
 }

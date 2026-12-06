@@ -94,14 +94,7 @@ export async function synchronizeCliReference(options: {
 }
 
 const preferredFamilyOrder: Readonly<Record<string, readonly string[]>> = Object.freeze({
-  pack: [
-    "pack.install",
-    "pack.list",
-    "pack.outdated",
-    "pack.update",
-    "pack.remove",
-    "pack.migrate",
-  ],
+  pack: ["pack.install", "pack.list", "pack.outdated", "pack.update", "pack.remove"],
   registry: [
     "registry.list",
     "registry.packs",

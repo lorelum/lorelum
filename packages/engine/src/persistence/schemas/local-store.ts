@@ -18,6 +18,9 @@ export const activePacks = sqliteTable("active_packs", {
   artifactDigest: text("artifact_digest").notNull(),
   storageKey: text("storage_key").notNull(),
   installedAt: text("installed_at").notNull(),
+  description: text("description"),
+  appliesToJson: text("applies_to_json"),
+  updateSourceJson: text("update_source_json"),
 });
 
 export const effectivePractices = sqliteTable("effective_practices", {
@@ -49,12 +52,6 @@ export const practiceSources = sqliteTable(
     index("practice_sources_by_practice").on(table.practiceId, table.packName, table.sourcePath),
   ],
 );
-
-export const effectiveRevisionOutbox = sqliteTable("effective_revision_outbox", {
-  revision: integer("revision").primaryKey(),
-  deltaJson: text("delta_json").notNull(),
-  createdAt: text("created_at").notNull(),
-});
 
 export const effectiveRevisionLog = sqliteTable("effective_revision_log", {
   revision: integer("revision").primaryKey(),

@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { createEmptyManifest, parseManifest, readManifest, writeManifest } from "./manifest-store";
 
-test("manifest atomically round-trips its authoritative tuple", async () => {
+test("manifest atomically round-trips its v2 tuple", async () => {
   const root = await mkdtemp(join(tmpdir(), "lorelum-manifest-"));
   try {
     const manifest = {
@@ -31,18 +31,7 @@ test("manifest atomically round-trips its authoritative tuple", async () => {
   }
 });
 
-test("manifest rejects unstable or unsafe Pack entries", () => {
-  expect(() =>
-    parseManifest(
-      '{"schemaVersion":1,"generation":0,"effectiveRevision":0,"packs":[{"packName":"con","packVersion":"1.0.0","artifactDigest":"' +
-        "a".repeat(64) +
-        '","storageKey":"con","installedAt":"2026-07-27T00:00:00.000Z"}]}',
-      "manifest",
-    ),
-  ).toThrow("invalid Pack entry");
-});
-
-test("the manifest layout, not a p- prefix, defines each Pack's key", () => {
+test("manifest rejects v1, unknown layouts, and unsafe Pack entries", () => {
   const base = {
     packVersion: "1.0.0",
     artifactDigest: "b".repeat(64),
@@ -59,16 +48,15 @@ test("the manifest layout, not a p- prefix, defines each Pack's key", () => {
       "manifest",
     );
   }
-  expect(parse(1, "con", "p-con").packs[0]?.packName).toBe("con");
-  expect(parse(1, "p-tools", "p-p-tools").schemaVersion).toBe(1);
   expect(parse(2, "p-tools", "p-tools").schemaVersion).toBe(2);
-  expect(() => parse(1, "p-tools", "p-tools")).toThrow("invalid Pack entry");
+  expect(() => parse(1, "tools", "p-tools")).toThrow("unsupported");
+  expect(() => parse(3, "tools", "tools")).toThrow("unsupported");
   expect(() => parse(2, "p-tools", "p-p-tools")).toThrow("invalid Pack entry");
   expect(() => parse(2, "con", "con")).toThrow("invalid Pack entry");
-  expect(() => parse(3, "tools", "tools")).toThrow("unsupported");
+  expect(() => parse(2, "../../escape", "../../escape")).toThrow("invalid Pack entry");
 });
 
-test.each([1, 2] as const)("v%s manifest reads preserve opaque source preferences", (layout) => {
+test("v2 manifest reads preserve opaque source preferences", () => {
   for (const updateSource of [
     { kind: "remote", locator: "https://token:secret@example.org/team/catalog.git" },
     { kind: "directory", path: "/private/author" },
@@ -76,7 +64,7 @@ test.each([1, 2] as const)("v%s manifest reads preserve opaque source preference
     null,
   ]) {
     const text = JSON.stringify({
-      schemaVersion: layout,
+      schemaVersion: 2,
       generation: 1,
       effectiveRevision: 1,
       packs: [
@@ -85,22 +73,11 @@ test.each([1, 2] as const)("v%s manifest reads preserve opaque source preference
           packVersion: "1.2.0",
           artifactDigest: "c".repeat(64),
           installedAt: "2026-07-27T00:00:00.000Z",
-          storageKey: layout === 1 ? "p-tools" : "tools",
+          storageKey: "tools",
           updateSource,
         },
       ],
     });
     expect(parseManifest(text, "manifest").packs[0]?.updateSource).toEqual(updateSource);
   }
-});
-
-test("manifest rejects a path-like Pack name before it reaches filesystem code", () => {
-  expect(() =>
-    parseManifest(
-      '{"schemaVersion":1,"generation":0,"effectiveRevision":0,"packs":[{"packName":"../../escape","packVersion":"1.0.0","artifactDigest":"' +
-        "a".repeat(64) +
-        '","storageKey":"p-../../escape","installedAt":"2026-07-27T00:00:00.000Z"}]}',
-      "manifest",
-    ),
-  ).toThrow("invalid Pack entry");
 });

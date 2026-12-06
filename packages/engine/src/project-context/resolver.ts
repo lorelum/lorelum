@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, realpath } from "node:fs/promises";
-import { dirname, join, parse, resolve } from "node:path";
+import { dirname, join, parse } from "node:path";
 
 import {
   loadProjectConfig,
@@ -9,8 +9,8 @@ import {
   type ProjectPackConfig,
 } from "@lorelum/config";
 
-import { indexCorpusDigest } from "../query/artifacts/cache";
 import type { EffectivePractice } from "../local-store";
+import { indexCorpusDigest } from "../query/artifacts/cache";
 import { loadProjectPack, ProjectPackLoadError } from "./load-pack";
 import {
   InvalidProjectRootError,
@@ -51,18 +51,13 @@ function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function defaultConfig(): EffectiveProjectConfig {
-  return Object.freeze({ base: "user", packs: Object.freeze({}) });
-}
-
 function mergeConfig(
   current: EffectiveProjectConfig,
   layer: ProjectConfig,
 ): EffectiveProjectConfig {
-  const packs: Record<string, { enabled: boolean; priority: number }> = Object.create(
-    null,
-  ) as Record<string, { enabled: boolean; priority: number }>;
-  for (const [name, settings] of Object.entries(current.packs)) packs[name] = { ...settings };
+  const packs: Record<string, { readonly enabled: boolean; readonly priority: number }> = {
+    ...current.packs,
+  };
   for (const [name, raw] of Object.entries(layer.packs ?? {})) {
     const previous = packs[name] ?? { enabled: true, priority: 0 };
     packs[name] = {
@@ -70,19 +65,7 @@ function mergeConfig(
       priority: raw.priority ?? previous.priority,
     };
   }
-  return Object.freeze({
-    base: layer.base ?? current.base,
-    packs: Object.freeze(
-      Object.fromEntries(
-        Object.entries(packs).map(([name, settings]) => [name, Object.freeze(settings)]),
-      ),
-    ),
-  });
-}
-
-async function directLayer(path: string): Promise<boolean> {
-  const marker = await lstat(join(path, ".lorelum")).catch(() => undefined);
-  return marker !== undefined && marker.isDirectory() && !marker.isSymbolicLink();
+  return { base: layer.base ?? current.base, packs };
 }
 
 async function resolvedDirectory(path: string): Promise<string | undefined> {
@@ -92,44 +75,54 @@ async function resolvedDirectory(path: string): Promise<string | undefined> {
   return info?.isDirectory() ? resolved : undefined;
 }
 
-async function canonicalPath(path: string): Promise<string> {
-  return (await realpath(path).catch(() => undefined)) ?? resolve(path);
-}
-
+/**
+ * Walk ancestors from an already-resolved directory upward, using a single `lstat`
+ * per level and calling `realpath` only when `.lorelum` actually exists.
+ */
 async function discoverLayerPaths(
-  startDirectory: string,
-  storeRootPath: string | undefined,
+  resolvedStart: string,
+  storeRootIdentity: string | undefined,
 ): Promise<readonly string[]> {
-  const start = await resolvedDirectory(startDirectory);
-  if (start === undefined) return Object.freeze([]);
   const paths: string[] = [];
-  for (let current = start; ; current = dirname(current)) {
+  for (let current = resolvedStart; ; current = dirname(current)) {
     const markerPath = resolveProjectPaths(current).lorelumDirectory;
-    // eslint-disable-next-line no-await-in-loop -- ancestor discovery must stop at the first Store boundary.
-    const markerIdentity = await canonicalPath(markerPath);
-    if (storeRootPath !== undefined && markerIdentity === storeRootPath) {
+    if (storeRootIdentity !== undefined && markerPath === storeRootIdentity) {
       break;
     }
-    // eslint-disable-next-line no-await-in-loop -- preserve the existing ordered ancestor traversal.
-    if (await directLayer(current)) paths.push(current);
+    // eslint-disable-next-line no-await-in-loop -- ancestor traversal stops at the Store boundary.
+    const marker = await lstat(markerPath).catch(() => undefined);
+    if (marker !== undefined) {
+      if (storeRootIdentity !== undefined) {
+        // eslint-disable-next-line no-await-in-loop -- check symlinked Store boundary only when present
+        const resolvedMarker = await realpath(markerPath).catch(() => undefined);
+        if (resolvedMarker === storeRootIdentity) break;
+      }
+      if (marker.isDirectory() && !marker.isSymbolicLink()) {
+        paths.push(current);
+      }
+    }
     if (current === parse(current).root) break;
   }
   paths.reverse();
-  return Object.freeze(paths);
+  return paths;
 }
 
 async function explicitLayerPath(
   projectRoot: string,
-  storeRootPath: string | undefined,
+  storeRootIdentity: string | undefined,
 ): Promise<string> {
   const path = await resolvedDirectory(projectRoot);
+  if (path === undefined) throw new InvalidProjectRootError();
+  const markerPath = resolveProjectPaths(path).lorelumDirectory;
+  const marker = await lstat(markerPath).catch(() => undefined);
   if (
-    path === undefined ||
-    !(await directLayer(path)) ||
-    (storeRootPath !== undefined &&
-      (await canonicalPath(resolveProjectPaths(path).lorelumDirectory)) === storeRootPath)
-  )
+    marker === undefined ||
+    !marker.isDirectory() ||
+    marker.isSymbolicLink() ||
+    (storeRootIdentity !== undefined && markerPath === storeRootIdentity)
+  ) {
     throw new InvalidProjectRootError();
+  }
   return path;
 }
 
@@ -142,12 +135,12 @@ async function loadLayers(paths: readonly string[]): Promise<{
   for (const [depth, path] of paths.entries()) {
     // eslint-disable-next-line no-await-in-loop -- layer fold is ordered by parent-to-child precedence.
     const loaded = await loadProjectConfig(path);
-    const layer: Layer = Object.freeze({
+    const layer: Layer = {
       path,
       depth,
       config: loaded.config,
       configInvalid: loaded.state === "invalid",
-    });
+    };
     if (layer.config.inherit === false) {
       layers.length = 0;
       warnings.length = 0;
@@ -155,7 +148,7 @@ async function loadLayers(paths: readonly string[]): Promise<{
     layers.push(layer);
     if (layer.configInvalid) warnings.push({ code: "config.invalid", layerDepth: depth });
   }
-  return Object.freeze({ layers: Object.freeze(layers), warnings: Object.freeze(warnings) });
+  return { layers, warnings };
 }
 
 async function listPackDirectories(layer: Layer): Promise<{
@@ -164,20 +157,17 @@ async function listPackDirectories(layer: Layer): Promise<{
 }> {
   const directory = resolveProjectPaths(layer.path).packsDirectory;
   const info = await lstat(directory).catch(() => undefined);
-  if (info === undefined)
-    return Object.freeze({ directories: Object.freeze([]), unsafeEntryFound: false });
+  if (info === undefined) return { directories: [], unsafeEntryFound: false };
   if (info.isSymbolicLink() || !info.isDirectory()) throw new ProjectPackLoadError();
   const entries = await readdir(directory, { withFileTypes: true }).catch(() => undefined);
   if (entries === undefined) throw new ProjectPackLoadError();
-  return Object.freeze({
-    directories: Object.freeze(
-      entries
-        .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
-        .map((entry) => join(directory, entry.name))
-        .sort(compareCodeUnits),
-    ),
+  return {
+    directories: entries
+      .filter((entry) => entry.isDirectory() && !entry.isSymbolicLink())
+      .map((entry) => join(directory, entry.name))
+      .sort(compareCodeUnits),
     unsafeEntryFound: entries.some((entry) => entry.isSymbolicLink()),
-  });
+  };
 }
 
 function candidateOrder(left: Candidate, right: Candidate): number {
@@ -190,47 +180,45 @@ function candidateOrder(left: Candidate, right: Candidate): number {
 }
 
 function sourceStatus(candidate: Candidate, status: "active" | "shadowed"): ContextSourceStatus {
-  return Object.freeze({
+  return {
     scope: candidate.scope,
     status,
     packName: candidate.packName,
     practiceId: candidate.effectivePractice.practiceId,
     sourcePath: candidate.source.sourcePath,
     ...(candidate.scope === "project" ? { layerDepth: candidate.layerDepth } : {}),
-  });
+  };
 }
 
 function effectiveSettings(config: EffectiveProjectConfig, packName: string): ProjectPackConfig {
-  const settings = config.packs[packName];
-  return settings === undefined ? {} : settings;
+  return config.packs[packName] ?? {};
 }
 
 export async function resolveProjectContext(
   options: ResolveProjectContextOptions,
 ): Promise<ProjectContextSnapshot | undefined> {
   if (options.noProject === true) return undefined;
-  const storeRootPath = await resolvedDirectory(options.storageRoot.rootPath);
-  const storeRootIdentity =
-    storeRootPath === undefined ? undefined : await canonicalPath(storeRootPath);
-  const leaf =
+  const storeRootIdentity = await resolvedDirectory(options.storageRoot.rootPath);
+  const start =
     options.projectRoot === undefined
-      ? undefined
+      ? await resolvedDirectory(options.startDirectory ?? process.cwd())
       : await explicitLayerPath(options.projectRoot, storeRootIdentity);
-  const discovered =
-    leaf === undefined
-      ? await discoverLayerPaths(options.startDirectory ?? process.cwd(), storeRootIdentity)
-      : await discoverLayerPaths(leaf, storeRootIdentity);
+  if (start === undefined) return undefined;
+  const discovered = await discoverLayerPaths(start, storeRootIdentity);
   if (discovered.length === 0) return undefined;
-  const leafPath = discovered.at(-1);
-  if (leafPath === undefined) return undefined;
+  const leafPath = discovered.at(-1)!;
   const loaded = await loadLayers(discovered);
   if (loaded.layers.length === 0) return undefined;
-  let config = defaultConfig();
+
+  let config: EffectiveProjectConfig = { base: "user", packs: {} };
   for (const layer of loaded.layers) config = mergeConfig(config, layer.config);
 
   const warnings = [...loaded.warnings];
   const candidates: Candidate[] = [];
   const statuses: ContextSourceStatus[] = [];
+  const isEnabled = (packName: string): boolean =>
+    effectiveSettings(config, packName).enabled !== false;
+
   for (const layer of loaded.layers) {
     let directories: readonly string[];
     try {
@@ -247,7 +235,7 @@ export async function resolveProjectContext(
     for (const directory of directories) {
       try {
         // eslint-disable-next-line no-await-in-loop -- each Pack has an independent bounded decode budget.
-        const loadedPack = await loadProjectPack(directory);
+        const loadedPack = await loadProjectPack(directory, { isEnabled });
         const settings = effectiveSettings(config, loadedPack.pack.name);
         if (settings.enabled === false) continue;
         for (const ignored of loadedPack.ignoredPracticeIds) {
@@ -308,17 +296,23 @@ export async function resolveProjectContext(
     else existing.push(candidate);
   }
   const practices: EffectivePractice[] = [];
-  for (const [practiceId, group] of byPractice) {
-    const ordered = [...group].sort(candidateOrder);
-    const winner = ordered[0];
-    if (winner === undefined) continue;
+  for (const group of byPractice.values()) {
+    group.sort(candidateOrder);
+    const winner = group[0]!;
     practices.push(winner.effectivePractice);
     statuses.push(sourceStatus(winner, "active"));
-    for (const candidate of ordered.slice(1)) statuses.push(sourceStatus(candidate, "shadowed"));
-    void practiceId;
+    for (let i = 1; i < group.length; i++) statuses.push(sourceStatus(group[i]!, "shadowed"));
   }
   practices.sort((left, right) => compareCodeUnits(left.practiceId, right.practiceId));
-  const projectRootId = hash(["project-context-root/v1", await realpath(leafPath)]);
+  statuses.sort(
+    (left, right) =>
+      compareCodeUnits(left.practiceId ?? "", right.practiceId ?? "") ||
+      compareCodeUnits(left.packName, right.packName) ||
+      compareCodeUnits(left.sourcePath ?? "", right.sourcePath ?? ""),
+  );
+
+  // `leafPath` is already canonical from `resolvedDirectory`.
+  const projectRootId = hash(["project-context-root/v1", leafPath]);
   const corpusDigest = indexCorpusDigest(practices);
   const contextDigest = hash([
     "project-context-snapshot/v1",
@@ -326,25 +320,17 @@ export async function resolveProjectContext(
     JSON.stringify(config),
     corpusDigest,
   ]);
-  return Object.freeze({
+  return {
     kind: "project",
     projectRootId,
     projectRootPath: leafPath,
-    layers: Object.freeze(loaded.layers.map((layer) => Object.freeze({ depth: layer.depth }))),
+    layers: loaded.layers.map((layer) => ({ depth: layer.depth })),
     effectiveConfig: config,
-    practices: Object.freeze(practices),
-    sources: Object.freeze(
-      statuses.sort((left, right) => {
-        return (
-          compareCodeUnits(left.practiceId ?? "", right.practiceId ?? "") ||
-          compareCodeUnits(left.packName, right.packName) ||
-          compareCodeUnits(left.sourcePath ?? "", right.sourcePath ?? "")
-        );
-      }),
-    ),
+    practices,
+    sources: statuses,
     contextDigest,
     indexCorpusDigest: corpusDigest,
     state: warnings.length === 0 ? "ready" : "degraded",
-    warnings: Object.freeze(warnings),
-  });
+    warnings,
+  };
 }

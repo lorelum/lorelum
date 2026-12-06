@@ -98,7 +98,6 @@ test("group Help lists direct children only, allows diagnostic flags, and stays 
   expect(packOut.value).toContain("outdated");
   expect(packOut.value).toContain("update");
   expect(packOut.value).toContain("remove");
-  expect(packOut.value).toContain("migrate");
   expect(packOut.value).not.toContain("--details");
   expect(packOut.value).not.toContain("resultSchema");
 

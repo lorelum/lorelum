@@ -14,7 +14,6 @@ export {
   type ContentArtifactCachePaths,
   type ContentArtifactVectorCachePaths,
 } from "./cache";
-export { withContentArtifactLease } from "./artifact-lease";
 export {
   contentArtifactCacheStatus,
   pruneContentArtifactCache,
@@ -27,9 +26,9 @@ export {
 } from "./semantic";
 export {
   ContentAddressedSemanticProgressService,
+  type ContentAddressedSemanticArtifactSource,
   type ContentAddressedSemanticPartialResult,
   type ContentAddressedSemanticProgressStatus,
-  type ContentAddressedSemanticProgressSeed,
 } from "./semantic-progress";
 export {
   recentContentArtifactPredecessors,

@@ -10,6 +10,7 @@ import type { KeywordCandidate } from "./keyword/keyword-index";
 import {
   createPersistentKeywordIndex,
   openPersistentKeywordIndex,
+  openPersistentKeywordIndexReadonly,
   withPersistentKeywordIndexWriter,
   type PersistentKeywordIndex,
 } from "./keyword/persistent-keyword-index";
@@ -23,7 +24,6 @@ const MAX_QUERY_RETRIES = 3;
 interface PreparedKeywordIndex {
   readonly index: PersistentKeywordIndex;
   readonly identity: StoreSnapshotIdentity;
-  /** A first build may safely answer from the canonical snapshot that built it. */
   readonly practices: readonly EffectivePractice[] | undefined;
 }
 
@@ -34,9 +34,14 @@ function isCompatible(index: PersistentKeywordIndex, identity: StoreSnapshotIden
   );
 }
 
-async function openExistingIndex(rootPath: string): Promise<PersistentKeywordIndex | undefined> {
+async function openExistingIndex(
+  rootPath: string,
+  readonly: boolean,
+): Promise<PersistentKeywordIndex | undefined> {
   try {
-    return await openPersistentKeywordIndex(rootPath);
+    return await (readonly
+      ? openPersistentKeywordIndexReadonly(rootPath)
+      : openPersistentKeywordIndex(rootPath));
   } catch (error) {
     if (error instanceof KeywordIndexUnavailableError) throw error;
     if (error instanceof KeywordIndexError) return undefined;
@@ -49,10 +54,10 @@ async function prepareKeywordIndex(
   root: StorageRoot,
 ): Promise<PreparedKeywordIndex> {
   const initialIdentity = await store.readSnapshotIdentity(root);
-  let index = await openExistingIndex(root.rootPath);
+  let index = await openExistingIndex(root.rootPath, true);
   if (index !== undefined && isCompatible(index, initialIdentity)) {
     if (index.checkpoint.effectiveRevision === initialIdentity.effectiveRevision) {
-      return Object.freeze({ index, identity: initialIdentity, practices: undefined });
+      return { index, identity: initialIdentity, practices: undefined };
     }
     index.close();
     index = undefined;
@@ -63,10 +68,10 @@ async function prepareKeywordIndex(
 
   return withPersistentKeywordIndexWriter(root.rootPath, async () => {
     const identity = await store.readSnapshotIdentity(root);
-    index = await openExistingIndex(root.rootPath);
+    index = await openExistingIndex(root.rootPath, false);
     if (index !== undefined && isCompatible(index, identity)) {
       if (index.checkpoint.effectiveRevision === identity.effectiveRevision) {
-        return Object.freeze({ index, identity, practices: undefined });
+        return { index, identity, practices: undefined };
       }
       const changes = await store.readEffectivePracticeChanges(
         root,
@@ -84,7 +89,7 @@ async function prepareKeywordIndex(
           ),
           changes.currentPractices.map(projectKeywordPractice),
         );
-        return Object.freeze({ index, identity: changes.identity, practices: undefined });
+        return { index, identity: changes.identity, practices: undefined };
       }
       index.close();
       index = undefined;
@@ -102,17 +107,16 @@ async function prepareKeywordIndex(
       },
       snapshot.practices.map(projectKeywordPractice),
     );
-    return Object.freeze({
+    return {
       index: built,
       identity: snapshot.identity,
       practices: snapshot.practices,
-    });
+    };
   });
 }
 
-/** Dependencies are shared; roots, snapshots and index connections belong to each call. */
 export function createQueryService({ store }: QueryDependencies): QueryService {
-  return Object.freeze({
+  return {
     async query(root, request, diagnostics) {
       const startedAt = Date.now();
       const input = parseQueryRequest(request);
@@ -139,7 +143,7 @@ export function createQueryService({ store }: QueryDependencies): QueryService {
                 prepared.practices.length === 0,
               );
             } else {
-              // eslint-disable-next-line no-await-in-loop -- the candidate read validates this retry's snapshot.
+              // eslint-disable-next-line no-await-in-loop -- validates this retry's snapshot.
               const practices = await store.readEffectivePracticesAtSnapshot(
                 root,
                 prepared.identity,
@@ -183,7 +187,7 @@ export function createQueryService({ store }: QueryDependencies): QueryService {
         throw error;
       }
     },
-  } satisfies QueryService);
+  };
 }
 
 function assembleQueryResult(
@@ -196,9 +200,9 @@ function assembleQueryResult(
     candidates,
     (message) => new KeywordIndexError(message),
   );
-  return Object.freeze({
+  return {
     mode: "keyword",
     results,
     ...(corpusIsProvenEmpty ? { emptyReason: "corpus-empty" } : {}),
-  });
+  };
 }

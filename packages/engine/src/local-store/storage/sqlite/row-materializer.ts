@@ -1,126 +1,91 @@
-import { PracticeSchema } from "@lorelum/format";
-import {
-  isPracticeSourcePath,
-  type CanonicalPractice,
-  type EffectivePractice,
-  type PracticeSource,
-  type PracticeSnapshot,
-} from "../../model";
-import { deepFreeze } from "../../model/freeze";
+import type { EffectivePractice, PracticeSnapshot, PracticeSource } from "../../model";
 import { SqliteStateError } from "../errors";
 import type { StoreMetadataSnapshot } from "./snapshot-reader";
 
-interface MaterializedRow {
-  practice_id: string;
-  content_digest: string;
-  canonical_content: string;
-  title: string;
-  stage: string;
-  tech_stack_json: string;
-  applies_when: string;
-  severity: string;
-  effective_revision: number;
-  pack_name: string;
-  source_path: string;
-  source_digest: string;
+export interface MaterializedRow {
+  readonly practice_id: string;
+  readonly content_digest: string;
+  readonly canonical_content: string;
+  readonly title: string;
+  readonly stage: string;
+  readonly tech_stack_json: string;
+  readonly applies_when: string;
+  readonly severity: string;
+  readonly effective_revision: number;
+  readonly pack_name: string | null;
+  readonly source_path: string | null;
+  readonly source_digest: string | null;
 }
 
-function isMaterializedRow(value: unknown): value is MaterializedRow {
-  if (typeof value !== "object" || value === null) return false;
-  const row = value as Record<string, unknown>;
-  return (
-    typeof row.practice_id === "string" &&
-    typeof row.content_digest === "string" &&
-    typeof row.canonical_content === "string" &&
-    typeof row.title === "string" &&
-    typeof row.stage === "string" &&
-    typeof row.tech_stack_json === "string" &&
-    typeof row.applies_when === "string" &&
-    typeof row.severity === "string" &&
-    typeof row.effective_revision === "number" &&
-    typeof row.pack_name === "string" &&
-    typeof row.source_path === "string" &&
-    typeof row.source_digest === "string"
-  );
-}
-
-function effectiveFromRow(row: MaterializedRow): EffectivePractice {
-  let canonicalObject: unknown;
+function parsePracticeSnapshot(raw: string): PracticeSnapshot {
+  let value: unknown;
   try {
-    canonicalObject = JSON.parse(row.canonical_content);
+    value = JSON.parse(raw);
   } catch (error) {
     throw new SqliteStateError("effective canonical content is not JSON", error);
   }
-  const parsedPractice = PracticeSchema.safeParse(canonicalObject);
-  if (!parsedPractice.success) {
-    throw new SqliteStateError("effective canonical content violates Practice schema");
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new SqliteStateError("effective canonical content is malformed");
   }
-  const practice = deepFreeze(parsedPractice.data) as PracticeSnapshot;
-  if (
-    !/^[a-f0-9]{64}$/.test(row.content_digest) ||
-    practice.id !== row.practice_id ||
-    practice.title !== row.title ||
-    practice.stage !== row.stage ||
-    JSON.stringify(practice.tech_stack) !== row.tech_stack_json ||
-    practice.applies_when !== row.applies_when ||
-    practice.severity !== row.severity
-  ) {
-    throw new SqliteStateError("effective Practice materialization is inconsistent");
-  }
-  return Object.freeze({
-    practiceId: row.practice_id,
-    contentDigest: row.content_digest,
-    canonicalContent: row.canonical_content,
-    practice,
-    sources: Object.freeze([]),
-  });
+  return value as PracticeSnapshot;
 }
 
 export function materializePracticeRows(
-  rows: readonly unknown[],
+  rows: readonly MaterializedRow[],
   metadata: StoreMetadataSnapshot,
 ): readonly EffectivePractice[] {
   const practices: EffectivePractice[] = [];
-  let effective: EffectivePractice | undefined;
-  let canonical: CanonicalPractice | undefined;
-  let sources: PracticeSource[] = [];
-  for (const rawRow of rows) {
-    if (!isMaterializedRow(rawRow)) throw new SqliteStateError("materialized row is malformed");
+  let currentId: string | undefined;
+  let currentDigest = "";
+  let currentCanonical = "";
+  let currentPractice: PracticeSnapshot | undefined;
+  let currentSources: PracticeSource[] = [];
+
+  const flush = (): void => {
+    if (currentId !== undefined && currentPractice !== undefined) {
+      practices.push({
+        practiceId: currentId,
+        contentDigest: currentDigest,
+        canonicalContent: currentCanonical,
+        practice: currentPractice,
+        sources: currentSources,
+      });
+    }
+  };
+
+  for (const row of rows) {
     if (
-      !Number.isSafeInteger(rawRow.effective_revision) ||
-      rawRow.effective_revision < 0 ||
-      rawRow.effective_revision > metadata.effectiveRevision ||
-      !isPracticeSourcePath(rawRow.source_path)
+      row.pack_name === null ||
+      row.source_path === null ||
+      row.source_digest === null ||
+      row.effective_revision < 0 ||
+      row.effective_revision > metadata.effectiveRevision
     ) {
       throw new SqliteStateError("materialized Practice row is inconsistent with metadata");
     }
-    if (effective === undefined || effective.practiceId !== rawRow.practice_id) {
-      if (effective !== undefined) {
-        practices.push(Object.freeze({ ...effective, sources: Object.freeze(sources) }));
-      }
-      effective = effectiveFromRow(rawRow);
-      canonical = Object.freeze({
-        practice: effective.practice,
-        canonicalContent: effective.canonicalContent,
-        contentDigest: effective.contentDigest,
-      });
-      sources = [];
+    if (currentId !== row.practice_id) {
+      flush();
+      currentId = row.practice_id;
+      currentDigest = row.content_digest;
+      currentCanonical = row.canonical_content;
+      currentPractice = parsePracticeSnapshot(row.canonical_content);
+      currentSources = [];
     }
-    if (effective.contentDigest !== rawRow.source_digest) {
+    if (currentDigest !== row.source_digest) {
       throw new SqliteStateError("source digest differs from effective Practice digest");
     }
-    sources.push(
-      Object.freeze({
-        packName: rawRow.pack_name,
-        practiceId: effective.practiceId,
-        contentDigest: effective.contentDigest,
-        sourcePath: rawRow.source_path,
-        canonicalPractice: canonical!,
-      }),
-    );
+    currentSources.push({
+      packName: row.pack_name,
+      practiceId: currentId,
+      contentDigest: currentDigest,
+      sourcePath: row.source_path,
+      canonicalPractice: {
+        practice: currentPractice!,
+        canonicalContent: currentCanonical,
+        contentDigest: currentDigest,
+      },
+    });
   }
-  if (effective !== undefined) {
-    practices.push(Object.freeze({ ...effective, sources: Object.freeze(sources) }));
-  }
-  return Object.freeze(practices);
+  flush();
+  return practices;
 }

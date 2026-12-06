@@ -1,9 +1,3 @@
-/**
- * @lorelum/engine LocalStore — the stable public surface (ADR 0007 §13).
- * Only the LocalStore facade, result types, and typed errors are exported;
- * internal directories stay private to the package.
- */
-
 export {
   createLocalStore,
   defaultStorageRoot,
@@ -12,6 +6,9 @@ export {
   type InstalledPackSummary,
   type InstalledPackDetails,
   type InstalledPackDetailsResult,
+  type InstalledPackCatalogEntry,
+  type InstalledPackCatalogResult,
+  type InstalledPackPracticesResult,
   type StorageRoot,
   type StoreSnapshotIdentity,
   type EffectivePracticeSnapshot,
@@ -33,22 +30,18 @@ export type {
   UpgradeOptions,
   HigherOnlyUpgradeOptions,
   InstalledPackVersion,
-  MigratePackLayoutResult,
   UnchangedPackVersion,
   MutationResultBase,
   ReindexResult,
   UninstallResult,
 } from "./lifecycle/types";
 
-export type { EffectiveRevisionHook } from "./lifecycle/types";
 export type { PackUpdateSource } from "./storage/manifest/update-source";
 
 export {
   InvalidPracticeIdError,
   PackNotInstalledError,
   PackUpdateSourceChangedError,
-  StoreCounterExhaustedError,
-  StoreNotFoundError,
   StoreSnapshotChangedError,
   UpgradeRequiredError,
 } from "./lifecycle/errors";

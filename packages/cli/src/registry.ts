@@ -21,7 +21,6 @@ import { logLevels } from "./runtime/logger.js";
 import { createInstallCommand } from "./install/install-command.js";
 import { createOutdatedCommand } from "./install/outdated-command.js";
 import { createUpdateCommand } from "./install/update-command.js";
-import { createPackMigrateCommand } from "./install/migrate-command.js";
 import { createGetCommand } from "./get/get-command.js";
 import { defaultPracticeHints } from "./practice-hints/backend.js";
 import { createHintCommands } from "./practice-hints/hint-commands.js";
@@ -421,7 +420,6 @@ export const commandRegistry = snapshotCommandDefinitions([
   createInstallCommand(sharedInstallServices),
   createUpdateCommand(sharedInstallServices),
   createOutdatedCommand(sharedInstallServices),
-  createPackMigrateCommand(sharedInstallServices),
   createCliUpdateCommand(),
   ...createRegistryCommands(),
   createDismissReminderCommand(),

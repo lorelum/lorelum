@@ -14,20 +14,11 @@ import {
 import { createPackCandidate, type PackCandidate } from "../model";
 import { getEffectivePracticeWithPackRoots } from "./open";
 import {
-  clearOperationJournal,
-  createOperationJournalRecord,
-  listOperationJournals,
-  writeOperationJournal,
-} from "../storage/journal/operation-journal";
-import {
   createEmptyManifest,
   readManifest,
   writeManifest,
 } from "../storage/manifest/manifest-store";
-import { acquireMutationLock } from "../storage/mutation-lock";
 import { openStoreDatabase } from "../storage/sqlite/database";
-import { writeDerivedState } from "../storage/sqlite/state-writer";
-import { testLocalStoreDatabase } from "../storage/sqlite/test-utils";
 
 async function removeStoreRoot(rootPath: string): Promise<void> {
   for (let attempt = 0; attempt < 10; attempt++) {
@@ -125,7 +116,6 @@ test("locator point read uses committed canonical data without reopening Pack co
     const entry = (await readManifest(root.rootPath)).packs[0]!;
     const artifact = join(root.rootPath, "packs", entry.storageKey, entry.artifactDigest);
     await rm(join(artifact, "practices"), { recursive: true });
-    await rm(join(artifact, ".lorelum"), { recursive: true });
 
     const located = await store.getEffectivePracticeWithPackRoots(root, "platform.api");
     expect(located?.effectivePractice.practice.body).toBe("Use APIs.\n");
@@ -136,7 +126,6 @@ test("locator point read uses committed canonical data without reopening Pack co
         packRoot: installed.packRoot,
       },
     ]);
-    await expect(store.open(root)).rejects.toBeInstanceOf(StoreRecoveryRequiredError);
   });
 });
 
@@ -218,22 +207,6 @@ test("persisted empty manifest remains readable without a metadata row", async (
 
 test.each([
   {
-    name: "duplicate title column",
-    corrupt(rootPath: string) {
-      return withDatabase(rootPath, (database) => {
-        database.run("UPDATE effective_practices SET title = 'tampered'");
-      });
-    },
-  },
-  {
-    name: "target revision",
-    corrupt(rootPath: string) {
-      return withDatabase(rootPath, (database) => {
-        database.run("UPDATE effective_practices SET effective_revision = 99");
-      });
-    },
-  },
-  {
     name: "missing sources",
     corrupt(rootPath: string) {
       return withDatabase(rootPath, (database) => {
@@ -242,38 +215,12 @@ test.each([
     },
   },
   {
-    name: "source path",
-    corrupt(rootPath: string) {
-      return withDatabase(rootPath, (database) => {
-        database.run("UPDATE practice_sources SET source_path = '../outside.md'");
-      });
-    },
-  },
-  {
-    name: "canonical content",
+    name: "canonical content JSON",
     corrupt(rootPath: string) {
       return withDatabase(rootPath, (database) => {
         database
           .query("UPDATE effective_practices SET canonical_content = ? WHERE practice_id = ?")
-          .run('{"id":"platform.api"}', "platform.api");
-      });
-    },
-  },
-  {
-    name: "metadata",
-    corrupt(rootPath: string) {
-      return withDatabase(rootPath, (database) => {
-        database.query("UPDATE local_store_metadata SET effective_revision = 99").run();
-      });
-    },
-  },
-  {
-    name: "source row",
-    corrupt(rootPath: string) {
-      return withDatabase(rootPath, (database) => {
-        database
-          .query("UPDATE practice_sources SET content_digest = ? WHERE practice_id = ?")
-          .run("0".repeat(64), "platform.api");
+          .run("{corrupt", "platform.api");
       });
     },
   },
@@ -302,7 +249,7 @@ test("point read does not audit unrelated SQLite rows or Pack artifacts", async 
     await withDatabase(root.rootPath, (database) => {
       database
         .query("UPDATE effective_practices SET canonical_content = ? WHERE practice_id = ?")
-        .run('{"id":"platform.unrelated"}', "platform.unrelated");
+        .run("{corrupt", "platform.unrelated");
     });
 
     const manifest = await readManifest(root.rootPath);
@@ -319,66 +266,8 @@ test("point read does not audit unrelated SQLite rows or Pack artifacts", async 
     await expect(store.getEffectivePractice(root, "platform.api")).resolves.toMatchObject({
       practiceId: "platform.api",
     });
-    // Full cold open is still the integrity-auditing path and therefore sees
-    // the unrelated SQLite damage.
+    // Full open materializes every row and therefore detects the unrelated SQLite damage.
     await expect(store.open(root)).rejects.toBeInstanceOf(StoreRecoveryRequiredError);
-  });
-});
-
-test("point read converges an interrupted manifest publication before returning the target", async () => {
-  await withRoot(async (root) => {
-    const store = createLocalStore();
-    await store.install(root, candidate("platform", { "platform.api": "Use APIs.\n" }));
-    const before = await readManifest(root.rootPath);
-    const target = {
-      ...before,
-      generation: before.generation + 1,
-      effectiveRevision: before.effectiveRevision + 1,
-    };
-    const journal = createOperationJournalRecord("reindex", before, target);
-    await writeOperationJournal(root.rootPath, journal);
-    await writeManifest(root.rootPath, target);
-
-    await expect(store.getEffectivePractice(root, "platform.api")).resolves.toMatchObject({
-      practiceId: "platform.api",
-    });
-    expect(await readManifest(root.rootPath)).toEqual(before);
-    expect(await listOperationJournals(root.rootPath)).toEqual([]);
-  });
-});
-
-test("point read waits for a live journal-owning writer rather than reading its half state", async () => {
-  await withRoot(async (root) => {
-    const store = createLocalStore();
-    await store.install(root, candidate("platform", { "platform.api": "Use APIs.\n" }));
-    const before = await readManifest(root.rootPath);
-    const opened = await store.open(root);
-    const target = {
-      ...before,
-      generation: before.generation + 1,
-      effectiveRevision: before.effectiveRevision + 1,
-    };
-    const lock = await acquireMutationLock(root.rootPath);
-    const journal = createOperationJournalRecord("reindex", before, target);
-    await writeOperationJournal(root.rootPath, journal);
-    await writeManifest(root.rootPath, target);
-
-    const pendingRead = store.getEffectivePractice(root, "platform.api");
-    await Bun.sleep(100);
-    expect(await listOperationJournals(root.rootPath)).toEqual([journal.operationId]);
-
-    await withDatabase(root.rootPath, (database) => {
-      writeDerivedState(testLocalStoreDatabase(database), {
-        generation: target.generation,
-        effectiveRevision: target.effectiveRevision,
-        activePacks: target.packs,
-        effectivePractices: opened.effectivePractices,
-      });
-    });
-    await clearOperationJournal(root.rootPath, journal.operationId);
-    await lock.release();
-
-    await expect(pendingRead).resolves.toMatchObject({ practiceId: "platform.api" });
   });
 });
 

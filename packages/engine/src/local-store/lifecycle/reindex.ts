@@ -1,40 +1,21 @@
-import { rm } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 
 import type { LocalStoreRepository } from "../../persistence/repositories/local-store";
 import { diffEffectivePractices } from "../model";
-import { rebuildEffectivePracticesFromManifest } from "../storage/artifacts/rebuild";
 import { syncCurrentPackLocators } from "../storage/artifacts/current-locator";
+import { rebuildEffectivePracticesFromManifest } from "../storage/artifacts/rebuild";
 import { SqliteStateError, StoreRecoveryRequiredError } from "../storage/errors";
 import {
-  clearOperationJournal,
-  createOperationJournalRecord,
-  listOperationJournals,
-  readOperationJournal,
-  writeOperationJournal,
-} from "../storage/journal/operation-journal";
-import {
+  createEmptyManifest,
+  MANIFEST_SCHEMA_VERSION,
   readManifest,
   tryReadManifest,
-  writeManifest,
   type InstalledPacksManifest,
 } from "../storage/manifest/manifest-store";
 import { acquireMutationLock } from "../storage/mutation-lock";
 import { openLocalStoreRepository, sqlitePath } from "../storage/sqlite/database";
-import { resetLegacyStoreUnderLock } from "../storage/sqlite/legacy-reset";
-
-import { deliverRevisionNotifications } from "./mutation";
-import { nextStoreCounter } from "./counters";
-import { runStoreRecovery } from "./recovery";
-import type { EffectiveRevisionHook, ReindexResult } from "./types";
-
-function withFreshRevision(manifest: InstalledPacksManifest): InstalledPacksManifest {
-  return Object.freeze({
-    schemaVersion: manifest.schemaVersion,
-    generation: nextStoreCounter(manifest.generation, "generation"),
-    effectiveRevision: nextStoreCounter(manifest.effectiveRevision, "effectiveRevision"),
-    packs: manifest.packs,
-  });
-}
+import { syncBackupManifest } from "./mutation";
+import type { ReindexResult } from "./types";
 
 function sqliteErrorCode(error: unknown): string | undefined {
   let current: unknown = error;
@@ -65,149 +46,123 @@ function isRebuildableStructuralError(error: unknown): boolean {
   return /no such (?:table|column)|malformed database schema/i.test(sqliteErrorMessage(error));
 }
 
-async function recreateDatabase(rootPath: string) {
+async function recreateDatabase(rootPath: string): Promise<LocalStoreRepository> {
   await Promise.all(
     ["", "-wal", "-shm"].map((suffix) => rm(sqlitePath(rootPath) + suffix, { force: true })),
   );
   return openLocalStoreRepository(rootPath);
 }
 
-async function openDatabaseForReindex(rootPath: string) {
-  try {
-    return await openLocalStoreRepository(rootPath);
-  } catch (error) {
-    if (!isRebuildableStructuralError(error)) throw error;
-    // Only positively identified corruption is destructive. Unsupported newer
-    // schemas, permissions, locks, and generic I/O errors are preserved.
-    return recreateDatabase(rootPath);
-  }
-}
-
 /**
- * Re-derive the whole store from the active manifest's snapshots (ADR 0007
- * §8). `reindex` is the recovery entry point and bypasses cold open: it
- * succeeds precisely where `open()` fails. It takes the active manifest's
- * Pack snapshots as its only input, re-runs format validation and derived-data
- * construction, generates a fresh `effectiveRevision`, and never scans or
- * revives historical artifacts.
+ * Recovery entry point: re-validates every active Pack artifact on disk via its
+ * SHA-256 digest and format parser, recreates SQLite if structurally corrupt,
+ * and issues a fresh `(generation, effectiveRevision)`.
  */
-export async function reindexStore(
-  rootPath: string,
-  hook: EffectiveRevisionHook | undefined,
-): Promise<ReindexResult> {
-  const committed = await (async () => {
-    const lock = await acquireMutationLock(rootPath);
-    let repository: LocalStoreRepository | undefined;
+export async function reindexStore(rootPath: string): Promise<ReindexResult> {
+  await mkdir(rootPath, { recursive: true });
+  const lock = await acquireMutationLock(rootPath);
+  let repository: LocalStoreRepository | undefined;
+  try {
+    let manifest: InstalledPacksManifest | undefined;
     try {
-      // An unknown layout is not a rebuildable SQLite failure. Validate before
-      // a baseline reset or corruption fallback can replace any files.
-      await tryReadManifest(rootPath);
-      // Reindex writes its own fresh full-refresh notification below, so a
-      // baseline reset here only hydrates the new SQLite projection.
-      await resetLegacyStoreUnderLock(rootPath, { fullRefresh: false });
-      const priorJournalIds = await listOperationJournals(rootPath);
-      let migrating = false;
-      for (const id of priorJournalIds) {
-        // eslint-disable-next-line no-await-in-loop -- validate before destructive fallbacks
-        const record = await readOperationJournal(rootPath, id);
-        if (record.operationType === "migrate-layout") migrating = true;
+      repository = await openLocalStoreRepository(rootPath);
+      const metadata = repository.readStoreMetadata();
+      if (metadata !== undefined) {
+        manifest = {
+          schemaVersion: MANIFEST_SCHEMA_VERSION,
+          generation: metadata.generation,
+          effectiveRevision: metadata.effectiveRevision,
+          packs: repository.readActivePackEntries(),
+        };
       }
-      repository = migrating
-        ? await openLocalStoreRepository(rootPath)
-        : await openDatabaseForReindex(rootPath);
-      let migrated: InstalledPacksManifest | undefined;
-      if (migrating) {
-        // Converge while the original SQLite commit decision is still intact.
-        // A blocked rename or ambiguous tuple must escape, not fall through to rebuild.
-        migrated = (await runStoreRecovery(rootPath, repository, false)).manifest;
+    } catch (error) {
+      if (
+        error instanceof SqliteStateError &&
+        (error.message.includes("newer than supported") ||
+          error.message.includes("migration history is unsupported"))
+      ) {
+        throw new StoreRecoveryRequiredError(error.message, error);
       }
-      try {
-        repository.readLocalStoreSnapshot();
-      } catch (error) {
-        if (isRebuildableStructuralError(error)) {
-          repository.close();
-          repository = undefined;
-          repository = await recreateDatabase(rootPath);
-        } else if (!(error instanceof SqliteStateError)) {
-          throw error;
-        }
-        // Non-structural derived-content errors are overwritten below.
+      if (!isRebuildableStructuralError(error) && !(error instanceof SqliteStateError)) {
+        throw error;
       }
-
-      // A readable old tuple can deterministically converge an interrupted
-      // mutation before reindex selects its authoritative manifest. If SQLite is
-      // missing/inconsistent, reindex intentionally falls back to the current
-      // active manifest and supersedes the old journals only after the rebuild
-      // commits successfully.
-      let manifest: InstalledPacksManifest;
-      try {
-        manifest = migrated ?? (await runStoreRecovery(rootPath, repository)).manifest;
-      } catch (error) {
-        if (
-          !(error instanceof StoreRecoveryRequiredError) &&
-          !(error instanceof SqliteStateError)
-        ) {
-          throw error;
-        }
-        manifest = await readManifest(rootPath);
-      }
-
-      // Rebuild solely from manifest-referenced, digest-verified Pack
-      // artifacts. The same authority check is used for legacy baseline reset.
-      const effectivePractices = await rebuildEffectivePracticesFromManifest(rootPath, manifest);
-
-      // Reindex is a recovery boundary, not a normal revision delta. The
-      // outbox still notifies hooks of the complete current corpus, while the
-      // retained index history is deliberately cleared so every derived-index
-      // checkpoint from before recovery must take its existing full path.
-      const delta = diffEffectivePractices([], effectivePractices);
-      const targetManifest = withFreshRevision(manifest);
-      const shouldQueueNotification =
-        hook !== undefined || repository.readPendingRevisionNotifications().length > 0;
-      const journal = createOperationJournalRecord("reindex", manifest, targetManifest);
-      await writeOperationJournal(rootPath, journal);
-      await writeManifest(rootPath, targetManifest);
-      await syncCurrentPackLocators(rootPath, targetManifest);
-      const derivedState = {
-        generation: targetManifest.generation,
-        effectiveRevision: targetManifest.effectiveRevision,
-        activePacks: targetManifest.packs,
-        effectivePractices,
-        revisionNotification: !shouldQueueNotification
-          ? undefined
-          : { delta, supersedesPending: true },
-        clearRevisionLog: true,
-      } as const;
-      try {
-        repository.writeDerivedState(derivedState);
-      } catch (error) {
-        if (!isRebuildableStructuralError(error)) throw error;
-        repository.close();
-        repository = undefined;
-        repository = await recreateDatabase(rootPath);
-        repository.writeDerivedState(derivedState);
-      }
-      await clearOperationJournal(rootPath, journal.operationId);
-      for (const priorJournalId of priorJournalIds) {
-        // eslint-disable-next-line no-await-in-loop -- cleanup follows commit order
-        await clearOperationJournal(rootPath, priorJournalId);
-      }
-      return Object.freeze({
-        generation: targetManifest.generation,
-        effectiveRevision: targetManifest.effectiveRevision,
-        delta,
-        diagnostics: Object.freeze([]),
-        cleanupPending: false,
-      });
-    } finally {
+      // Read the backup manifest BEFORE wiping a damaged SQLite file so an unreadable or
+      // missing backup never silently discards an existing database into an empty Store.
+      manifest = await readManifest(rootPath);
       repository?.close();
-      await lock.release();
+      repository = undefined;
+      repository = await recreateDatabase(rootPath);
     }
-  })();
-  const notificationPending = await deliverRevisionNotifications(
-    rootPath,
-    hook,
-    committed.effectiveRevision,
-  );
-  return Object.freeze({ ...committed, notificationPending });
+
+    if (manifest === undefined) {
+      manifest = (await tryReadManifest(rootPath)) ?? createEmptyManifest();
+    } else {
+      // If SQLite is empty/freshly recreated, prefer an existing backup manifest when present.
+      const backup = await tryReadManifest(rootPath).catch(() => undefined);
+      if (
+        backup !== undefined &&
+        manifest.generation === 0 &&
+        manifest.packs.length === 0 &&
+        backup.packs.length > 0
+      ) {
+        manifest = backup;
+      }
+    }
+
+    // Re-read authoritative backup manifest if SQLite failed to yield packs and backup is malformed.
+    if (manifest.packs.length === 0 && manifest.generation === 0) {
+      const checked = await readManifest(rootPath).catch((error) => {
+        if ((error as { rootCause?: NodeJS.ErrnoException } | null)?.rootCause?.code === "ENOENT") {
+          return undefined;
+        }
+        throw error;
+      });
+      if (checked !== undefined) manifest = checked;
+    }
+
+    const rebuilt = await rebuildEffectivePracticesFromManifest(rootPath, manifest);
+    const delta = diffEffectivePractices([], rebuilt.effectivePractices);
+    const targetGeneration = manifest.generation + 1;
+    const targetRevision = manifest.effectiveRevision + 1;
+
+    const derivedState = {
+      generation: targetGeneration,
+      effectiveRevision: targetRevision,
+      activePacks: rebuilt.packs,
+      effectivePractices: rebuilt.effectivePractices,
+      clearRevisionLog: true,
+    } as const;
+
+    try {
+      repository!.writeDerivedState(derivedState);
+    } catch (error) {
+      if (!isRebuildableStructuralError(error)) {
+        throw new StoreRecoveryRequiredError(
+          error instanceof Error ? error.message : String(error),
+          error,
+        );
+      }
+      repository?.close();
+      repository = await recreateDatabase(rootPath);
+      repository.writeDerivedState(derivedState);
+    }
+
+    await syncCurrentPackLocators(rootPath, rebuilt.packs);
+    const cleanupPending = !(await syncBackupManifest(rootPath, {
+      generation: targetGeneration,
+      effectiveRevision: targetRevision,
+      packs: rebuilt.packs,
+    }));
+
+    return {
+      generation: targetGeneration,
+      effectiveRevision: targetRevision,
+      delta,
+      diagnostics: [],
+      cleanupPending,
+    };
+  } finally {
+    repository?.close();
+    await lock.release();
+  }
 }

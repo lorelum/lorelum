@@ -134,16 +134,13 @@ describe("Effective Practice reconciliation", () => {
     ).toThrow(InvalidPracticeSourceError);
   });
 
-  test("rejects candidate Pack, Practice ID and canonical content mismatches", () => {
+  test("rejects candidate Pack, Practice ID and digest mismatches", () => {
     const valid = candidate("react-core");
     const source = valid.sources[0]!;
     const invalidSources = [
       { ...source, packName: "react-other" },
       { ...source, practiceId: "react.other" },
-      {
-        ...source,
-        canonicalPractice: { ...source.canonicalPractice, canonicalContent: "corrupted" },
-      },
+      { ...source, contentDigest: "0".repeat(64) },
     ];
     for (const invalid of invalidSources) {
       expect(() => reconcileEffectivePractices([], { ...valid, sources: [invalid] })).toThrow(

@@ -118,8 +118,6 @@ test("ListService reads the Pack catalog and a selected Pack through LocalStore"
         },
       ],
     });
-    expect(Object.isFrozen(packsResult)).toBe(true);
-    expect(Object.isFrozen(packsResult.packs)).toBe(true);
 
     const practicesResult = await service.listPack({ packName: "local-list-fixture" });
     expect(practicesResult).toEqual({
@@ -143,10 +141,6 @@ test("ListService reads the Pack catalog and a selected Pack through LocalStore"
         },
       ],
     });
-    expect(Object.isFrozen(practicesResult)).toBe(true);
-    expect(Object.isFrozen(practicesResult.pack)).toBe(true);
-    expect(Object.isFrozen(practicesResult.practices)).toBe(true);
-    expect(Object.isFrozen(practicesResult.practices[0])).toBe(true);
 
     const detailsResult = await service.listPackDetails();
     expect(detailsResult).toEqual({
@@ -162,10 +156,6 @@ test("ListService reads the Pack catalog and a selected Pack through LocalStore"
         },
       ],
     });
-    expect(Object.isFrozen(detailsResult)).toBe(true);
-    expect(Object.isFrozen(detailsResult.packs)).toBe(true);
-    expect(Object.isFrozen(detailsResult.packs[0])).toBe(true);
-    expect(Object.isFrozen(detailsResult.packs[0]?.applies_to)).toBe(true);
   } finally {
     await removeStoreRoot(directory);
   }

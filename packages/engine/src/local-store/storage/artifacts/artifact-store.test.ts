@@ -4,19 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { createPackCandidate } from "../../model";
 import { calculateArtifactDigest, promoteArtifact, sealSnapshot } from "./artifact-store";
-import { createProjection } from "./projection";
-
-const { candidate } = createPackCandidate(
-  {
-    pack: { name: "platform", version: "1.0.0" },
-    practices: [],
-    decisions: [],
-  },
-  {},
-);
-const projection = createProjection(candidate.pack, candidate.sources, candidate.decisions);
 
 async function withDirectory(run: (path: string) => Promise<void>): Promise<void> {
   const path = await mkdtemp(join(tmpdir(), "lorelum-artifact-"));
@@ -69,8 +57,6 @@ test(
       }
       expect(await calculateArtifactDigest(snapshot)).toBe(expected.digest("hex"));
     });
-    // This bound guards recursive-stack regressions, not machine speed; Windows file
-    // creation under real-time scanners needs a wider budget under parallel suite load.
   },
   process.platform === "win32" ? 120_000 : 30_000,
 );
@@ -80,8 +66,8 @@ test("promotion publishes the sealed snapshot under its content digest", async (
     const staging = join(root, "staging");
     await mkdir(staging);
     await writeFile(join(staging, "pack.yaml"), "name: platform\n");
-    const sealed = await sealSnapshot(staging, projection);
-    const result = await promoteArtifact(root, "p-platform", sealed);
+    const sealed = await sealSnapshot(staging);
+    const result = await promoteArtifact(root, "platform", sealed);
     expect(await calculateArtifactDigest(result.targetPath)).toBe(sealed.artifactDigest);
     expect(result.stagedSnapshotConsumed).toBe(true);
   });
@@ -92,15 +78,15 @@ test("promotion rejects a digest-mismatched target for lifecycle to handle safel
     const firstStaging = join(root, "first-staging");
     await mkdir(firstStaging);
     await writeFile(join(firstStaging, "pack.yaml"), "name: platform\n");
-    const firstSealed = await sealSnapshot(firstStaging, projection);
-    const target = (await promoteArtifact(root, "p-platform", firstSealed)).targetPath;
+    const firstSealed = await sealSnapshot(firstStaging);
+    const target = (await promoteArtifact(root, "platform", firstSealed)).targetPath;
 
     await writeFile(join(target, "pack.yaml"), "tampered\n");
     const secondStaging = join(root, "second-staging");
     await mkdir(secondStaging);
     await writeFile(join(secondStaging, "pack.yaml"), "name: platform\n");
-    const secondSealed = await sealSnapshot(secondStaging, projection);
-    await expect(promoteArtifact(root, "p-platform", secondSealed)).rejects.toThrow(
+    const secondSealed = await sealSnapshot(secondStaging);
+    await expect(promoteArtifact(root, "platform", secondSealed)).rejects.toThrow(
       "existing artifact digest differs",
     );
   });
@@ -111,15 +97,15 @@ test("promotion can replace a corrupt unreferenced target only with explicit aut
     const firstStaging = join(root, "first-staging");
     await mkdir(firstStaging);
     await writeFile(join(firstStaging, "pack.yaml"), "name: platform\n");
-    const firstSealed = await sealSnapshot(firstStaging, projection);
-    const first = await promoteArtifact(root, "p-platform", firstSealed);
+    const firstSealed = await sealSnapshot(firstStaging);
+    const first = await promoteArtifact(root, "platform", firstSealed);
 
     await writeFile(join(first.targetPath, "pack.yaml"), "tampered\n");
     const secondStaging = join(root, "second-staging");
     await mkdir(secondStaging);
     await writeFile(join(secondStaging, "pack.yaml"), "name: platform\n");
-    const secondSealed = await sealSnapshot(secondStaging, projection);
-    const replacement = await promoteArtifact(root, "p-platform", secondSealed, {
+    const secondSealed = await sealSnapshot(secondStaging);
+    const replacement = await promoteArtifact(root, "platform", secondSealed, {
       replaceCorruptTarget: { activeReferences: [] },
     });
 
@@ -131,28 +117,28 @@ test("promotion can replace a corrupt unreferenced target only with explicit aut
   });
 });
 
-test("promotion never replaces a corrupt target still referenced by the active manifest", async () => {
+test("promotion never replaces a corrupt target still referenced by an active Pack", async () => {
   await withDirectory(async (root) => {
     const firstStaging = join(root, "first-staging");
     await mkdir(firstStaging);
     await writeFile(join(firstStaging, "pack.yaml"), "name: platform\n");
-    const firstSealed = await sealSnapshot(firstStaging, projection);
-    const first = await promoteArtifact(root, "p-platform", firstSealed);
+    const firstSealed = await sealSnapshot(firstStaging);
+    const first = await promoteArtifact(root, "platform", firstSealed);
 
     await writeFile(join(first.targetPath, "pack.yaml"), "tampered\n");
     const secondStaging = join(root, "second-staging");
     await mkdir(secondStaging);
     await writeFile(join(secondStaging, "pack.yaml"), "name: platform\n");
-    const secondSealed = await sealSnapshot(secondStaging, projection);
+    const secondSealed = await sealSnapshot(secondStaging);
     await expect(
-      promoteArtifact(root, "p-platform", secondSealed, {
+      promoteArtifact(root, "platform", secondSealed, {
         replaceCorruptTarget: {
           activeReferences: [
-            { storageKey: "p-platform", artifactDigest: firstSealed.artifactDigest },
+            { storageKey: "platform", artifactDigest: firstSealed.artifactDigest },
           ],
         },
       }),
-    ).rejects.toThrow("cannot replace an artifact referenced by the active manifest");
+    ).rejects.toThrow("cannot replace an artifact referenced by an active Pack");
     expect(await readFile(join(first.targetPath, "pack.yaml"), "utf8")).toBe("tampered\n");
   });
 });
@@ -162,14 +148,14 @@ test("promotion reports that an existing valid target did not consume staging", 
     const firstStaging = join(root, "first-staging");
     await mkdir(firstStaging);
     await writeFile(join(firstStaging, "pack.yaml"), "name: platform\n");
-    const firstSealed = await sealSnapshot(firstStaging, projection);
-    const first = await promoteArtifact(root, "p-platform", firstSealed);
+    const firstSealed = await sealSnapshot(firstStaging);
+    const first = await promoteArtifact(root, "platform", firstSealed);
 
     const secondStaging = join(root, "second-staging");
     await mkdir(secondStaging);
     await writeFile(join(secondStaging, "pack.yaml"), "name: platform\n");
-    const secondSealed = await sealSnapshot(secondStaging, projection);
-    const second = await promoteArtifact(root, "p-platform", secondSealed);
+    const secondSealed = await sealSnapshot(secondStaging);
+    const second = await promoteArtifact(root, "platform", secondSealed);
     expect(second.targetPath).toBe(first.targetPath);
     expect(second.stagedSnapshotConsumed).toBe(false);
     expect(await readFile(join(secondStaging, "pack.yaml"), "utf8")).toBe("name: platform\n");
@@ -182,20 +168,9 @@ test("artifact digest rejects symbolic links instead of following them", async (
     try {
       await symlink(join(path, "outside.txt"), join(path, "linked.txt"));
     } catch (error) {
-      if (typeof error === "object" && error !== null && "code" in error && error.code === "EPERM")
-        return;
+      if ((error as NodeJS.ErrnoException | null)?.code === "EPERM") return;
       throw error;
     }
-    expect(calculateArtifactDigest(path)).rejects.toThrow("symbolic links are not allowed");
-  });
-});
-
-test("sealing publishes the generated projection before calculating the digest", async () => {
-  await withDirectory(async (path) => {
-    const sealed = await sealSnapshot(path, projection);
-    expect(await readFile(join(path, ".lorelum", "local-store-projection.json"), "utf8")).toContain(
-      '"projectionVersion":2',
-    );
-    expect(sealed.artifactDigest).toBe(await calculateArtifactDigest(path));
+    await expect(calculateArtifactDigest(path)).rejects.toThrow("symbolic links are not allowed");
   });
 });

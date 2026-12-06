@@ -1,10 +1,9 @@
 import type { Practice } from "@lorelum/format";
 
-import { deepFreeze } from "./freeze";
 import type { CanonicalPractice, PracticeSnapshot } from "./types";
 
 function normalizeLineEndings(value: string): string {
-  return value.replace(/\r\n?/g, "\n");
+  return value.includes("\r") ? value.replace(/\r\n?/g, "\n") : value;
 }
 
 type ReadonlyPractice = {
@@ -20,14 +19,12 @@ type ReadonlyPractice = {
     | undefined;
 };
 
-function snapshotPractice(practice: ReadonlyPractice): PracticeSnapshot {
-  const canonical = canonicalPracticeObject(practice);
-  const snapshot = structuredClone(canonical) as Practice;
-  return deepFreeze(snapshot) as PracticeSnapshot;
-}
-
-function canonicalPracticeObject(practice: ReadonlyPractice): object {
-  return {
+/**
+ * Build the canonical JSON and SHA-256 digest for one Practice in a single pass.
+ * Key order is fixed; author-provided array order is preserved.
+ */
+export function canonicalizePractice(practice: ReadonlyPractice): CanonicalPractice {
+  const canonicalObject = {
     id: normalizeLineEndings(practice.id),
     title: normalizeLineEndings(practice.title),
     stage: normalizeLineEndings(practice.stage),
@@ -42,15 +39,11 @@ function canonicalPracticeObject(practice: ReadonlyPractice): object {
       severity: antiPattern.severity ?? "warn",
     })),
   };
-}
-
-/**
- * Build the ADR 0007 canonical JSON and SHA-256 digest for one Practice.
- * The object literal fixes key order; author-provided array order is retained.
- */
-export function canonicalizePractice(practice: ReadonlyPractice): CanonicalPractice {
-  const canonicalObject = canonicalPracticeObject(practice);
   const canonicalContent = JSON.stringify(canonicalObject);
   const contentDigest = new Bun.CryptoHasher("sha256").update(canonicalContent).digest("hex");
-  return Object.freeze({ practice: snapshotPractice(practice), canonicalContent, contentDigest });
+  return {
+    practice: canonicalObject as unknown as PracticeSnapshot,
+    canonicalContent,
+    contentDigest,
+  };
 }

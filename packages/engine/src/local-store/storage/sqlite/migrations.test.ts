@@ -3,14 +3,14 @@ import { Database } from "bun:sqlite";
 
 import { LOCAL_STORE_SCHEMA_VERSION, migrateDatabase } from "./migrations";
 
-test("Drizzle init creates the LocalStore schema and records one applied baseline", () => {
+test("Drizzle init creates the LocalStore schema and is idempotent", () => {
   const database = new Database(":memory:");
   try {
     migrateDatabase(database);
     migrateDatabase(database);
 
     expect(database.query("SELECT COUNT(*) AS count FROM __drizzle_migrations").get()).toEqual({
-      count: 1,
+      count: 2,
     });
     expect(
       database
@@ -23,7 +23,6 @@ test("Drizzle init creates the LocalStore schema and records one applied baselin
       "active_packs",
       "effective_practices",
       "effective_revision_log",
-      "effective_revision_outbox",
       "local_store_metadata",
       "practice_sources",
     ]);

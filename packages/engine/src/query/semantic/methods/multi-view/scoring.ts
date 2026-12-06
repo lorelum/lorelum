@@ -25,7 +25,7 @@ export function prepareMultiViewScorer(
   dimensions: number,
 ): VectorPracticeScorer {
   const totalWeight = validateQueryVectors(queries, dimensions);
-  return Object.freeze({
+  return {
     score(vectors) {
       validateDocument(vectors, dimensions);
       let weightedTotal = 0;
@@ -36,9 +36,10 @@ export function prepareMultiViewScorer(
         let bodyCount = 0;
         for (const vector of vectors) {
           const similarity = dotProduct(query.embedding, vector.embedding);
-          if (vector.channel === "task-card") taskMaximum = Math.max(taskMaximum, similarity);
-          else {
-            bodyMaximum = Math.max(bodyMaximum, similarity);
+          if (vector.channel === "task-card") {
+            if (similarity > taskMaximum) taskMaximum = similarity;
+          } else {
+            if (similarity > bodyMaximum) bodyMaximum = similarity;
             bodySum += similarity;
             bodyCount += 1;
           }
@@ -59,35 +60,5 @@ export function prepareMultiViewScorer(
       }
       return weightedTotal / totalWeight;
     },
-  } satisfies VectorPracticeScorer);
-}
-
-/** Internal benchmark diagnostic, never part of the shared reader or public result. */
-export function bestMultiViewInput(
-  queries: readonly QueryVector[],
-  vectors: readonly DocumentVector[],
-  dimensions: number,
-): DocumentVector {
-  validateQueryVectors(queries, dimensions);
-  validateDocument(vectors, dimensions);
-  let best: DocumentVector | undefined;
-  let maximum = Number.NEGATIVE_INFINITY;
-  for (const vector of vectors) {
-    for (const query of queries) {
-      const similarity = dotProduct(query.embedding, vector.embedding);
-      const precedes =
-        best === undefined ||
-        (vector.channel === "task-card" && best.channel === "body") ||
-        (vector.channel === best.channel &&
-          (vector.ordinal < best.ordinal ||
-            (vector.ordinal === best.ordinal && vector.inputKey < best.inputKey)));
-      if (similarity > maximum || (similarity === maximum && precedes)) {
-        maximum = similarity;
-        best = vector;
-      }
-    }
-  }
-  if (best === undefined)
-    throw new SemanticIndexQueryError("Multi-view query has no scorable document inputs");
-  return best;
+  };
 }

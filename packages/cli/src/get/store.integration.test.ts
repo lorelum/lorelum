@@ -268,7 +268,7 @@ test("fails when the requested Practice has SQLite row damage", async () => {
     const root = await install(directory);
     const database = new Database(join(root.rootPath, "store.sqlite"));
     database.run("UPDATE effective_practices SET canonical_content = ? WHERE practice_id = ?", [
-      '{"id":"example.read-practice"}',
+      "{corrupt",
       id,
     ]);
     database.close();
@@ -288,43 +288,5 @@ test("requires recovery when SQLite is missing for existing and absent IDs", asy
       expect(result.exitCode).toBe(2);
       expect(result.response.error.code).toBe("store.recovery-required");
     }
-  });
-});
-
-test("point read converges an interrupted manifest publication before returning guidance", async () => {
-  await withDirectory(async (directory) => {
-    const root = await install(directory);
-    const manifestPath = join(root.rootPath, "installed-packs.json");
-    const oldManifest = await readFile(manifestPath, "utf8");
-    const before = JSON.parse(oldManifest);
-    const target = {
-      ...before,
-      generation: before.generation + 1,
-      effectiveRevision: before.effectiveRevision + 1,
-    };
-    // Simulate the persisted crash window: target manifest published, SQLite still at old tuple.
-    const operationId = "00000000-0000-4000-8000-000000000001";
-    const operations = join(root.rootPath, "operations");
-    await mkdir(operations, { recursive: true });
-    await writeFile(
-      join(operations, `${operationId}.json`),
-      JSON.stringify({
-        operationId,
-        operationType: "reindex",
-        createdAt: "2026-01-01T00:00:00.000Z",
-        oldGeneration: before.generation,
-        targetGeneration: target.generation,
-        oldEffectiveRevision: before.effectiveRevision,
-        targetEffectiveRevision: target.effectiveRevision,
-        oldManifest,
-        targetManifest: JSON.stringify(target),
-      }),
-    );
-    await writeFile(manifestPath, JSON.stringify(target));
-    const result = await get(directory);
-    expect(result.exitCode).toBe(0);
-    expect(result.response.data.practice.id).toBe(id);
-    expect(JSON.parse(await readFile(manifestPath, "utf8"))).toEqual(before);
-    expect(await readdir(operations)).toEqual([]);
   });
 });

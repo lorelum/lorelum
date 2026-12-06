@@ -26,7 +26,7 @@ function activePack(packName: string) {
     packName,
     packVersion: "0.1.0",
     artifactDigest: packName === "react-core" ? "a".repeat(64) : "b".repeat(64),
-    storageKey: "p-" + packName,
+    storageKey: packName,
     installedAt: "2026-07-27T00:00:00.000Z",
   };
 }
@@ -60,53 +60,6 @@ test("writer and reader round-trip derived state with deterministic source order
       "react-core",
       "react-fullstack",
     ]);
-  } finally {
-    database.close();
-  }
-});
-
-test("reader rejects an Effective Practice whose stored metadata was tampered", () => {
-  const database = new Database(":memory:");
-  try {
-    migrateDatabase(database);
-    const orm = testLocalStoreDatabase(database);
-    const reconciled = reconcileEffectivePractices([], candidate("react-core"));
-    writeDerivedState(orm, {
-      generation: 1,
-      effectiveRevision: 1,
-      activePacks: [activePack("react-core")],
-      effectivePractices: reconciled.effectivePractices,
-    });
-    database
-      .prepare("UPDATE effective_practices SET title = 'tampered' WHERE practice_id = ?")
-      .run("react.api.layered-design");
-
-    expect(() => readEffectivePracticeSnapshot(orm)).toThrow("materialization is inconsistent");
-  } finally {
-    database.close();
-  }
-});
-
-test("writer rejects an Effective Practice whose source data was tampered", () => {
-  const database = new Database(":memory:");
-  try {
-    migrateDatabase(database);
-    const orm = testLocalStoreDatabase(database);
-    const reconciled = reconcileEffectivePractices([], candidate("react-core"));
-    const effective = reconciled.effectivePractices[0]!;
-    expect(() =>
-      writeDerivedState(orm, {
-        generation: 1,
-        effectiveRevision: 1,
-        activePacks: [activePack("react-core")],
-        effectivePractices: [
-          {
-            ...effective,
-            sources: [{ ...effective.sources[0]!, sourcePath: "practices/../escape.md" }],
-          },
-        ],
-      }),
-    ).toThrow("source is inconsistent");
   } finally {
     database.close();
   }

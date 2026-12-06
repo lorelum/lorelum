@@ -1,13 +1,12 @@
 import type { EffectivePractice } from "../../../../local-store";
+import { createEmbeddingInput, createPracticeVectorProjection } from "../../projection-identity";
 import type { EmbeddingInput, PracticeVectorProjection } from "../../representation";
 import type { VectorMethodRecipe } from "../types";
-import { createEmbeddingInput, createPracticeVectorProjection } from "../../projection-identity";
 
 /**
  * Views are cut by an estimated token budget, not by a character count: a
  * character budget silently truncates at the model context about four times
- * sooner for CJK text than for Latin text. The estimate is intentionally
- * conservative because the Engine has no tokenizer of its own.
+ * sooner for CJK text than for Latin text.
  */
 export const SEMANTIC_VIEW_MAX_ESTIMATED_TOKENS = 384;
 
@@ -18,12 +17,28 @@ interface MarkdownUnit {
 
 type ProjectionPractice = EffectivePractice["practice"];
 
-const CJK = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]/u;
+function isCjkCodePoint(code: number): boolean {
+  return (
+    (code >= 0x3040 && code <= 0x30ff) ||
+    (code >= 0x3400 && code <= 0x4dbf) ||
+    (code >= 0x4e00 && code <= 0x9fff) ||
+    (code >= 0xf900 && code <= 0xfaff) ||
+    (code >= 0xac00 && code <= 0xd7af)
+  );
+}
 
-/** Conservative token estimate: CJK ideographs and kana cost about one token each. */
+function charTokenCost(code: number): number {
+  return isCjkCodePoint(code) ? 1 : 0.25;
+}
+
+/** Conservative O(N) token estimate: CJK ideographs and kana cost about one token each. */
 export function estimatedTokens(text: string): number {
   let tokens = 0;
-  for (const character of text) tokens += CJK.test(character) ? 1 : 0.25;
+  for (let i = 0; i < text.length;) {
+    const cp = text.codePointAt(i)!;
+    tokens += charTokenCost(cp);
+    i += cp > 0xffff ? 2 : 1;
+  }
   return tokens;
 }
 
@@ -38,16 +53,11 @@ function antiPatternTriggers(practice: ProjectionPractice): string {
   return (
     practice.anti_patterns
       // The anti-pattern id is a slug: embedding it would smuggle a lexical anchor in.
-      ?.map((antiPattern) => [antiPattern.name, antiPattern.description].join("\n"))
+      ?.map((antiPattern) => `${antiPattern.name}\n${antiPattern.description}`)
       .join("\n\n") ?? ""
   );
 }
 
-/**
- * The schema-backed "when does this apply" text. Field labels and the tech
- * stack are deliberately absent: labels add English scaffolding to non-English
- * content, and domain nouns must not decide an applicability question.
- */
 function taskCardText(practice: ProjectionPractice): string {
   return joinNonEmpty([
     practice.title,
@@ -58,14 +68,15 @@ function taskCardText(practice: ProjectionPractice): string {
 }
 
 function markdownUnits(body: string): readonly MarkdownUnit[] {
-  const lines = body.replace(/\r\n?/g, "\n").split("\n");
+  const normalized = body.includes("\r") ? body.replace(/\r\n?/g, "\n") : body;
+  const lines = normalized.split("\n");
   const headingPath: string[] = [];
   const current: string[] = [];
   const units: MarkdownUnit[] = [];
   const flush = () => {
     const text = current.join("\n").trim();
     current.length = 0;
-    if (text.length > 0) units.push(Object.freeze({ headingPath: [...headingPath], text }));
+    if (text.length > 0) units.push({ headingPath: [...headingPath], text });
   };
 
   for (const line of lines) {
@@ -84,64 +95,83 @@ function markdownUnits(body: string): readonly MarkdownUnit[] {
     current.push(line);
   }
   flush();
-  return Object.freeze(units);
+  return units;
 }
 
+const NON_WHITESPACE_CHAR = /\S/;
+
+/** O(L) linear hard-split using a running token accumulator. */
 function hardSplit(text: string, maximum: number): readonly string[] {
   const chunks: string[] = [];
-  let buffer = "";
-  for (const character of text) {
-    if (buffer.trim().length > 0 && estimatedTokens(`${buffer}${character}`) > maximum) {
-      chunks.push(buffer.trim());
-      buffer = "";
+  let start = 0;
+  let hasNonSpace = false;
+  let tokens = 0;
+  for (let i = 0; i < text.length;) {
+    const cp = text.codePointAt(i)!;
+    const step = cp > 0xffff ? 2 : 1;
+    const cost = charTokenCost(cp);
+    if (hasNonSpace && tokens + cost > maximum) {
+      const piece = text.slice(start, i).trim();
+      if (piece.length > 0) chunks.push(piece);
+      start = i;
+      tokens = 0;
+      hasNonSpace = false;
     }
-    buffer += character;
+    if (!hasNonSpace) {
+      // Fast ASCII path, falling back to Unicode \S (handles NBSP, ideographic space, etc.).
+      hasNonSpace =
+        cp < 0x80
+          ? cp !== 0x20 && cp !== 0x09 && cp !== 0x0a && cp !== 0x0d && cp !== 0x0b && cp !== 0x0c
+          : NON_WHITESPACE_CHAR.test(text.slice(i, i + step));
+    }
+    tokens += cost;
+    i += step;
   }
-  if (buffer.trim().length > 0) chunks.push(buffer.trim());
-  return Object.freeze(chunks);
+  const tail = text.slice(start).trim();
+  if (tail.length > 0) chunks.push(tail);
+  return chunks;
 }
 
 function splitByTokenBudget(text: string, maximum: number): readonly string[] {
   const whole = text.trim();
-  if (estimatedTokens(whole) <= maximum) {
-    return Object.freeze(whole.length > 0 ? [whole] : []);
-  }
-  // CJK sentences end with their own punctuation and need no trailing whitespace.
+  if (whole.length === 0) return [];
+  if (estimatedTokens(whole) <= maximum) return [whole];
+
   const sentences = text
     .split(/(?<=[.!?\u3002\uFF01\uFF1F])/u)
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
   const chunks: string[] = [];
   let current = "";
+  let currentTokens = 0;
   const push = () => {
     const value = current.trim();
     current = "";
+    currentTokens = 0;
     if (value.length > 0) chunks.push(value);
   };
 
   for (const sentence of sentences) {
-    if (estimatedTokens(sentence) > maximum) {
+    const sentenceTokens = estimatedTokens(sentence);
+    if (sentenceTokens > maximum) {
       push();
       chunks.push(...hardSplit(sentence, maximum));
       continue;
     }
-    const next = current.length === 0 ? sentence : `${current} ${sentence}`;
-    if (estimatedTokens(next) > maximum) {
+    const separatorTokens = current.length === 0 ? 0 : 0.25;
+    if (currentTokens + separatorTokens + sentenceTokens > maximum) {
       push();
       current = sentence;
+      currentTokens = sentenceTokens;
     } else {
-      current = next;
+      current = current.length === 0 ? sentence : `${current} ${sentence}`;
+      currentTokens += separatorTokens + sentenceTokens;
     }
   }
   push();
-  return Object.freeze(chunks);
+  return chunks;
 }
 
-/**
- * Heading context for one body unit, capped at `maximum` estimated tokens. The
- * deepest headings are the most specific, so ancestors are dropped first; a
- * single heading longer than the cap keeps only its first budget-sized piece.
- */
 function headingPrefix(headingPath: readonly string[], maximum: number): string {
   const segments = [...headingPath];
   while (segments.length > 1 && estimatedTokens(segments.join(" > ")) > maximum) segments.shift();
@@ -152,8 +182,6 @@ function headingPrefix(headingPath: readonly string[], maximum: number): string 
 function bodyChunkTexts(body: string): readonly string[] {
   const chunks: string[] = [];
   for (const unit of markdownUnits(body)) {
-    // Heading context takes at most half the budget. Token estimates are additive,
-    // so prefix + part stays within SEMANTIC_VIEW_MAX_ESTIMATED_TOKENS.
     const heading = headingPrefix(unit.headingPath, SEMANTIC_VIEW_MAX_ESTIMATED_TOKENS / 2);
     const prefix = heading.length === 0 ? "" : `${heading}\n\n`;
     const budget = SEMANTIC_VIEW_MAX_ESTIMATED_TOKENS - estimatedTokens(prefix);
@@ -161,24 +189,19 @@ function bodyChunkTexts(body: string): readonly string[] {
       chunks.push(`${prefix}${part}`);
     }
   }
-  return Object.freeze(chunks);
+  return chunks;
 }
 
-/**
- * Deterministic representation-group projection. The Store remains canonical;
- * this is derived state that a Profile/index version change can rebuild.
- */
 export function projectMultiViewDocument(
   effective: EffectivePractice,
   recipe: VectorMethodRecipe,
 ): PracticeVectorProjection {
   const inputs: EmbeddingInput[] = [];
   const add = (channel: string, texts: readonly string[]): void => {
-    for (const [ordinal, text] of texts.entries()) {
-      inputs.push(createEmbeddingInput(recipe, channel, ordinal, text));
+    for (let ordinal = 0; ordinal < texts.length; ordinal++) {
+      inputs.push(createEmbeddingInput(recipe, channel, ordinal, texts[ordinal]!));
     }
   };
-  // No whole-document channel: task-card always exists, so a full view would never be scored.
   add(
     "task-card",
     splitByTokenBudget(taskCardText(effective.practice), SEMANTIC_VIEW_MAX_ESTIMATED_TOKENS),

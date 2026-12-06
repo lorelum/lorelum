@@ -1,87 +1,47 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, unlink, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 import { StoreBusyError } from "./errors";
 
 export const LOCK_FILE_NAME = ".lock";
+const DEFAULT_WAIT_MS = 5_000;
+const DEFAULT_POLL_INTERVAL_MS = 25;
+/** Grace period before an empty lock dir (creator between mkdir and owner publish) is considered stale. */
+const EMPTY_LOCK_GRACE_MS = 250;
 
 export interface MutationLockRecord {
-  pid: number;
-  startedAt: string;
-  /** Holder process start time, used to distinguish PID reuse. */
-  processStartedAt?: string;
-  /** Random per-acquisition identity; absent only for legacy lock files. */
-  ownerToken?: string;
+  readonly pid: number;
+  readonly startedAt: string;
+  readonly ownerToken?: string;
 }
 
-interface ReclaimGuardRecord {
-  target: MutationLockRecord;
-  claimerPid: number;
-  claimerStartedAt: string;
-  claimerProcessStartedAt: string;
-  claimerToken: string;
+export interface MutationLockHandle {
+  release(): Promise<void>;
 }
 
-/** True when a live process answers for `pid` (EPERM means it exists). */
+export interface AcquireLockOptions {
+  waitMs?: number;
+  pollIntervalMs?: number;
+}
+
+export function lockPath(rootPath: string): string {
+  return join(rootPath, LOCK_FILE_NAME);
+}
+
+function isOwnerFileName(name: string): boolean {
+  return name === "owner.json" || (name.startsWith("owner-") && name.endsWith(".json"));
+}
+
 function isProcessAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "EPERM") {
-      return true;
-    }
-    return false;
+    return typeof error === "object" && error !== null && "code" in error && error.code === "EPERM";
   }
 }
 
-const CURRENT_PROCESS_STARTED_AT = new Date(Date.now() - process.uptime() * 1_000).toISOString();
-const PROCESS_START_TOLERANCE_MS = 2_000;
-const processStartCache = new Map<number, { checkedAt: number; startedAt: number | undefined }>();
-
-async function queryProcessStartedAt(pid: number): Promise<number | undefined> {
-  if (!isProcessAlive(pid)) return undefined;
-  if (pid === process.pid) return Date.parse(CURRENT_PROCESS_STARTED_AT);
-  const cached = processStartCache.get(pid);
-  if (cached !== undefined && Date.now() - cached.checkedAt < 1_000) return cached.startedAt;
-  try {
-    const command =
-      process.platform === "win32"
-        ? [
-            "powershell.exe",
-            "-NoProfile",
-            "-Command",
-            `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`,
-          ]
-        : ["ps", "-o", "lstart=", "-p", String(pid)];
-    const child = Bun.spawn(command, { stdout: "pipe", stderr: "ignore" });
-    const [exitCode, output] = await Promise.all([child.exited, new Response(child.stdout).text()]);
-    const parsed = exitCode === 0 ? Date.parse(output.trim()) : Number.NaN;
-    const startedAt = Number.isNaN(parsed) ? undefined : parsed;
-    processStartCache.set(pid, { checkedAt: Date.now(), startedAt });
-    return startedAt;
-  } catch {
-    return undefined;
-  }
-}
-
-/** True only when the PID still names the process instance that wrote the record. */
-async function isRecordedProcessAlive(record: MutationLockRecord): Promise<boolean> {
-  if (!isProcessAlive(record.pid)) return false;
-  if (record.processStartedAt === undefined) return true; // legacy, conservative
-  const actualStartedAt = await queryProcessStartedAt(record.pid);
-  if (actualStartedAt === undefined) return true; // platform query unavailable, conservative
-  return (
-    Math.abs(actualStartedAt - Date.parse(record.processStartedAt)) <= PROCESS_START_TOLERANCE_MS
-  );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Decode a lock file without trusting arbitrary bytes on disk. */
 export function parseLockRecord(text: string, path: string): MutationLockRecord {
   let value: unknown;
   try {
@@ -90,383 +50,218 @@ export function parseLockRecord(text: string, path: string): MutationLockRecord 
     throw new StoreBusyError(`lock file ${path} is not valid JSON`, error);
   }
   if (
-    !isRecord(value) ||
-    typeof value.pid !== "number" ||
-    !Number.isSafeInteger(value.pid) ||
-    value.pid <= 0 ||
-    typeof value.startedAt !== "string" ||
-    Number.isNaN(Date.parse(value.startedAt)) ||
-    (value.processStartedAt !== undefined &&
-      (typeof value.processStartedAt !== "string" ||
-        Number.isNaN(Date.parse(value.processStartedAt)))) ||
-    (value.ownerToken !== undefined &&
-      (typeof value.ownerToken !== "string" || value.ownerToken.length === 0))
+    typeof value !== "object" ||
+    value === null ||
+    Array.isArray(value) ||
+    typeof (value as Record<string, unknown>).pid !== "number" ||
+    !Number.isSafeInteger((value as Record<string, unknown>).pid) ||
+    ((value as Record<string, unknown>).pid as number) <= 0 ||
+    typeof (value as Record<string, unknown>).startedAt !== "string"
   ) {
     throw new StoreBusyError(`lock file ${path} has an unsupported shape`);
   }
-  return Object.freeze({
-    pid: value.pid,
-    startedAt: value.startedAt,
-    ...(value.processStartedAt === undefined ? {} : { processStartedAt: value.processStartedAt }),
-    ...(value.ownerToken === undefined ? {} : { ownerToken: value.ownerToken }),
-  });
-}
-
-export function lockPath(rootPath: string): string {
-  return join(rootPath, LOCK_FILE_NAME);
-}
-
-export interface MutationLockHandle {
-  /** Remove the lock only if this handle still owns it. */
-  release(): Promise<void>;
-}
-
-export interface AcquireLockOptions {
-  /** Total time to wait for a held lock before failing with StoreBusyError. */
-  waitMs?: number;
-  /** How often to re-attempt creation while waiting. */
-  pollIntervalMs?: number;
-}
-
-const DEFAULT_WAIT_MS = 5_000;
-const DEFAULT_POLL_INTERVAL_MS = 50;
-
-type ReclaimOutcome = "removed" | "gone" | "busy" | "changed";
-type ReclaimClaim = "claimed" | "busy" | "changed";
-
-function sameLockRecord(left: MutationLockRecord, right: MutationLockRecord): boolean {
-  if (left.pid !== right.pid || left.startedAt !== right.startedAt) return false;
-  // Legacy lock files have no owner token. The PID + timestamp tuple remains
-  // their identity, while new files get the stronger random token check. Do
-  // not let a new token-bearing handle release a legacy/replaced record with
-  // the same tuple.
-  if (left.ownerToken === undefined && right.ownerToken === undefined) return true;
-  if (left.ownerToken === undefined || right.ownerToken === undefined) return false;
-  return left.ownerToken === right.ownerToken;
-}
-
-function reclaimGuardPath(rootPath: string, record: MutationLockRecord): string {
-  // UUIDs are already path-safe. Legacy records use the timestamp/PID tuple,
-  // which is encoded so arbitrary bytes from a hand-written lock cannot escape
-  // the storage root. A collision only makes reclaimers wait; it cannot make
-  // one lock delete another because the guard contains and verifies `target`.
-  const identity = record.ownerToken ?? `${record.pid}:${record.startedAt}`;
-  const encoded = Buffer.from(identity, "utf8").toString("base64url");
-  return join(rootPath, `.lock.reclaim.${encoded}`);
-}
-
-function makeReclaimGuard(record: MutationLockRecord): ReclaimGuardRecord {
+  const rec = value as Record<string, unknown>;
   return {
-    target: record,
-    claimerPid: process.pid,
-    claimerStartedAt: new Date().toISOString(),
-    claimerProcessStartedAt: CURRENT_PROCESS_STARTED_AT,
-    claimerToken: randomUUID(),
+    pid: rec.pid as number,
+    startedAt: rec.startedAt as string,
+    ...(typeof rec.ownerToken === "string" && rec.ownerToken.length > 0
+      ? { ownerToken: rec.ownerToken }
+      : {}),
   };
 }
 
-function isReclaimGuardRecord(value: unknown): value is ReclaimGuardRecord {
-  return (
-    isRecord(value) &&
-    isRecord(value.target) &&
-    typeof value.claimerPid === "number" &&
-    Number.isSafeInteger(value.claimerPid) &&
-    value.claimerPid > 0 &&
-    typeof value.claimerStartedAt === "string" &&
-    !Number.isNaN(Date.parse(value.claimerStartedAt)) &&
-    typeof value.claimerProcessStartedAt === "string" &&
-    !Number.isNaN(Date.parse(value.claimerProcessStartedAt)) &&
-    typeof value.claimerToken === "string" &&
-    value.claimerToken.length > 0
-  );
-}
+type LockDirState =
+  | { readonly kind: "absent" }
+  | { readonly kind: "pending" }
+  | { readonly kind: "empty-stale"; readonly staleTemps: readonly string[] }
+  | { readonly kind: "owned"; readonly file: string; readonly record: MutationLockRecord }
+  | { readonly kind: "legacy-file"; readonly record: MutationLockRecord | undefined };
 
-function parseReclaimGuard(text: string, path: string): ReclaimGuardRecord {
-  let value: unknown;
+async function readLockState(dir: string): Promise<LockDirState> {
+  let entries: string[];
   try {
-    value = JSON.parse(text);
+    entries = await readdir(dir);
   } catch (error) {
-    throw new StoreBusyError(`reclaim guard ${path} is not valid JSON`, error);
+    const code = (error as NodeJS.ErrnoException | null)?.code;
+    if (code === "ENOENT") return { kind: "absent" };
+    if (code === "ENOTDIR") {
+      try {
+        return { kind: "legacy-file", record: parseLockRecord(await readFile(dir, "utf8"), dir) };
+      } catch {
+        return { kind: "legacy-file", record: undefined };
+      }
+    }
+    throw error;
   }
-  if (!isReclaimGuardRecord(value)) {
-    throw new StoreBusyError(`reclaim guard ${path} has an unsupported shape`);
-  }
-  // Reuse the lock-record parser so malformed target fields remain a typed
-  // StoreBusyError rather than being trusted during a destructive operation.
-  const target = parseLockRecord(JSON.stringify(value.target), path);
-  return Object.freeze({
-    target,
-    claimerPid: value.claimerPid,
-    claimerStartedAt: value.claimerStartedAt,
-    claimerProcessStartedAt: value.claimerProcessStartedAt,
-    claimerToken: value.claimerToken,
-  });
-}
 
-async function removeReclaimGuard(path: string): Promise<void> {
-  await rm(path, { recursive: true, force: true }).catch((error) => {
-    throw new StoreBusyError(`cannot remove reclaim guard ${path}`, error);
-  });
+  const ownerFile = entries.find(isOwnerFileName);
+  if (ownerFile !== undefined) {
+    try {
+      const record = parseLockRecord(await readFile(join(dir, ownerFile), "utf8"), dir);
+      return { kind: "owned", file: ownerFile, record };
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return { kind: "absent" };
+      throw error;
+    }
+  }
+
+  // No published owner file yet: either creator is between mkdir and rename, or crashed mid-setup.
+  try {
+    const info = await stat(dir);
+    if (Date.now() - info.mtimeMs < EMPTY_LOCK_GRACE_MS) return { kind: "pending" };
+    return {
+      kind: "empty-stale",
+      staleTemps: entries.filter(
+        (name) => name.startsWith("owner.tmp-") || name.startsWith("dead-"),
+      ),
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === "ENOENT") return { kind: "absent" };
+    return { kind: "pending" };
+  }
 }
 
 /**
- * Claim one stale lock identity. The guard is an atomically-created directory,
- * not a boolean check followed by unlink(.lock). Other reclaimers that saw the
- * same stale record therefore wait for the claimant and cannot remove a new
- * holder after the claimant has created it.
+ * Reclaim a stale lock without any secondary guard directory:
+ * - Renaming the exact `owner-<token>.json` file is atomic, so at most one waiter wins
+ *   and a newly acquired lock (with a different token filename) is never touched.
+ * - `rmdir(dir)` only removes an empty directory, so a live holder is never evicted.
  */
-async function claimReclaimGuard(
-  rootPath: string,
-  expected: MutationLockRecord,
-): Promise<{ claim: ReclaimClaim; path: string; record?: ReclaimGuardRecord }> {
-  const path = reclaimGuardPath(rootPath, expected);
-  const record = makeReclaimGuard(expected);
-  const temporaryPath = join(rootPath, `.lock.reclaim.tmp.${record.claimerToken}`);
-  try {
-    // Publish a complete guard atomically. A claimant crash before rename only
-    // leaves a uniquely named temp directory and never blocks this identity;
-    // readers can never observe a truncated record.json.
-    await mkdir(temporaryPath);
-    await writeFile(join(temporaryPath, "record.json"), JSON.stringify(record), {
-      encoding: "utf8",
-      flag: "wx",
-    });
-    await rename(temporaryPath, path);
-    return { claim: "claimed", path, record };
-  } catch (error) {
-    await removeReclaimGuard(temporaryPath);
-    if (
-      !(
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        (error.code === "EEXIST" || error.code === "ENOTEMPTY")
-      )
-    ) {
-      if (error instanceof StoreBusyError) throw error;
-      throw new StoreBusyError(`cannot claim stale lock ${path}`, error);
+async function tryReclaimStale(dir: string, state: LockDirState): Promise<boolean> {
+  if (state.kind === "owned") {
+    if (isProcessAlive(state.record.pid)) return false;
+    const deadFile = join(dir, `dead-${randomUUID()}`);
+    try {
+      await rename(join(dir, state.file), deadFile);
+    } catch {
+      return false;
     }
+    await unlink(deadFile).catch(() => undefined);
+    await rmdir(dir).catch(() => undefined);
+    return true;
   }
-
-  let guardText: string;
-  try {
-    guardText = await readFile(join(path, "record.json"), "utf8");
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
-      // Atomically-published guards always contain the record. Its absence
-      // means the directory was concurrently removed/replaced; retry.
-      return { claim: "changed", path };
-    }
-    throw new StoreBusyError(`cannot read reclaim guard ${path}`, error);
-  }
-  const guard = parseReclaimGuard(guardText, path);
-  if (!sameLockRecord(guard.target, expected)) {
-    // A hash collision or a manually replaced guard is never evidence that
-    // this caller may reclaim the lock.
-    return { claim: "busy", path };
-  }
-
-  // A live claimant owns the guard. Even if its lock PID has been reused, the
-  // conservative answer is to wait; deleting the guard could let two writers
-  // reclaim the same stale lock. A dead claimant's guard is safe to retire,
-  // but this call only retires it and lets the next acquisition attempt claim
-  // afresh (it never deletes .lock in the same turn).
-  if (
-    await isRecordedProcessAlive({
-      pid: guard.claimerPid,
-      startedAt: guard.claimerStartedAt,
-      processStartedAt: guard.claimerProcessStartedAt,
-    })
-  ) {
-    return { claim: "busy", path, record: guard };
-  }
-  await removeReclaimGuard(path);
-  return { claim: "changed", path, record: guard };
-}
-
-async function readCurrentLock(path: string): Promise<MutationLockRecord | "gone"> {
-  try {
-    return parseLockRecord(await readFile(path, "utf8"), path);
-  } catch (error) {
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "ENOENT") {
-      return "gone";
-    }
-    if (error instanceof StoreBusyError) throw error;
-    throw new StoreBusyError(`cannot read lock file ${path}`, error);
-  }
-}
-
-async function reclaimStaleLock(
-  rootPath: string,
-  expected: MutationLockRecord,
-): Promise<ReclaimOutcome> {
-  const path = lockPath(rootPath);
-  const current = await readCurrentLock(path);
-  if (current === "gone") return "gone";
-  if (!sameLockRecord(current, expected)) return "changed";
-  // `process.kill(pid, 0)` is intentionally conservative: a reused PID is
-  // treated as live, so a stale lock may wait longer but can never be deleted
-  // underneath the unrelated process. ownerToken prevents an old handle in
-  // this process from releasing a newer lock.
-  if (await isRecordedProcessAlive(current)) return "busy";
-
-  const guard = await claimReclaimGuard(rootPath, expected);
-  if (guard.claim !== "claimed") return guard.claim === "changed" ? "busy" : "busy";
-  try {
-    const confirmed = await readCurrentLock(path);
-    if (confirmed === "gone") return "gone";
-    if (!sameLockRecord(confirmed, expected) || (await isRecordedProcessAlive(confirmed))) {
-      return "changed";
+  if (state.kind === "empty-stale") {
+    for (const tmp of state.staleTemps) {
+      // eslint-disable-next-line no-await-in-loop -- bounded cleanup of abandoned temp files
+      await unlink(join(dir, tmp)).catch(() => undefined);
     }
     try {
-      await unlink(path);
-      return "removed";
-    } catch (error) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        error.code === "ENOENT"
-      ) {
-        return "gone";
-      }
-      throw new StoreBusyError(`cannot reclaim stale lock ${path}`, error);
+      await rmdir(dir);
+      return true;
+    } catch {
+      return false;
     }
-  } finally {
-    await removeReclaimGuard(guard.path);
   }
+  if (state.kind === "legacy-file") {
+    if (state.record !== undefined && isProcessAlive(state.record.pid)) return false;
+    try {
+      await unlink(dir);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  return false;
 }
 
-/**
- * Reclaim a lock whose holder process is gone (ADR 0007 §12). Cold open calls
- * this only after a consistent read. Mutation acquisition may reclaim first,
- * but lifecycle code must then run journal recovery before any new write.
- * Returns whether a stale lock was actually removed.
- */
-export async function reclaimStaleMutationLock(rootPath: string): Promise<boolean> {
-  const path = lockPath(rootPath);
-  const record = await readCurrentLock(path);
-  if (record === "gone") return false;
-  return (await reclaimStaleLock(rootPath, record)) === "removed";
-}
-
-/** Read-only liveness check used to classify transient consistency mismatches. */
 export async function isMutationLockHeld(rootPath: string): Promise<boolean> {
-  const record = await readCurrentLock(lockPath(rootPath));
-  return record === "gone" ? false : isRecordedProcessAlive(record);
+  const dir = lockPath(rootPath);
+  try {
+    const state = await readLockState(dir);
+    if (state.kind === "absent" || state.kind === "empty-stale") return false;
+    if (state.kind === "pending") return true;
+    if (state.kind === "legacy-file") {
+      return state.record !== undefined && isProcessAlive(state.record.pid);
+    }
+    return isProcessAlive(state.record.pid);
+  } catch {
+    return true;
+  }
 }
 
-type TryCreateLockResult =
-  | MutationLockHandle
-  | { held: MutationLockRecord }
-  | { stale: MutationLockRecord }
-  | "retry";
-
-async function tryCreateLock(rootPath: string): Promise<TryCreateLockResult> {
-  const path = lockPath(rootPath);
-  const record: MutationLockRecord = {
-    pid: process.pid,
-    startedAt: new Date().toISOString(),
-    processStartedAt: CURRENT_PROCESS_STARTED_AT,
-    ownerToken: randomUUID(),
-  };
-  try {
-    // "wx" creates the lock file atomically and fails with EEXIST when a lock
-    // is held — create-or-fail, never clobber.
-    await writeFile(path, JSON.stringify(record), { encoding: "utf8", flag: "wx" });
-  } catch (error) {
-    // "wx" fails with EEXIST when the lock is held; anything else is a real
-    // storage problem surfaced as StoreBusyError (never a silent retry loop).
-    if (typeof error === "object" && error !== null && "code" in error && error.code === "EEXIST") {
-      let text: string;
-      try {
-        text = await readFile(path, "utf8");
-      } catch (readError) {
-        if (
-          typeof readError === "object" &&
-          readError !== null &&
-          "code" in readError &&
-          readError.code === "ENOENT"
-        ) {
-          // The holder released between our failed create and this read;
-          // report stale so the caller retries creation immediately.
-          return "retry";
-        }
-        throw new StoreBusyError(`cannot read lock file ${path}`, readError);
-      }
-      const held = parseLockRecord(text, path);
-      return (await isRecordedProcessAlive(held)) ? { held } : { stale: held };
-    }
-    throw new StoreBusyError(`cannot acquire mutation lock at ${path}`, error);
-  }
-
-  return {
-    release: async () => {
-      // Delete only while this handle still owns the file — a stale reclaim
-      // or a future holder must never be clobbered by an old release.
-      try {
-        const current = await readFile(path, "utf8");
-        const currentRecord = parseLockRecord(current, path);
-        if (sameLockRecord(currentRecord, record)) {
-          await unlink(path);
-        }
-      } catch (error) {
-        if (
-          typeof error === "object" &&
-          error !== null &&
-          "code" in error &&
-          error.code === "ENOENT"
-        ) {
-          return; // already gone; release is idempotent
-        }
-        throw new StoreBusyError(`cannot release mutation lock at ${path}`, error);
-      }
-    },
-  };
+export async function reclaimStaleMutationLock(rootPath: string): Promise<boolean> {
+  const dir = lockPath(rootPath);
+  const state = await readLockState(dir).catch(() => ({ kind: "pending" }) as const);
+  return tryReclaimStale(dir, state);
 }
 
 /**
- * Acquire the per-StorageRoot cross-process mutation lock (ADR 0007 §12).
- * Mutations are exclusive; the normal read path never takes this lock. A lock
- * whose holder process is gone is atomically claimed and reclaimed; lifecycle
- * code must run operation-journal recovery after acquisition and before any
- * new write.
+ * Cross-process per-directory mutation lock using atomic `mkdir` + token-named owner file.
+ * Stale locks from dead processes are reclaimed atomically via `unlink(owner-<token>)` + `rmdir`,
+ * leaving no secondary lock directories behind if a reclaimer crashes.
  */
 export async function acquireMutationLock(
   rootPath: string,
   options: AcquireLockOptions = {},
 ): Promise<MutationLockHandle> {
+  const dir = lockPath(rootPath);
   const waitMs = options.waitMs ?? DEFAULT_WAIT_MS;
   const pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
   const deadline = Date.now() + waitMs;
+  const ownerToken = randomUUID();
+  const record: MutationLockRecord = {
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    ownerToken,
+  };
+  const ownerFile = join(dir, `owner-${ownerToken}.json`);
 
   for (;;) {
-    // eslint-disable-next-line no-await-in-loop -- lock acquisition is a serial poll
-    const attempt = await tryCreateLock(rootPath);
-    if (attempt === "retry") continue;
-    if (!("held" in attempt) && !("stale" in attempt)) return attempt;
-    if ("stale" in attempt) {
-      // Reclaim is guarded by an atomically-created per-record directory. A
-      // competing reclaimer returns busy and this loop waits; it never
-      // unlinks the path based on an earlier read.
-      // eslint-disable-next-line no-await-in-loop -- stale reclaim is serialized
-      const outcome = await reclaimStaleLock(rootPath, attempt.stale);
-      if (outcome === "removed" || outcome === "gone") continue;
-      if (Date.now() >= deadline) {
-        throw new StoreBusyError(
-          `mutation lock is held by pid ${attempt.stale.pid} (started ${attempt.stale.startedAt})`,
-        );
+    let created = false;
+    try {
+      // eslint-disable-next-line no-await-in-loop -- serial lock acquisition poll
+      await mkdir(dir);
+      created = true;
+      const tmp = join(dir, `owner.tmp-${ownerToken}`);
+      // eslint-disable-next-line no-await-in-loop -- publish owner atomically before returning handle
+      await writeFile(tmp, JSON.stringify(record), "utf8");
+      // eslint-disable-next-line no-await-in-loop
+      await rename(tmp, ownerFile);
+      let released = false;
+      return {
+        async release() {
+          if (released) return;
+          released = true;
+          await unlink(ownerFile).catch(() => undefined);
+          await rmdir(dir).catch(() => undefined);
+        },
+      };
+    } catch (error) {
+      if (created) {
+        // eslint-disable-next-line no-await-in-loop -- terminal cleanup before throwing
+        await Promise.all([
+          unlink(join(dir, `owner.tmp-${ownerToken}`)).catch(() => undefined),
+          unlink(ownerFile).catch(() => undefined),
+        ]);
+        // eslint-disable-next-line no-await-in-loop -- terminal cleanup before throwing
+        await rmdir(dir).catch(() => undefined);
+        throw new StoreBusyError(`cannot publish mutation lock owner at ${dir}`, error);
       }
-      // eslint-disable-next-line no-await-in-loop -- polling is inherently sequential
-      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
-      continue;
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (code !== "EEXIST") {
+        throw new StoreBusyError(`cannot acquire mutation lock at ${dir}`, error);
+      }
+    }
+
+    // eslint-disable-next-line no-await-in-loop
+    const existing = await readLockState(dir).catch(() => ({ kind: "pending" }) as const);
+    if (existing.kind === "absent") continue;
+    if (
+      existing.kind === "empty-stale" ||
+      existing.kind === "legacy-file" ||
+      (existing.kind === "owned" && !isProcessAlive(existing.record.pid))
+    ) {
+      // eslint-disable-next-line no-await-in-loop
+      if (await tryReclaimStale(dir, existing)) continue;
     }
     if (Date.now() >= deadline) {
-      throw new StoreBusyError(
-        `mutation lock is held by pid ${attempt.held.pid} (started ${attempt.held.startedAt})`,
-      );
+      const detail =
+        existing.kind === "owned"
+          ? `pid ${existing.record.pid} (started ${existing.record.startedAt})`
+          : "another writer";
+      throw new StoreBusyError(`mutation lock is held by ${detail}`);
     }
-    // eslint-disable-next-line no-await-in-loop -- polling is inherently sequential
-    await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
+    // eslint-disable-next-line no-await-in-loop
+    await Bun.sleep(pollIntervalMs);
   }
 }
