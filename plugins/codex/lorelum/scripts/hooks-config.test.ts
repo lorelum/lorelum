@@ -1,6 +1,6 @@
 /* eslint-disable no-await-in-loop -- Exercise and assert each Hook process before starting the next. */
 import { expect, test } from "bun:test";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, open, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -74,22 +74,28 @@ test.skipIf(process.platform === "win32")(
     };
     const directory = await mkdtemp(join(tmpdir(), "lorelum-old-cli-"));
     const lore = join(directory, "lore");
+    const inputPath = join(directory, "hook-input.json");
     await writeFile(lore, "#!/bin/sh\nexit 2\n", "utf8");
     await chmod(lore, 0o755);
     try {
       for (const event of ["PreToolUse", "SubagentStart"]) {
         const command = configuration.hooks[event]?.[0]?.hooks[0]?.command;
         if (!command) throw new Error(`Missing ${event} command.`);
-        const child = Bun.spawn(["sh", "-c", command], {
-          env: { ...process.env, PATH: `${directory}:${process.env.PATH ?? ""}` },
-          stdin: "pipe",
-          stdout: "pipe",
-          stderr: "pipe",
-        });
-        child.stdin.write(JSON.stringify({ hook_event_name: event, tool_name: "Bash" }));
-        child.stdin.end();
-        expect(await child.exited).toBe(0);
-        expect(await new Response(child.stdout).text()).toBe("{}\n");
+        await writeFile(inputPath, JSON.stringify({ hook_event_name: event, tool_name: "Bash" }));
+        // An old CLI can exit without reading stdin. A file avoids racing a pipe write.
+        const input = await open(inputPath, "r");
+        try {
+          const child = Bun.spawn(["sh", "-c", command], {
+            env: { ...process.env, PATH: `${directory}:${process.env.PATH ?? ""}` },
+            stdin: input.fd,
+            stdout: "pipe",
+            stderr: "pipe",
+          });
+          expect(await child.exited).toBe(0);
+          expect(await new Response(child.stdout).text()).toBe("{}\n");
+        } finally {
+          await input.close();
+        }
       }
     } finally {
       await rm(directory, { recursive: true, force: true });

@@ -8,6 +8,7 @@ import type { ModelPreparation, ModelProgress, ModelStatus } from "./dto";
 import {
   EmbeddingError,
   embeddingFailure,
+  isEmbeddingInputError,
   type EmbeddingErrorCode,
   type ResourceFailure,
 } from "./errors";
@@ -288,7 +289,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
         if (
           !signal.aborted &&
           error instanceof EmbeddingError &&
-          error.code === "embedding.input-invalid"
+          isEmbeddingInputError(error.code)
         ) {
           throw error;
         }

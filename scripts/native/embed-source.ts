@@ -4,6 +4,10 @@ import { join, relative } from "node:path";
 
 export const EMPTY_SHA256 = createHash("sha256").update("").digest("hex");
 
+export function nativeBuildWorktreeDirectory(repositoryRoot: string): string {
+  return join(repositoryRoot, ".cache", "native-build");
+}
+
 function collectFiles(root: string, current: string, out: string[]): void {
   const entries = readdirSync(current, { withFileTypes: true }).sort((a, b) =>
     a.name.localeCompare(b.name),

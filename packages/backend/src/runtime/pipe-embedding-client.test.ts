@@ -84,28 +84,75 @@ test("pipe client rejects non-unit vectors and protocol errors", async () => {
   client.dispose();
 });
 
-test("pipe client maps context-exceeded OP_ERROR to embedding.input-invalid and honors abort before write", async () => {
+test("pipe client maps a bounded context error without echoing the native payload", async () => {
   const toChild = new PassThrough();
   const fromChild = new PassThrough();
   const client = createPipeEmbeddingClient(toChild, fromChild, 384);
 
   toChild.once("data", (raw: Buffer) => {
     const reqId = raw.readUInt32LE(8);
-    const errPayload = Buffer.alloc(12);
+    const body = "4097 4096";
+    const errPayload = Buffer.alloc(12 + body.length);
     errPayload.writeUInt32LE(reqId, 0);
-    errPayload.writeUInt32LE(5, 4); // LORE_EMBED_ERR_CONTEXT_EXCEEDED
-    errPayload.writeUInt32LE(0, 8);
+    errPayload.writeUInt32LE(6, 4); // LORE_EMBED_ERR_CONTEXT
+    errPayload.writeUInt32LE(body.length, 8);
+    errPayload.write(body, 12);
     fromChild.write(frame(4, errPayload));
   });
 
   await expect(
     client.encodeBatch("document", ["too long"], new AbortController().signal),
-  ).rejects.toMatchObject({ code: "embedding.input-invalid" });
+  ).rejects.toMatchObject({
+    code: "embedding.input-too-long",
+    message: "The embedding input has 4097 tokens; the runtime limit is 4096 tokens.",
+  });
+  client.dispose();
+});
 
+test.each([
+  { body: "4097 4096\n", lengthDelta: 0 },
+  { body: "04097 4096", lengthDelta: 0 },
+  { body: "4096 4096", lengthDelta: 0 },
+  { body: "4097 4096", lengthDelta: -1 },
+  { body: "private data", lengthDelta: 0 },
+])(
+  "treats malformed native context details as a runtime failure: %j",
+  async ({ body, lengthDelta }) => {
+    const toChild = new PassThrough();
+    const fromChild = new PassThrough();
+    const client = createPipeEmbeddingClient(toChild, fromChild, 384);
+    toChild.once("data", (raw: Buffer) => {
+      const errPayload = Buffer.alloc(12 + body.length);
+      errPayload.writeUInt32LE(raw.readUInt32LE(8), 0);
+      errPayload.writeUInt32LE(6, 4);
+      errPayload.writeUInt32LE(body.length + lengthDelta, 8);
+      errPayload.write(body, 12);
+      fromChild.write(frame(4, errPayload));
+    });
+
+    await expect(
+      client.encode("private input", new AbortController().signal),
+    ).rejects.toMatchObject({
+      code: "embedding.failed",
+      message: "The embedding runtime failed; explicitly load it again after cleanup.",
+    });
+    client.dispose();
+  },
+);
+
+test("aborted encoding fails before writing a pipe request", async () => {
+  const toChild = new PassThrough();
+  const fromChild = new PassThrough();
+  const client = createPipeEmbeddingClient(toChild, fromChild, 384);
+  let wrote = false;
+  toChild.on("data", () => {
+    wrote = true;
+  });
   const aborted = new AbortController();
   aborted.abort();
   await expect(client.encodeBatch("query", ["hello"], aborted.signal)).rejects.toMatchObject({
     code: "embedding.deadline-exceeded",
   });
+  expect(wrote).toBe(false);
   client.dispose();
 });

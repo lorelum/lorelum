@@ -15,7 +15,7 @@ import {
   requestTraceId,
 } from "../../plugins/local-auth";
 import { noopEmitter, withDiagnosticLevel, type LogEmitter, type TraceId } from "@lorelum/log";
-import { EmbeddingError } from "../embedding/errors";
+import { EmbeddingError, isEmbeddingInputError } from "../embedding/errors";
 import {
   StoreBusyError,
   StoreRecoveryRequiredError,
@@ -275,7 +275,7 @@ function indexFailure(error: unknown) {
   if (error instanceof BackendRemoteError && error.code === "usage.invalid")
     return status(400, domainError(error.code, "The command invocation is invalid."));
   if (error instanceof EmbeddingError) {
-    return status(503, {
+    return status(isEmbeddingInputError(error.code) ? 400 : 503, {
       error: {
         code: error.code,
         message: error.message,
