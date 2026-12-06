@@ -16,6 +16,8 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <shellapi.h>
+#elif defined(__GLIBC__)
+#include <malloc.h>
 #endif
 
 #ifndef LORE_EMBED_VERSION
@@ -141,6 +143,10 @@ int run_stdio_server(
                     lore_embed_close(eng);
                     eng = nullptr;
                     std::vector<float>().swap(vec_buf);
+#if defined(__GLIBC__)
+                    // Release fragmented glibc heap arenas (e.g. tokenizer buffers) back to the OS.
+                    malloc_trim(0);
+#endif
                     continue;
                 }
             } else {
