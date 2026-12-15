@@ -72,7 +72,7 @@ export async function openStoreConnection(
     const beforeVersion = readSqliteUserVersion(connection.client);
     migrateDatabase(connection);
     const afterVersion = readSqliteUserVersion(connection.client);
-    if (beforeVersion < afterVersion && afterVersion >= 2) {
+    if (beforeVersion < 2 && afterVersion >= 2) {
       await backfillActivePackMetadataFromManifest(rootPath, connection);
     }
     return connection;

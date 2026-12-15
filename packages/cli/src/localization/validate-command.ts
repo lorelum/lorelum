@@ -1,8 +1,10 @@
 import { lstat } from "node:fs/promises";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 
+import { ConfigError, loadValidateSettings, type ConfigReader } from "@lorelum/config";
 import {
   decodePackDirectory,
+  defaultPackDirectoryLimits,
   InvalidProjectRootError,
   InvalidResourcePathError,
   InvalidSourcePathError,
@@ -10,7 +12,11 @@ import {
   resolveProjectContext,
   SnapshotFormatError,
 } from "@lorelum/engine";
-import { analyzeLocalizationState, type ValidationIssue } from "@lorelum/format";
+import {
+  analyzeLocalizationState,
+  isBroadTriggerPath,
+  type ValidationIssue,
+} from "@lorelum/format";
 import type { CommandDefinition, CommandResult } from "../registry.js";
 import type { JsonSchema, JsonValue } from "../output/protocol.js";
 import { frameworkErrorCodes, cliErrorCodes, CliError } from "../runtime/errors.js";
@@ -98,6 +104,7 @@ const validateErrors = Object.freeze([
   ...frameworkErrorCodes,
   cliErrorCodes.localizationInvalid,
   cliErrorCodes.packInvalid,
+  "validate.config-invalid",
 ]);
 
 function flattenValidationReport(report: {
@@ -116,10 +123,44 @@ function diagnosticSnapshotPath(packRoot: string, snapshotPath: string): string 
   return path.split(sep).join("/");
 }
 
-async function validatePack(packRoot: string): Promise<CommandResult<JsonValue>> {
+async function resolveUserWarnBroadTriggerPaths(readConfig?: ConfigReader): Promise<boolean> {
+  try {
+    const settings = await loadValidateSettings({}, readConfig);
+    return settings.warnBroadTriggerPaths;
+  } catch (error) {
+    if (error instanceof ConfigError) {
+      throw new CliError("validate.config-invalid", error.message, undefined, { cause: error });
+    }
+    throw error;
+  }
+}
+
+async function resolveEnclosingProjectWarnBroadTriggerPaths(
+  packRoot: string,
+): Promise<boolean | undefined> {
+  const snapshot = await resolveProjectContext({
+    startDirectory: dirname(packRoot),
+    storageRoot: { rootPath: join(packRoot, ".validate-store") },
+    store: {
+      async readEffectivePracticeSnapshot() {
+        return { practices: [] };
+      },
+    },
+  }).catch(() => undefined);
+  return snapshot?.effectiveConfig.validate?.warnBroadTriggerPaths;
+}
+
+async function validatePack(
+  packRoot: string,
+  userWarnBroadTriggerPaths: boolean,
+): Promise<CommandResult<JsonValue>> {
+  const projectWarnBroad = await resolveEnclosingProjectWarnBroadTriggerPaths(packRoot);
+  const warnBroadTriggerPaths = projectWarnBroad ?? userWarnBroadTriggerPaths;
   let decoded;
   try {
-    decoded = await decodePackDirectory(packRoot);
+    decoded = await decodePackDirectory(packRoot, defaultPackDirectoryLimits, {
+      warnBroadTriggerPaths,
+    });
   } catch (error) {
     if (error instanceof PackValidationError)
       return {
@@ -254,7 +295,10 @@ function projectDiagnostics(
   });
 }
 
-async function validateProject(projectRoot: string): Promise<CommandResult<JsonValue>> {
+async function validateProject(
+  projectRoot: string,
+  userWarnBroadTriggerPaths: boolean,
+): Promise<CommandResult<JsonValue>> {
   try {
     const snapshot = await resolveProjectContext({
       projectRoot,
@@ -267,15 +311,48 @@ async function validateProject(projectRoot: string): Promise<CommandResult<JsonV
     });
     if (snapshot === undefined) throw new InvalidProjectRootError();
     const diagnostics = projectDiagnostics(snapshot);
+    const warnBroadTriggerPaths =
+      snapshot.effectiveConfig.validate?.warnBroadTriggerPaths ?? userWarnBroadTriggerPaths;
+    if (warnBroadTriggerPaths) {
+      for (const effective of snapshot.practices) {
+        const paths = effective.practice.triggers?.paths;
+        if (paths === undefined) continue;
+        const activeSource = snapshot.sources.find(
+          (source) =>
+            source.status === "active" &&
+            source.scope === "project" &&
+            source.practiceId === effective.practiceId,
+        );
+        if (activeSource === undefined) continue;
+        paths.forEach((pattern, index) => {
+          if (isBroadTriggerPath(pattern)) {
+            diagnostics.push({
+              level: "warning",
+              code: "broad-trigger-path",
+              path: `layers/${activeSource.layerDepth ?? 0}/.lorelum/packs/${activeSource.packName}/${activeSource.sourcePath ?? effective.practiceId}#triggers.paths[${index}]`,
+              message: `trigger path "${pattern}" is overly broad; prefer a narrowing directory/filename or rely on applies_when (disable via validate.warnBroadTriggerPaths: false)`,
+            });
+          }
+        });
+      }
+    }
+    const hasError = diagnostics.some(
+      (entry) =>
+        typeof entry === "object" &&
+        entry !== null &&
+        !Array.isArray(entry) &&
+        "level" in entry &&
+        entry.level === "error",
+    );
     return {
       data: {
         project: {
-          valid: diagnostics.length === 0,
+          valid: !hasError,
           state: snapshot.state,
           diagnostics,
         },
       },
-      exitCode: diagnostics.length === 0 ? 0 : 1,
+      exitCode: hasError ? 1 : 0,
     };
   } catch (error) {
     if (!(error instanceof InvalidProjectRootError)) throw error;
@@ -308,10 +385,13 @@ export function createValidateCommand(): CommandDefinition {
     resultSchema: validateResultSchema,
     errorCodes: validateErrors,
     exitCodes: [0, 1, 2],
-    async handler({ positionals }) {
+    async handler({ positionals, readConfig }) {
       try {
         const root = positionals[0]!;
-        return (await isProjectRoot(root)) ? await validateProject(root) : await validatePack(root);
+        const userWarnBroad = await resolveUserWarnBroadTriggerPaths(readConfig);
+        return (await isProjectRoot(root))
+          ? await validateProject(root, userWarnBroad)
+          : await validatePack(root, userWarnBroad);
       } catch (error) {
         visibleLocalizationError(error);
       }

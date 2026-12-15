@@ -1,10 +1,11 @@
-import type { DecisionNode, Pack, Practice } from "@lorelum/format";
+import type { DecisionNode, NormalizedPracticeTriggers, Pack, Practice } from "@lorelum/format";
 
 /** Deeply frozen snapshot retained after canonicalization. */
 export type PracticeSnapshot = Readonly<
-  Omit<Practice, "tech_stack" | "anti_patterns"> & {
+  Omit<Practice, "tech_stack" | "anti_patterns" | "triggers"> & {
     tech_stack: readonly string[];
     anti_patterns?: readonly Readonly<NonNullable<Practice["anti_patterns"]>[number]>[];
+    triggers?: NormalizedPracticeTriggers;
   }
 >;
 

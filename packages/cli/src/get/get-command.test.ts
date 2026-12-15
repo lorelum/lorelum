@@ -410,3 +410,37 @@ test("publishes get arguments, schema, error allowlist, and exit codes through d
     resultSchema: definition.resultSchema,
   });
 });
+
+test("exposes optional practice.triggers in get --json when declared and omits it when absent", async () => {
+  const triggeredPractice = {
+    ...practice,
+    triggers: {
+      delivery: "inject" as const,
+      events: ["before_commit"] as const,
+      paths: ["migrations/**"] as const,
+    },
+  };
+  const triggeredEffective = {
+    ...effective,
+    practice: triggeredPractice,
+  };
+  const withTriggers = await invoke(["get", practice.id, "--json"], {
+    async getEffectivePracticeWithPackRoots() {
+      return { ...located, effectivePractice: triggeredEffective };
+    },
+  });
+  expect(withTriggers.exitCode).toBe(0);
+  expect(withTriggers.response.data.practice.triggers).toEqual({
+    delivery: "inject",
+    events: ["before_commit"],
+    paths: ["migrations/**"],
+  });
+
+  const legacy = await invoke(["get", practice.id, "--json"], {
+    async getEffectivePracticeWithPackRoots() {
+      return located;
+    },
+  });
+  expect(legacy.exitCode).toBe(0);
+  expect(legacy.response.data.practice).not.toHaveProperty("triggers");
+});

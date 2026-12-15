@@ -37,11 +37,16 @@ export interface ProjectPackConfig {
   readonly priority?: number;
 }
 
+export interface ProjectValidateConfig {
+  readonly warnBroadTriggerPaths?: boolean;
+}
+
 /** A layer only declares the fields it changes; inheritance is resolved by Engine. */
 export interface ProjectConfig {
   readonly inherit?: boolean;
   readonly base?: "user" | "none";
   readonly packs?: Readonly<Record<string, ProjectPackConfig>>;
+  readonly validate?: ProjectValidateConfig;
 }
 
 export interface ProjectPaths {
@@ -71,7 +76,9 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 export function parseProjectConfig(value: unknown): ProjectConfig {
   if (!isPlainObject(value)) throw new ProjectConfigError();
   for (const key of Object.keys(value)) {
-    if (key !== "inherit" && key !== "base" && key !== "packs") throw new ProjectConfigError();
+    if (key !== "inherit" && key !== "base" && key !== "packs" && key !== "validate") {
+      throw new ProjectConfigError();
+    }
   }
 
   const inherit = value.inherit;
@@ -110,10 +117,27 @@ export function parseProjectConfig(value: unknown): ProjectConfig {
     }
   }
 
+  const rawValidate = value.validate;
+  if (rawValidate !== undefined && !isPlainObject(rawValidate)) throw new ProjectConfigError();
+  let validate: ProjectValidateConfig | undefined;
+  if (rawValidate !== undefined) {
+    for (const key of Object.keys(rawValidate)) {
+      if (key !== "warnBroadTriggerPaths") throw new ProjectConfigError();
+    }
+    const rawWarnBroad = rawValidate.warnBroadTriggerPaths;
+    if (rawWarnBroad !== undefined && typeof rawWarnBroad !== "boolean") {
+      throw new ProjectConfigError();
+    }
+    validate = Object.freeze({
+      ...(rawWarnBroad === undefined ? {} : { warnBroadTriggerPaths: rawWarnBroad }),
+    });
+  }
+
   return Object.freeze({
     ...(inherit === undefined ? {} : { inherit }),
     ...(base === undefined ? {} : { base }),
     ...(rawPacks === undefined ? {} : { packs: Object.freeze(packs) }),
+    ...(validate === undefined ? {} : { validate }),
   });
 }
 

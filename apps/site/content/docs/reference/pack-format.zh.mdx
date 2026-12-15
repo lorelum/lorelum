@@ -49,6 +49,26 @@ resource target 必须以 `references/`、`assets/` 或 `scripts/` 开头，并�
 
 即时判断仍要写在 Practice 本身：触发条件、动作、直接原因、重要例外和停止点，必须在只召回这一条 Practice 时也能理解。link 的作用是说明什么时候需要更多细节或可复用产物，不能把唯一的安全条件藏在资源里。
 
+## 可选确定性触发声明
+
+大多数 Practice 只需通过 `applies_when` 按需检索。如果某条 Practice 对应明确的操作节点或仓库路径，可以在 frontmatter 中加上可选的 `triggers`：
+
+```yaml
+triggers:
+  delivery: inject   # 可选：hint（默认）或 inject
+  events:
+    - before_commit
+    - before_push
+  paths:
+    - "migrations/**"
+    - "src/auth/**"
+```
+
+- **`events`**：支持 `before_delivery`、`before_commit`、`before_push`（多用于通用 Pack）。
+- **`paths`**：相对 POSIX glob 路径（主要用于仓库内的 `.lorelum/` 项目级 Pack）。项目层里写的路径相对该 `.lorelum/` 所在目录匹配；全局 Store 中的 Pack 相对当前工作区根目录匹配。
+- **`delivery`**：可选的作者送达偏好——`hint`（省略时的默认语义，仅提醒 Agent 这条 Practice 可能相关，由其自行决定是否通过 `lore get` 读取）或 `inject`（倾向直接注入正文）。Pack 不能声明阻断/拦截，实际是否启用与如何送达始终以用户配置为准。
+- **校验规则**：`paths` 不能使用绝对路径、Windows 盘符、反斜杠或 `..`。过宽通配（如 `**`、`**/*.ts` 或 `!` 取反模式）默认输出非阻断警告，如需关闭请配置 [`validate.warnBroadTriggerPaths`](../configuration#pack-校验提醒)。
+
 ## 发布前校验
 
 ```sh

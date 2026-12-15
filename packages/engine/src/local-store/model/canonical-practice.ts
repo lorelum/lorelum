@@ -1,4 +1,8 @@
-import type { Practice } from "@lorelum/format";
+import {
+  normalizePracticeTriggers,
+  type NormalizedPracticeTriggers,
+  type Practice,
+} from "@lorelum/format";
 
 import type { CanonicalPractice, PracticeSnapshot } from "./types";
 
@@ -17,13 +21,16 @@ type ReadonlyPractice = {
   readonly anti_patterns?:
     | readonly Readonly<NonNullable<Practice["anti_patterns"]>[number]>[]
     | undefined;
+  readonly triggers?: Practice["triggers"] | NormalizedPracticeTriggers | undefined;
 };
 
 /**
  * Build the canonical JSON and SHA-256 digest for one Practice in a single pass.
  * Key order is fixed; author-provided array order is preserved.
+ * Optional `triggers` is included only when non-empty so legacy Practices keep byte-identical digests.
  */
 export function canonicalizePractice(practice: ReadonlyPractice): CanonicalPractice {
+  const normalizedTriggers = normalizePracticeTriggers(practice.triggers);
   const canonicalObject = {
     id: normalizeLineEndings(practice.id),
     title: normalizeLineEndings(practice.title),
@@ -38,6 +45,7 @@ export function canonicalizePractice(practice: ReadonlyPractice): CanonicalPract
       description: normalizeLineEndings(antiPattern.description),
       severity: antiPattern.severity ?? "warn",
     })),
+    ...(normalizedTriggers === undefined ? {} : { triggers: normalizedTriggers }),
   };
   const canonicalContent = JSON.stringify(canonicalObject);
   const contentDigest = new Bun.CryptoHasher("sha256").update(canonicalContent).digest("hex");

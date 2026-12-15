@@ -19,6 +19,7 @@ Lorelum works out of the box with no config file. User-level settings live in `~
 | Use a local model file or HTTPS mirror | `embedding.*` | Auto-download | Restart Backend |
 | Adjust Backend timeouts | `backend.*` or `LORELUM_BACKEND_*_MS` | `10000` / `5000` / `5000` | Restart Backend |
 | Set persistent log level | `logging.level` | `info` (effective) | Next call / restart Backend |
+| Silence broad trigger-path validation warnings | `validate.warnBroadTriggerPaths` | `true` | Next `lore validate` |
 
 ---
 
@@ -152,3 +153,12 @@ logging:
 ```
 
 If `logging` is invalid or unreadable, Lorelum falls back to persistent `info` (or `debug` when `--debug` is passed for one command) and prints a non-blocking notice to stderr without breaking normal text or `--json` output.
+
+## Pack validation warnings
+
+When validating a Pack or project `.lorelum/` layer whose Practices declare `triggers.paths`, `lore validate` emits a non-blocking warning (`broad-trigger-path`) for overly broad catch-all globs such as `**` or `**/*.ts`. If you intentionally use wide path patterns, disable this warning in `~/.lorelum/config.yaml` or in a project's `.lorelum/config.yaml`:
+
+```yaml
+validate:
+  warnBroadTriggerPaths: false
+```
