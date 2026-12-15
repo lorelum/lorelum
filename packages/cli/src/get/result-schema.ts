@@ -1,4 +1,4 @@
-import { SEVERITIES, TRIGGER_EVENTS } from "@lorelum/format/primitives";
+import { SEVERITIES, TRIGGER_DELIVERY_MODES, TRIGGER_EVENTS } from "@lorelum/format/primitives";
 
 import type { JsonSchema } from "../output/protocol.js";
 
@@ -8,6 +8,7 @@ const triggersSchema: JsonSchema = {
   type: "object",
   additionalProperties: false,
   properties: {
+    delivery: { enum: [...TRIGGER_DELIVERY_MODES] },
     events: { type: "array", items: { enum: [...TRIGGER_EVENTS] } },
     paths: { type: "array", items: stringSchema },
   },

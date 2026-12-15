@@ -33,6 +33,10 @@ export const TRIGGER_EVENTS = ["before_delivery", "before_commit", "before_push"
 export const TriggerEventEnum = z.enum(TRIGGER_EVENTS);
 export type TriggerEvent = z.infer<typeof TriggerEventEnum>;
 
+export const TRIGGER_DELIVERY_MODES = ["hint", "inject"] as const;
+export const TriggerDeliveryModeEnum = z.enum(TRIGGER_DELIVERY_MODES);
+export type TriggerDeliveryMode = z.infer<typeof TriggerDeliveryModeEnum>;
+
 export const MAX_TRIGGER_PATH_LENGTH = 256;
 export const MAX_TRIGGER_PATHS_PER_PRACTICE = 20;
 
@@ -40,6 +44,7 @@ export const PracticeTriggersSchema = z
   .object({
     events: z.array(TriggerEventEnum).optional(),
     paths: z.array(TriggerPathGlobSchema).max(MAX_TRIGGER_PATHS_PER_PRACTICE).optional(),
+    delivery: TriggerDeliveryModeEnum.optional(),
   })
   .strict();
 
@@ -47,10 +52,11 @@ export type PracticeTriggers = z.infer<typeof PracticeTriggersSchema>;
 ```
 
 - **路径安全校验（`TriggerPathGlobSchema`，Hard Error）**：仅允许非空字符串、长度 `<= 256`、不含控制字符/NUL、不含反斜杠 `\`、不以 `/` 开头、不含 Windows 盘符前缀（`/^[A-Za-z]:/`）、按 `/` 分段后不含 `..` 段（允许 `.` 开头的文件名如 `.github/**` 或 `.env*`，拒绝裸 `.` 段与空段如 `a//b`）。
+- **可选送达偏好（`delivery?: "hint" | "inject"`）**：与 `TRIGGER_EVENTS` 一样将零依赖常量 `TRIGGER_DELIVERY_MODES` 放在 `packages/format/src/primitives.ts`，避免 CLI 启动路径拉入 Zod。`delivery` 只表达 Pack 作者的默认偏好（不允许 `gate`），且因 `effective_practices.triggers_json` 存储规范化 JSON，无需额外 SQLite 迁移即可随 `triggers` 持久化与查询。
 - **空值宽容与统一规范化函数 `normalizePracticeTriggers(triggers)`**（唯一所有者放在 `packages/format`）：
   - 对 `events` 与 `paths` 按作者顺序去重；
-  - 若去重后某数组为空则省略该键；若两键均为空则返回 `undefined`。
-  - 这样 `triggers: {}`、`events: []`、`paths: []` 在 schema 校验时合法通过，在 `canonicalizePractice()`、SQLite 持久化与查询侧统一收敛为 `undefined`（无触发条件），避免“空壳 triggers 污染摘要或触发索引”。
+  - 若去重后某数组为空则省略该键；若 `events` 与 `paths` 均为空（即使填写了 `delivery`）则返回 `undefined`；否则保留 `delivery`（若有）及非空的 `events`/`paths`。
+  - 这样 `triggers: {}`、`events: []`、`paths: []` 以及仅写 `delivery` 在 schema 校验时合法通过，在 `canonicalizePractice()`、SQLite 持久化与查询侧统一收敛为 `undefined`（无触发条件），避免“空壳 triggers 污染摘要或触发索引”。
 - **为什么不选在 Zod 中要求 `min(1)` 报错**：作者使用脚手架/模板或临时移除规则时，空数组/空对象报错体验差且无正确性收益；通过 `normalizePracticeTriggers` 收敛为 `undefined` 既宽容又不留脏状态。
 - **为什么暂不纳入 `before_pr`**：PR 创建高度依赖平台工具与 UI（`gh`/`glab`/网页/IDE），跨宿主确定性远弱于 `git commit`/`git push` 与回合交付；后续若需新增枚举值属于严格向后兼容演进。
 
@@ -160,7 +166,7 @@ queryDeterministicTriggers(options: QueryTriggersOptions)
 
 ### 5. `lore get --json` 契约扩展（`packages/cli`）
 
-- 在 [packages/cli/src/get/result-schema.ts](../../../packages/cli/src/get/result-schema.ts) 的 `practice.properties` 增加可选 `triggers` schema（`additionalProperties: false`，`events` 与 `paths` 均为可选数组，未声明时不出现在 `required`）。
+- 在 [packages/cli/src/get/result-schema.ts](../../../packages/cli/src/get/result-schema.ts) 的 `practice.properties` 增加可选 `triggers` schema（`additionalProperties: false`，`delivery`、`events` 与 `paths` 均为可选字段，未声明时不出现在 `required`）。
 - 这样带 `triggers` 的 Practice 执行 `lore get <id> --json` 时校验通过并输出 `triggers`，不带 `triggers` 的 Practice 输出完全不变。
 
 ### 维护演练
@@ -182,6 +188,6 @@ queryDeterministicTriggers(options: QueryTriggersOptions)
 
 ## Deferred Work
 
-- 运行时用户触发策略配置（`off`/`hint`/`inject`/`gate`、`read-only`/`all`、`allow`/`deny`、`allowProjectTriggers`）与会话级去重/预算/审计文件 `auto-triggers.jsonl`：归 **阶段 2（#341）**。
+- 运行时用户触发策略配置（`off`/`hint`/`inject`/`gate`/`auto`、按全局/Pack/触发类型/单条 Practice 分层覆盖、`allowProjectTriggers`）与会话级去重/预算降级/审计文件 `auto-triggers.jsonl`：归 **阶段 2（#341）**。
 - 首批宿主接入 `before_delivery`（含 #324 Antigravity `Stop`）与 `before_commit`/`before_push`，以及官方 Pack 首批 `triggers.events` 标注：归 **阶段 3（#342）**。
 - 各宿主文件编辑事件适配与 `paths` 实机接入：归 **阶段 4（#343）**。

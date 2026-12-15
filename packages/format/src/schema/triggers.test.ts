@@ -9,14 +9,20 @@ import {
 } from "./index";
 
 describe("PracticeTriggersSchema", () => {
-  test("accepts valid events and relative POSIX paths", () => {
+  test("accepts valid events, relative POSIX paths, and optional delivery preference", () => {
     const parsed = PracticeTriggersSchema.parse({
+      delivery: "inject",
       events: ["before_commit", "before_delivery", "before_push"],
       paths: ["migrations/**", "prisma/migrations/*.sql", ".github/workflows/*.yml"],
     });
     expect(parsed).toEqual({
+      delivery: "inject",
       events: ["before_commit", "before_delivery", "before_push"],
       paths: ["migrations/**", "prisma/migrations/*.sql", ".github/workflows/*.yml"],
+    });
+    expect(PracticeTriggersSchema.parse({ delivery: "hint", events: ["before_commit"] })).toEqual({
+      delivery: "hint",
+      events: ["before_commit"],
     });
   });
 
@@ -29,12 +35,15 @@ describe("PracticeTriggersSchema", () => {
     expect(normalizePracticeTriggers(undefined)).toBeUndefined();
     expect(normalizePracticeTriggers({})).toBeUndefined();
     expect(normalizePracticeTriggers({ events: [], paths: [] })).toBeUndefined();
+    expect(normalizePracticeTriggers({ delivery: "inject" })).toBeUndefined();
     expect(
       normalizePracticeTriggers({
+        delivery: "hint",
         events: ["before_commit", "before_commit", "before_push"],
         paths: [],
       }),
     ).toEqual({
+      delivery: "hint",
       events: ["before_commit", "before_push"],
     });
     expect(
@@ -46,9 +55,12 @@ describe("PracticeTriggersSchema", () => {
     });
   });
 
-  test("rejects unknown trigger fields and unknown events", () => {
+  test("rejects unknown trigger fields, unknown events, and unsupported delivery modes", () => {
     expect(PracticeTriggersSchema.safeParse({ events: ["before_merge"] }).success).toBe(false);
     expect(PracticeTriggersSchema.safeParse({ mode: "gate" }).success).toBe(false);
+    expect(
+      PracticeTriggersSchema.safeParse({ delivery: "gate", events: ["before_commit"] }).success,
+    ).toBe(false);
   });
 
   test("rejects unsafe or non-relative trigger paths", () => {

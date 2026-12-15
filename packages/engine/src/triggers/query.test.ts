@@ -101,7 +101,8 @@ describe("LocalStore triggers persistence and offline queryDeterministicTriggers
         filename: "commit.md",
         id: "global.review.commit-check",
         title: "Commit check",
-        triggersYaml: "triggers:\n  events:\n    - before_commit\n    - before_push",
+        triggersYaml:
+          "triggers:\n  delivery: inject\n  events:\n    - before_commit\n    - before_push",
       },
       {
         filename: "docker.md",
@@ -146,6 +147,10 @@ describe("LocalStore triggers persistence and offline queryDeterministicTriggers
       packName: "global-pack",
       origin: "store",
       matchedEvent: "before_commit",
+      triggers: {
+        delivery: "inject",
+        events: ["before_commit", "before_push"],
+      },
     });
 
     const dockerMatches = await queryDeterministicTriggers({
@@ -330,7 +335,7 @@ describe("LocalStore triggers persistence and offline queryDeterministicTriggers
         filename: "rule.md",
         id: "tr.review.commit",
         title: "Commit rule",
-        triggersYaml: "triggers:\n  events:\n    - before_commit",
+        triggersYaml: "triggers:\n  delivery: hint\n  events:\n    - before_commit",
       },
     ]);
 
@@ -338,11 +343,11 @@ describe("LocalStore triggers persistence and offline queryDeterministicTriggers
     const first = await decodePackDirectory(packSource);
     await store.install(storeRoot, first.candidate, first.diagnostics);
 
-    // Reindex must preserve triggers from the sealed Pack snapshot artifact.
+    // Reindex must preserve triggers (including delivery preference) from the sealed Pack snapshot artifact.
     await store.reindex(storeRoot);
     const afterReindex = await store.readTriggeredPractices(storeRoot);
     expect(afterReindex).toHaveLength(1);
-    expect(afterReindex[0]?.triggers).toEqual({ events: ["before_commit"] });
+    expect(afterReindex[0]?.triggers).toEqual({ delivery: "hint", events: ["before_commit"] });
 
     // Changing only triggers changes the sealed artifact digest (not treated as idempotent reinstall).
     await writePackDirectory(packSource, "tr-pack", [
@@ -350,7 +355,7 @@ describe("LocalStore triggers persistence and offline queryDeterministicTriggers
         filename: "rule.md",
         id: "tr.review.commit",
         title: "Commit rule",
-        triggersYaml: "triggers:\n  events:\n    - before_push",
+        triggersYaml: "triggers:\n  delivery: inject\n  events:\n    - before_push",
       },
     ]);
     const second = await decodePackDirectory(packSource);
@@ -359,7 +364,7 @@ describe("LocalStore triggers persistence and offline queryDeterministicTriggers
     );
     await store.upgrade(storeRoot, second.candidate, second.diagnostics);
     const afterUpgrade = await store.readTriggeredPractices(storeRoot);
-    expect(afterUpgrade[0]?.triggers).toEqual({ events: ["before_push"] });
+    expect(afterUpgrade[0]?.triggers).toEqual({ delivery: "inject", events: ["before_push"] });
   });
 
   test("honors disabled Store Packs, avoids Store body reads, isolates nested relative paths, and blocks missing-dir symlink escapes", async () => {

@@ -55,6 +55,7 @@ Most Practices rely on `applies_when` for on-demand retrieval. When a Practice a
 
 ```yaml
 triggers:
+  delivery: inject   # optional: hint (default) or inject
   events:
     - before_commit
     - before_push
@@ -65,7 +66,7 @@ triggers:
 
 - **`events`**: `before_delivery`, `before_commit`, or `before_push` (primarily for shared Packs).
 - **`paths`**: relative POSIX globs (primarily for project-local `.lorelum/` Packs). Patterns in a `.lorelum/` layer resolve relative to the directory containing that `.lorelum/` folder; patterns in an installed Store Pack resolve relative to the active workspace root.
-- **User-controlled**: `triggers` marks when a Practice is relevant; whether and how it activates is controlled by user configuration, not by the Pack.
+- **`delivery`**: optional author preference — `hint` (default when omitted; reminds the Agent that this Practice may apply so it can decide whether to read it via `lore get`) or `inject` (prefers delivering the Practice content directly). Packs cannot declare blocking gates, and user configuration always takes precedence.
 - **Validation**: `paths` cannot use absolute paths, Windows drive prefixes, backslashes, or `..`. Broad catch-all patterns (such as `**`, `**/*.ts`, or `!` negations) emit a warning unless disabled via [`validate.warnBroadTriggerPaths`](../configuration#pack-validation-warnings).
 
 ## Validate before release

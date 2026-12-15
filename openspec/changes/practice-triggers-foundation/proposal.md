@@ -7,10 +7,11 @@
 ## What Changes
 
 - **Practice 协议扩展（`packages/format`）**：
-  - 在 `PracticeSchema` 新增完全可选的 `triggers` 对象，包含两个正交可选数组：
+  - 在 `PracticeSchema` 新增完全可选的 `triggers` 对象，包含三个可选字段：
     - `events`：跨宿主高确定性动作节点枚举，阶段 1 收敛为 `before_delivery`、`before_commit`、`before_push`；
-    - `paths`：面向仓库相对路径的 POSIX glob 数组（主要服务项目级 `.lorelum/` 私有 Pack，也可用于通用标准文件名）。
-  - 宽容处理空值：`triggers: {}`、`events: []`、`paths: []` 均视为合法且等价于“无触发条件”，不报错阻断作者。
+    - `paths`：面向仓库相对路径的 POSIX glob 数组（主要服务项目级 `.lorelum/` 私有 Pack，也可用于通用标准文件名）；
+    - `delivery`：可选的默认送达偏好（`hint` | `inject`，省略时默认按 `hint` 语义理解；仅表达作者建议，不允许声明 `gate`/拦截，且始终可被用户配置覆盖）。
+  - 宽容处理空值：`triggers: {}`、`events: []`、`paths: []` 以及仅写 `delivery` 而无 `events`/`paths` 均视为合法且规范化为“无触发条件”，不报错阻断作者。
   - 校验护栏拆分：在格式阶段硬拦截不安全路径（绝对路径、Windows 盘符、`..` 越界段、反斜杠 `\`、控制字符及长度/数量上限）；对过宽通配（如 `*`、`**`、无目录约束的裸扩展名 `*.ts`/`**/*.tsx`）默认发出非阻断 `warning`，并支持通过配置关闭该提醒。
   - `lore format` 沿用现有 `sortKeys: true` 保证确定键序；与 `anti_patterns[].check`（ADR 0003 §6）保持完全正交。
 - **校验提醒配置项（`packages/config` + `packages/cli`）**：
@@ -26,7 +27,7 @@
 
 ### New Capabilities
 
-- `practice-triggers`: 定义 Practice 可选确定性触发声明 `triggers`（`events` 与 `paths`）的 schema、空值宽容、路径安全校验与可配置宽通配提醒、SQLite LocalStore 持久化，以及融合 ProjectContext 叠层的离线只读触发查询合同。
+- `practice-triggers`: 定义 Practice 可选确定性触发声明 `triggers`（`events`、`paths` 与 `delivery` 偏好）的 schema、空值宽容、路径安全校验与可配置宽通配提醒、SQLite LocalStore 持久化，以及融合 ProjectContext 叠层的离线只读触发查询合同。
 
 ### Modified Capabilities
 

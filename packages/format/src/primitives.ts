@@ -36,3 +36,8 @@ export type PackResourceRoot = (typeof PACK_RESOURCE_ROOTS)[number];
 export const TRIGGER_EVENTS = ["before_delivery", "before_commit", "before_push"] as const;
 
 export type TriggerEvent = (typeof TRIGGER_EVENTS)[number];
+
+/** Optional Pack-author delivery preference when a deterministic trigger matches (user config overrides). */
+export const TRIGGER_DELIVERY_MODES = ["hint", "inject"] as const;
+
+export type TriggerDeliveryMode = (typeof TRIGGER_DELIVERY_MODES)[number];

@@ -414,7 +414,11 @@ test("publishes get arguments, schema, error allowlist, and exit codes through d
 test("exposes optional practice.triggers in get --json when declared and omits it when absent", async () => {
   const triggeredPractice = {
     ...practice,
-    triggers: { events: ["before_commit"] as const, paths: ["migrations/**"] as const },
+    triggers: {
+      delivery: "inject" as const,
+      events: ["before_commit"] as const,
+      paths: ["migrations/**"] as const,
+    },
   };
   const triggeredEffective = {
     ...effective,
@@ -427,6 +431,7 @@ test("exposes optional practice.triggers in get --json when declared and omits i
   });
   expect(withTriggers.exitCode).toBe(0);
   expect(withTriggers.response.data.practice.triggers).toEqual({
+    delivery: "inject",
     events: ["before_commit"],
     paths: ["migrations/**"],
   });

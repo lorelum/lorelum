@@ -2,27 +2,28 @@
 
 ### Requirement: Practice frontmatter optional deterministic triggers schema
 
-Practice frontmatter SHALL 支持完全可选的 `triggers` 对象，用于声明跨宿主、宿主无关的确定性触发资格；Pack 作者 MUST NOT 通过该字段声明执行策略（例如是否拦截、是否注入正文或是否默认开启）。
+Practice frontmatter SHALL 支持完全可选的 `triggers` 对象，用于声明跨宿主、宿主无关的确定性触发资格及可选的默认送达偏好；Pack 作者 MUST NOT 通过该字段声明强制执行策略（例如拦截 `gate` 或强制启用），所有运行时是否启用及送达方式始终受用户侧配置与优先级覆盖控制。
 
-`triggers` 对象 MUST 仅允许以下两个可选字段（未知键返回格式错误）：
+`triggers` 对象 MUST 仅允许以下三个可选字段（未知键返回格式错误）：
 - `events`：字符串数组，元素 MUST 属于受支持的确定性动作节点枚举：`before_delivery`、`before_commit`、`before_push`；
-- `paths`：字符串数组，元素 MUST 为非空的相对 POSIX glob 路径，MUST NOT 包含绝对路径前导 `/`、Windows 盘符前缀（如 `C:`）、反斜杠 `\`、路径穿越段 `..` 或控制字符，且单条模式长度与单条 Practice 的模式数量 MUST 遵守格式上限（单条最多 256 字符、单条 Practice 最多 20 条）。
+- `paths`：字符串数组，元素 MUST 为非空的相对 POSIX glob 路径，MUST NOT 包含绝对路径前导 `/`、Windows 盘符前缀（如 `C:`）、反斜杠 `\`、路径穿越段 `..` 或控制字符，且单条模式长度与单条 Practice 的模式数量 MUST 遵守格式上限（单条最多 256 字符、单条 Practice 最多 20 条）；
+- `delivery`：可选字符串枚举，仅允许 `hint`（仅提示 Agent 按需读取）或 `inject`（倾向自动注入正文）；MUST NOT 允许 `gate` 或其他拦截模式。
 
-协议 SHALL 对空触发声明保持宽容：`triggers: {}`、`events: []` 或 `paths: []` MUST 通过格式校验，并在规范化与运行时查询中等价于“未声明对应触发条件”。未声明 `triggers` 的现有 Practice MUST 保持 100% 向后兼容。`triggers` 与 `anti_patterns[].check` 职责正交，MUST NOT 复用或改动 `anti_patterns[].check`。
+协议 SHALL 对空触发声明保持宽容：`triggers: {}`、`events: []`、`paths: []` 以及仅声明 `delivery` 而未提供非空 `events`/`paths` 均 MUST 通过格式校验，并在规范化与运行时查询中等价于“无有效触发条件”。未声明 `triggers` 的现有 Practice MUST 保持 100% 向后兼容。`triggers` 与 `anti_patterns[].check` 职责正交，MUST NOT 复用或改动 `anti_patterns[].check`。
 
-#### Scenario: Practice declares supported events and relative paths
+#### Scenario: Practice declares supported events, relative paths, and delivery preference
 
-- **WHEN** 一条 Practice 的 frontmatter 声明 `triggers: { events: ["before_commit", "before_delivery"], paths: ["migrations/**", "prisma/migrations/*.sql"] }`
+- **WHEN** 一条 Practice 的 frontmatter 声明 `triggers: { delivery: "inject", events: ["before_commit", "before_delivery"], paths: ["migrations/**", "prisma/migrations/*.sql"] }`
 - **THEN** 格式解析与 `lore validate` MUST 接受该声明，且 `lore format` MUST 以稳定键序输出规范化 YAML
 
 #### Scenario: Empty triggers declarations are accepted cleanly
 
-- **WHEN** 一条 Practice 声明 `triggers: {}`、`triggers: { events: [] }` 或 `triggers: { paths: [] }`
+- **WHEN** 一条 Practice 声明 `triggers: {}`、`triggers: { events: [] }`、`triggers: { paths: [] }` 或仅声明 `triggers: { delivery: "inject" }`
 - **THEN** 格式解析与 `lore validate` MUST 视为合法且不报错，规范化与触发查询 MUST 将其视为无有效触发条件
 
-#### Scenario: Unsafe path or unknown event fails format validation
+#### Scenario: Unsafe path, unknown event, or unsupported delivery fails format validation
 
-- **WHEN** 一条 Practice 声明未知事件名（如 `before_merge`）或不安全路径（如 `/etc/passwd`、`../secret/**`、`src\auth\**`、`C:/app/**`）
+- **WHEN** 一条 Practice 声明未知事件名（如 `before_merge`）、不受支持的送达模式（如 `delivery: "gate"`）或不安全路径（如 `/etc/passwd`、`../secret/**`、`src\auth\**`、`C:/app/**`）
 - **THEN** 格式校验与 `lore validate` MUST 返回明确的 `format` error 并拒绝安装该 Pack
 
 ### Requirement: Configurable broad trigger path validation warning

@@ -1,10 +1,16 @@
 import { z } from "zod";
 
-import { TRIGGER_EVENTS, type TriggerEvent } from "../primitives";
+import {
+  TRIGGER_DELIVERY_MODES,
+  TRIGGER_EVENTS,
+  type TriggerDeliveryMode,
+  type TriggerEvent,
+} from "../primitives";
 
-export { TRIGGER_EVENTS, type TriggerEvent };
+export { TRIGGER_DELIVERY_MODES, TRIGGER_EVENTS, type TriggerDeliveryMode, type TriggerEvent };
 
 export const TriggerEventEnum = z.enum(TRIGGER_EVENTS);
+export const TriggerDeliveryModeEnum = z.enum(TRIGGER_DELIVERY_MODES);
 
 export const MAX_TRIGGER_PATH_LENGTH = 256;
 export const MAX_TRIGGER_PATHS_PER_PRACTICE = 20;
@@ -59,12 +65,14 @@ export const PracticeTriggersSchema = z
         `triggers.paths may declare at most ${MAX_TRIGGER_PATHS_PER_PRACTICE} patterns`,
       )
       .optional(),
+    delivery: TriggerDeliveryModeEnum.optional(),
   })
   .strict();
 
 export type PracticeTriggers = z.infer<typeof PracticeTriggersSchema>;
 
 export interface NormalizedPracticeTriggers {
+  readonly delivery?: TriggerDeliveryMode;
   readonly events?: readonly TriggerEvent[];
   readonly paths?: readonly string[];
 }
@@ -94,6 +102,7 @@ export function normalizePracticeTriggers(
   const paths = uniquePreservingOrder(triggers.paths);
   if (events === undefined && paths === undefined) return undefined;
   return {
+    ...(triggers.delivery === undefined ? {} : { delivery: triggers.delivery }),
     ...(events === undefined ? {} : { events }),
     ...(paths === undefined ? {} : { paths }),
   };
