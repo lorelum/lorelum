@@ -11,6 +11,7 @@ export {
   type InstalledPackPracticesResult,
   type StorageRoot,
   type StoreSnapshotIdentity,
+  type StoredTriggeredPractice,
   type EffectivePracticeSnapshot,
   type EffectivePracticeChangeSnapshot,
   type EffectivePracticeSourceLocator,

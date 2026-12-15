@@ -49,6 +49,26 @@ A resource target must start with `references/`, `assets/`, or `scripts/` and re
 
 Keep the immediate judgment in the Practice itself: its trigger, action, direct reason, material exceptions, and stopping point must be understandable when retrieval returns only that Practice. The link tells a caller when more detail or a reusable artifact is helpful; it should not hide the only safety-critical condition.
 
+## Optional deterministic triggers
+
+Most Practices rely on `applies_when` for on-demand retrieval. When a Practice applies to a concrete workflow checkpoint or repository path, you can add an optional `triggers` block in its frontmatter:
+
+```yaml
+triggers:
+  delivery: inject   # optional: hint (default) or inject
+  events:
+    - before_commit
+    - before_push
+  paths:
+    - "migrations/**"
+    - "src/auth/**"
+```
+
+- **`events`**: `before_delivery`, `before_commit`, or `before_push` (primarily for shared Packs).
+- **`paths`**: relative POSIX globs (primarily for project-local `.lorelum/` Packs). Patterns in a `.lorelum/` layer resolve relative to the directory containing that `.lorelum/` folder; patterns in an installed Store Pack resolve relative to the active workspace root.
+- **`delivery`**: optional author preference — `hint` (default when omitted; reminds the Agent that this Practice may apply so it can decide whether to read it via `lore get`) or `inject` (prefers delivering the Practice content directly). Packs cannot declare blocking gates, and user configuration always takes precedence.
+- **Validation**: `paths` cannot use absolute paths, Windows drive prefixes, backslashes, or `..`. Broad catch-all patterns (such as `**`, `**/*.ts`, or `!` negations) emit a warning unless disabled via [`validate.warnBroadTriggerPaths`](../configuration#pack-validation-warnings).
+
 ## Validate before release
 
 ```sh

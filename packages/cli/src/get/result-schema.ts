@@ -1,9 +1,18 @@
-import { SEVERITIES } from "@lorelum/format/primitives";
+import { SEVERITIES, TRIGGER_DELIVERY_MODES, TRIGGER_EVENTS } from "@lorelum/format/primitives";
 
 import type { JsonSchema } from "../output/protocol.js";
 
 const stringSchema: JsonSchema = { type: "string" };
 const severitySchema: JsonSchema = { enum: [...SEVERITIES] };
+const triggersSchema: JsonSchema = {
+  type: "object",
+  additionalProperties: false,
+  properties: {
+    delivery: { enum: [...TRIGGER_DELIVERY_MODES] },
+    events: { type: "array", items: { enum: [...TRIGGER_EVENTS] } },
+    paths: { type: "array", items: stringSchema },
+  },
+};
 
 /** The canonical runtime Practice has defaults expanded by LocalStore. */
 export const getResultSchema: JsonSchema = {
@@ -46,6 +55,7 @@ export const getResultSchema: JsonSchema = {
             },
           },
         },
+        triggers: triggersSchema,
       },
     },
     contentDigest: stringSchema,

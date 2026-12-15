@@ -32,6 +32,7 @@ export const effectivePractices = sqliteTable("effective_practices", {
   techStackJson: text("tech_stack_json").notNull(),
   appliesWhen: text("applies_when").notNull(),
   severity: text("severity").notNull(),
+  triggersJson: text("triggers_json"),
   effectiveRevision: integer("effective_revision").notNull(),
 });
 

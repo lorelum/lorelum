@@ -10,8 +10,13 @@ test("Drizzle init creates the LocalStore schema and is idempotent", () => {
     migrateDatabase(database);
 
     expect(database.query("SELECT COUNT(*) AS count FROM __drizzle_migrations").get()).toEqual({
-      count: 2,
+      count: 3,
     });
+    const columns = database
+      .prepare("PRAGMA table_info(effective_practices)")
+      .all()
+      .map((row) => (row as { name: string }).name);
+    expect(columns).toContain("triggers_json");
     expect(
       database
         .prepare(

@@ -60,6 +60,7 @@ function insertEffectivePracticeRows(
       techStackJson: JSON.stringify(practice.tech_stack),
       appliesWhen: practice.applies_when,
       severity: practice.severity ?? "warn",
+      triggersJson: practice.triggers === undefined ? null : JSON.stringify(practice.triggers),
       effectiveRevision: revisionFor(effective),
     };
   });
@@ -79,7 +80,7 @@ function insertEffectivePracticeRows(
       });
     }
   }
-  // Chunk inserts safely below SQLite's 32,766 variable limit (9 cols × 500 = 4,500).
+  // Chunk inserts safely below SQLite's 32,766 variable limit (10 cols × 500 = 5,000).
   for (let start = 0; start < practiceRows.length; start += 500) {
     database
       .insert(effectivePractices)

@@ -55,4 +55,31 @@ describe("canonicalizePractice", () => {
     expect(result.practice.anti_patterns?.[0]?.severity).toBe("warn");
     expect(result.practice.anti_patterns?.[0]).not.toHaveProperty("check");
   });
+
+  test("preserves byte-identical contentDigest when triggers is absent or empty, and includes non-empty triggers", () => {
+    const legacy = canonicalizePractice(layeredDesignPractice);
+    const withEmptyObj = canonicalizePractice({ ...layeredDesignPractice, triggers: {} });
+    const withEmptyArrays = canonicalizePractice({
+      ...layeredDesignPractice,
+      triggers: { events: [], paths: [] },
+    });
+    expect(withEmptyObj.canonicalContent).toBe(legacy.canonicalContent);
+    expect(withEmptyObj.contentDigest).toBe(legacy.contentDigest);
+    expect(withEmptyArrays.canonicalContent).toBe(legacy.canonicalContent);
+    expect(withEmptyArrays.contentDigest).toBe(legacy.contentDigest);
+    expect(legacy.practice).not.toHaveProperty("triggers");
+
+    const withTriggers = canonicalizePractice({
+      ...layeredDesignPractice,
+      triggers: {
+        events: ["before_commit", "before_commit"],
+        paths: ["migrations/**"],
+      },
+    });
+    expect(withTriggers.contentDigest).not.toBe(legacy.contentDigest);
+    expect(withTriggers.practice.triggers).toEqual({
+      events: ["before_commit"],
+      paths: ["migrations/**"],
+    });
+  });
 });

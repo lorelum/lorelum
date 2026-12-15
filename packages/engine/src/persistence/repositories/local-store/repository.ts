@@ -25,9 +25,11 @@ import {
   readPackPracticeSummaries,
   readPracticeIdsForPack,
   readStoreMetadata,
+  readTriggeredPractices,
   type LocalStoreSnapshot,
   type PackPracticeRow,
   type StoreMetadataSnapshot,
+  type StoredTriggeredPractice,
 } from "../../../local-store/storage/sqlite/snapshot-reader";
 import {
   applyIncrementalDerivedState,
@@ -45,6 +47,7 @@ export interface LocalStoreRepository {
   readPackPracticeCounts(): ReadonlyMap<string, number>;
   readPackPracticeSummaries(packName: string): readonly PackPracticeRow[];
   readPracticeIdsForPack(packName: string): readonly string[];
+  readTriggeredPractices(): readonly StoredTriggeredPractice[];
   materializeEffectivePractices(metadata: StoreMetadataSnapshot): readonly EffectivePractice[];
   materializeEffectivePracticesByIds(
     metadata: StoreMetadataSnapshot,
@@ -91,6 +94,9 @@ export function createLocalStoreRepository(
     },
     readPracticeIdsForPack(packName) {
       return readPracticeIdsForPack(connection.orm, packName);
+    },
+    readTriggeredPractices() {
+      return readTriggeredPractices(connection.orm);
     },
     materializeEffectivePractices(metadata) {
       return materializeEffectivePractices(connection.orm, metadata);

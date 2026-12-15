@@ -28,14 +28,14 @@ The complete result data in the protocol envelope contains `command: "get"`, `ok
 data: {
   practice: {
     id, title, stage, tech_stack, applies_when,
-    severity, body, anti_patterns
+    severity, body, anti_patterns, triggers?
   },
   contentDigest,
   sources: [{ packName, sourcePath, packRoot }]
 }
 ```
 
-`practice` is the canonical runtime representation defined by ADR 0007. It includes the complete Markdown body, LF-normalized text, and expanded defaults: `severity: "warn"`, `body: ""`, `anti_patterns: []`, and `severity: "warn"` on anti-patterns whose authors omitted severity. Author array order is preserved. The reserved, undefined anti-pattern `check` field is excluded by canonicalization.
+`practice` is the canonical runtime representation defined by ADR 0007. It includes the complete Markdown body, LF-normalized text, and expanded defaults: `severity: "warn"`, `body: ""`, `anti_patterns: []`, and `severity: "warn"` on anti-patterns whose authors omitted severity. Optional `triggers` (`{ delivery?, events?, paths? }`) is present only when the Practice declares non-empty triggers. Author array order is preserved. The reserved, undefined anti-pattern `check` field is excluded by canonicalization.
 
 `contentDigest` is the SHA-256 digest of the canonical content, not a publisher signature. Identical content provided under the same ID by multiple active Packs returns one Practice with all sources, ordered by Pack name and source path. For a Store source, `sourcePath` is relative to its `packRoot`; a caller can derive that Store Practice's on-disk location as `packRoot/sourcePath`, so the response does not repeat it as `practicePath`.
 

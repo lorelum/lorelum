@@ -15,7 +15,7 @@ lore get <practice-id> [--store-root <path>] [--project-root <path>] [--no-proje
 lore get example.practice-id
 ```
 
-成功 data 包含 `practice`（全文及元数据）、`contentDigest` 和 `sources`（`packName`、`sourcePath`、`packRoot`）。默认 text 保留完整指导正文、当前决策需要的字段和每个来源 locator，但省略 digest、stage、默认 severity 和 anti-pattern identity ID 等元数据。`--verbose` 会以 text 输出完整现有结果 data；`--json` 无论是否同时传入 `--verbose`，都返回完整 envelope 和 data。
+成功 data 包含 `practice`（全文及元数据，声明时包含可选的 `triggers`）、`contentDigest` 和 `sources`（`packName`、`sourcePath`、`packRoot`）。默认 text 保留完整指导正文、当前决策需要的字段和每个来源 locator，但省略 digest、stage、默认 severity 和 anti-pattern identity ID 等元数据。`--verbose` 会以 text 输出完整现有结果 data；`--json` 无论是否同时传入 `--verbose`，都返回完整 envelope 和 data。
 
 对于 Store source，`sourcePath` 相对其可读取的 `packRoot` current view，因此无需重复提供 `practicePath`，并可用该 root 解析 Practice 中的 `resource:references/api-compatibility.md` 这类 link。即使 Practice 没有 `resource:` link，默认 text 也会保留每个 source 的 `packName`、`sourcePath` 和 `packRoot`，不会合并多个来源。对于 ProjectContext source，`packRoot` 是 `project-layer-0` 这类安全逻辑 provenance，不是绝对文件路径，也不能作为 resource locator。默认 text 会用 `rootKind` 明确标记它是逻辑来源；任何输出格式下都不要把它当作文件路径。
 
