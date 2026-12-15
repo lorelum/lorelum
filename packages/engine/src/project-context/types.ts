@@ -1,3 +1,4 @@
+import type { ProjectValidateConfig } from "@lorelum/config";
 import type { EffectivePractice, StorageRoot } from "../local-store";
 import type { ContentAddressedCorpus } from "../query/artifacts/cache";
 
@@ -11,6 +12,7 @@ export interface ProjectPackSettings {
 export interface EffectiveProjectConfig {
   readonly base: "user" | "none";
   readonly packs: Readonly<Record<string, ProjectPackSettings>>;
+  readonly validate?: ProjectValidateConfig;
 }
 
 export interface ProjectContextWarning {
@@ -35,6 +37,8 @@ export interface ProjectContextSnapshot extends ContentAddressedCorpus {
   readonly projectRootId: string;
   /** Retained only in memory for source reattachment; never cache or protocol output. */
   readonly projectRootPath: string;
+  /** Retained only in memory for per-layer relative path matching; never cache or protocol output. */
+  readonly layerRootPaths?: Readonly<Record<number, string>>;
   readonly layers: readonly { readonly depth: number }[];
   readonly effectiveConfig: EffectiveProjectConfig;
   readonly practices: readonly EffectivePractice[];

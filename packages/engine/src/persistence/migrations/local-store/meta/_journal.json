@@ -15,6 +15,13 @@
       "when": 1796554385450,
       "tag": "0001_sloppy_susan_delgado",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1796594961010,
+      "tag": "0002_flawless_iron_monger",
+      "breakpoints": true
     }
   ]
 }

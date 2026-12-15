@@ -5,6 +5,7 @@ import {
   PACK_RESOURCE_ROOTS,
   parseFrontmatter,
   parseYaml,
+  type ValidatePackOptions,
   type ValidationIssue,
 } from "@lorelum/format";
 
@@ -184,6 +185,7 @@ export interface DecodedSnapshot {
 export async function decodeSnapshot(
   snapshotPath: string,
   limits: PackDirectoryLimits = defaultPackDirectoryLimits,
+  validateOptions?: ValidatePackOptions,
 ): Promise<DecodedSnapshot> {
   const budget: DecodeBudget = { practiceFiles: 0, entries: 0, directories: 0, totalBytes: 0 };
   const rawPack = (
@@ -249,5 +251,5 @@ export async function decodeSnapshot(
     practices,
     decisions: await decodeDecisions(snapshotPath, limits, budget),
   };
-  return createPackCandidate(input, sourcePaths, resources);
+  return createPackCandidate(input, sourcePaths, resources, validateOptions);
 }

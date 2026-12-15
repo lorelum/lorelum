@@ -65,7 +65,13 @@ function mergeConfig(
       priority: raw.priority ?? previous.priority,
     };
   }
-  return { base: layer.base ?? current.base, packs };
+  const warnBroadTriggerPaths =
+    layer.validate?.warnBroadTriggerPaths ?? current.validate?.warnBroadTriggerPaths;
+  return {
+    base: layer.base ?? current.base,
+    packs,
+    ...(warnBroadTriggerPaths === undefined ? {} : { validate: { warnBroadTriggerPaths } }),
+  };
 }
 
 async function resolvedDirectory(path: string): Promise<string | undefined> {
@@ -320,10 +326,15 @@ export async function resolveProjectContext(
     JSON.stringify(config),
     corpusDigest,
   ]);
+  const layerRootPaths: Record<number, string> = {};
+  for (const layer of loaded.layers) {
+    layerRootPaths[layer.depth] = layer.path;
+  }
   return {
     kind: "project",
     projectRootId,
     projectRootPath: leafPath,
+    layerRootPaths: Object.freeze(layerRootPaths),
     layers: loaded.layers.map((layer) => ({ depth: layer.depth })),
     effectiveConfig: config,
     practices,

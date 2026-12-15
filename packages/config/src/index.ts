@@ -46,6 +46,7 @@ export {
   type RegistryCatalogOptions,
   type RegistryCatalogSource,
 } from "./registry-catalog";
+export { DEFAULT_VALIDATE_SETTINGS, loadValidateSettings, type ValidateSettings } from "./validate";
 export {
   initializeProjectConfig,
   loadProjectConfig,
@@ -57,4 +58,5 @@ export {
   type ProjectConfigLoadResult,
   type ProjectPackConfig,
   type ProjectPaths,
+  type ProjectValidateConfig,
 } from "./project";

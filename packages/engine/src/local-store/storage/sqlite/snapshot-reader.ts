@@ -1,4 +1,9 @@
-import { asc, countDistinct, eq, inArray } from "drizzle-orm";
+import { asc, countDistinct, eq, inArray, isNotNull } from "drizzle-orm";
+import {
+  PracticeTriggersSchema,
+  normalizePracticeTriggers,
+  type NormalizedPracticeTriggers,
+} from "@lorelum/format";
 
 import type { EffectivePractice } from "../../model";
 import {
@@ -34,6 +39,16 @@ export interface PackPracticeRow {
   readonly practiceId: string;
   readonly title: string;
   readonly appliesWhen: string;
+}
+
+export interface StoredTriggeredPractice {
+  readonly practiceId: string;
+  readonly contentDigest: string;
+  readonly title: string;
+  readonly appliesWhen: string;
+  readonly severity: string;
+  readonly triggers: NormalizedPracticeTriggers;
+  readonly packNames: readonly string[];
 }
 
 function parseOptionalJson<T>(raw: string | null): T | undefined {
@@ -242,6 +257,79 @@ export function readPracticeIdsForPack(
       .map((row) => row.practiceId);
   } catch (error) {
     throw new SqliteStateError("cannot read Pack Practice IDs", error);
+  }
+}
+
+/**
+ * Fast metadata-only read of Practices declaring deterministic triggers
+ * (`WHERE triggers_json IS NOT NULL`, skipping `canonical_content` bodies).
+ */
+export function readTriggeredPractices(
+  database: LocalStoreDatabase,
+): readonly StoredTriggeredPractice[] {
+  try {
+    const rows = database
+      .select({
+        practiceId: effectivePractices.practiceId,
+        contentDigest: effectivePractices.contentDigest,
+        title: effectivePractices.title,
+        appliesWhen: effectivePractices.appliesWhen,
+        severity: effectivePractices.severity,
+        triggersJson: effectivePractices.triggersJson,
+        packName: practiceSources.packName,
+      })
+      .from(effectivePractices)
+      .innerJoin(practiceSources, eq(practiceSources.practiceId, effectivePractices.practiceId))
+      .where(isNotNull(effectivePractices.triggersJson))
+      .orderBy(asc(effectivePractices.practiceId), asc(practiceSources.packName))
+      .all();
+
+    const results: StoredTriggeredPractice[] = [];
+    let currentId: string | undefined;
+    let currentPackNames: string[] = [];
+    let currentMeta: Omit<StoredTriggeredPractice, "packNames"> | undefined;
+
+    const flush = (): void => {
+      if (currentMeta !== undefined) {
+        results.push({ ...currentMeta, packNames: currentPackNames });
+      }
+    };
+
+    for (const row of rows) {
+      if (row.triggersJson === null) continue;
+      if (currentId !== row.practiceId) {
+        flush();
+        const parsedRaw: unknown = JSON.parse(row.triggersJson);
+        const validated = PracticeTriggersSchema.safeParse(parsedRaw);
+        if (!validated.success) {
+          throw new SqliteStateError("stored triggers_json is malformed");
+        }
+        const normalized = normalizePracticeTriggers(validated.data);
+        if (normalized === undefined) {
+          currentId = row.practiceId;
+          currentMeta = undefined;
+          currentPackNames = [];
+          continue;
+        }
+        currentId = row.practiceId;
+        currentMeta = {
+          practiceId: row.practiceId,
+          contentDigest: row.contentDigest,
+          title: row.title,
+          appliesWhen: row.appliesWhen,
+          severity: row.severity,
+          triggers: normalized,
+        };
+        currentPackNames = [row.packName];
+      } else if (currentMeta !== undefined && !currentPackNames.includes(row.packName)) {
+        currentPackNames.push(row.packName);
+      }
+    }
+    flush();
+    return results;
+  } catch (error) {
+    if (error instanceof SqliteStateError) throw error;
+    throw new SqliteStateError("cannot read triggered Practice metadata", error);
   }
 }
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { ID_REGEX, SeverityEnum } from "./common";
+import { PracticeTriggersSchema } from "./triggers";
 
 /**
  * Anti-pattern: first-class Practice entry with a stable id. `check` is
@@ -37,6 +38,9 @@ export const PracticeSchema = z.object({
   severity: SeverityEnum.optional(),
   body: z.string().optional().describe("Guidance markdown; embedding canonical text extracts it."),
   anti_patterns: z.array(AntiPatternSchema).optional(),
+  triggers: PracticeTriggersSchema.optional().describe(
+    "Optional host-independent deterministic trigger eligibility (events and/or relative paths).",
+  ),
 });
 
 export type Practice = z.infer<typeof PracticeSchema>;

@@ -1,0 +1,1 @@
+ALTER TABLE `effective_practices` ADD `triggers_json` text;

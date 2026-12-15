@@ -19,6 +19,7 @@ Lorelum 开箱即用，无需先建配置文件。需要自定义时，编辑用
 | 指定本地模型路径或下载镜像 | `embedding.*` | 自动下载 | 重启 Backend |
 | 调整 Backend 超时 | `backend.*` 或 `LORELUM_BACKEND_*_MS` | `10000` / `5000` / `5000` | 重启 Backend |
 | 设置持久日志级别 | `logging.level` | `info` | 下次调用 / 重启 Backend |
+| 关闭过宽触发路径的校验提醒 | `validate.warnBroadTriggerPaths` | `true` | 下次 `lore validate` |
 
 ---
 
@@ -152,3 +153,12 @@ logging:
 ```
 
 若 `logging` 配置无效或不可读，Lorelum 会自动回退为 `info`（单次带 `--debug` 时本次生效级别为 `debug`），并在 stderr 输出非阻塞提示，不影响普通文本或 `--json` 输出。
+
+## Pack 校验提醒
+
+当 Pack 或项目 `.lorelum/` 中的 Practice 声明了 `triggers.paths` 且包含过宽通配（如 `**` 或 `**/*.ts`）时，`lore validate` 默认输出非阻塞的 `broad-trigger-path` 警告。如果团队或个人确有通配需求，可在 `~/.lorelum/config.yaml` 或项目 `.lorelum/config.yaml` 中关闭该提醒：
+
+```yaml
+validate:
+  warnBroadTriggerPaths: false
+```

@@ -31,3 +31,8 @@ export type Severity = (typeof SEVERITIES)[number];
 export const PACK_RESOURCE_ROOTS = ["references", "assets", "scripts"] as const;
 
 export type PackResourceRoot = (typeof PACK_RESOURCE_ROOTS)[number];
+
+/** Supported host-independent deterministic trigger event checkpoints. */
+export const TRIGGER_EVENTS = ["before_delivery", "before_commit", "before_push"] as const;
+
+export type TriggerEvent = (typeof TRIGGER_EVENTS)[number];

@@ -5,6 +5,7 @@ import {
   validateResourcePath,
   validateParsedPack,
   type UnvalidatedPackInput,
+  type ValidatePackOptions,
   type ValidationIssue,
 } from "@lorelum/format";
 
@@ -45,11 +46,12 @@ export function createPackCandidate(
   input: UnvalidatedPackInput,
   sourcePathsByPracticeId: Readonly<Record<string, string>>,
   resources: readonly PackResource[] = [],
+  validateOptions?: ValidatePackOptions,
 ): { candidate: PackCandidate; diagnostics: readonly ValidationIssue[] } {
   const parsed = parsePackInput(input, "portable");
   if (!parsed.ok) throw new PackValidationError(parsed.report);
   const { pack, practices, decisions } = parsed.value;
-  const report = validateParsedPack(parsed.value);
+  const report = validateParsedPack(parsed.value, validateOptions);
   if (!report.valid) throw new PackValidationError(report);
 
   const practiceIds = new Set(practices.map((practice) => practice.id));

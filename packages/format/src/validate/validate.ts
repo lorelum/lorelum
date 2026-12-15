@@ -19,6 +19,12 @@ import {
 } from "../schema";
 import { detectCycles } from "./cycle";
 import { buildReport, issue, type ValidationIssue, type ValidationReport } from "./report";
+import { isBroadTriggerPath } from "./triggers";
+
+export interface ValidatePackOptions {
+  /** Emit non-blocking `broad-trigger-path` warnings for catch-all path globs. Defaults to `true`. */
+  readonly warnBroadTriggerPaths?: boolean;
+}
 
 /** The three sources before the zod format gate: pack.yaml metadata + scanned practices + decisions.yaml. */
 export interface UnvalidatedPackInput {
@@ -134,7 +140,10 @@ export function parsePackInput(
  * infos) over an already format-validated pack. Pure: no filesystem, no
  * network, no side effects.
  */
-export function validateParsedPack(input: PackInput): ValidationReport {
+export function validateParsedPack(
+  input: PackInput,
+  options?: ValidatePackOptions,
+): ValidationReport {
   const { pack, practices, decisions } = input;
   const issues: ValidationIssue[] = [];
 
@@ -246,6 +255,20 @@ export function validateParsedPack(input: PackInput): ValidationReport {
         ),
       );
     }
+    if (options?.warnBroadTriggerPaths !== false && p.triggers?.paths !== undefined) {
+      p.triggers.paths.forEach((pattern, pi) => {
+        if (isBroadTriggerPath(pattern)) {
+          issues.push(
+            issue(
+              "warning",
+              "broad-trigger-path",
+              `practices[${i}].triggers.paths[${pi}]`,
+              `trigger path "${pattern}" is overly broad; prefer a narrowing directory/filename or rely on applies_when (disable via validate.warnBroadTriggerPaths: false)`,
+            ),
+          );
+        }
+      });
+    }
   });
 
   // Stage 5 — infos (advisory).
@@ -283,10 +306,13 @@ export function validateParsedPack(input: PackInput): ValidationReport {
  * Validate a full pack. Returns a report bucketed by error/warning/info.
  * Pure: no filesystem, no network, no side effects.
  */
-export function validatePack(input: UnvalidatedPackInput): ValidationReport {
+export function validatePack(
+  input: UnvalidatedPackInput,
+  options?: ValidatePackOptions,
+): ValidationReport {
   const parsed = parsePackInput(input);
   if (!parsed.ok) return parsed.report;
-  return validateParsedPack(parsed.value);
+  return validateParsedPack(parsed.value, options);
 }
 
 /**

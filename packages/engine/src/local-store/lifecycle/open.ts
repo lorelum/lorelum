@@ -19,7 +19,11 @@ import {
 } from "../storage/manifest/manifest-store";
 import { usablePackUpdateSource } from "../storage/manifest/update-source";
 import { openLocalStoreRepositoryReadonly } from "../storage/sqlite/database";
-import type { PackPracticeRow, StoreMetadataSnapshot } from "../storage/sqlite/snapshot-reader";
+import type {
+  PackPracticeRow,
+  StoreMetadataSnapshot,
+  StoredTriggeredPractice,
+} from "../storage/sqlite/snapshot-reader";
 import { InvalidPracticeIdError, StoreSnapshotChangedError } from "./errors";
 import { withStoreMutation } from "./mutation";
 import type { InstalledPackVersion } from "./types";
@@ -310,6 +314,23 @@ export async function readInstalledPackPractices(
     undefined,
   );
 }
+
+/** Fast SQLite-only read of Practices declaring deterministic triggers (zero body materialization). */
+export async function readTriggeredPractices(
+  rootPath: string,
+): Promise<readonly StoredTriggeredPractice[]> {
+  return withReadonlyRepository(
+    rootPath,
+    (repository) => {
+      const metadata = repository.readStoreMetadata();
+      if (metadata === undefined) return [];
+      return repository.readTriggeredPractices();
+    },
+    [],
+  );
+}
+
+export type { StoredTriggeredPractice };
 
 export async function readInstalledPackVersions(
   rootPath: string,

@@ -6,6 +6,8 @@ Lorelum 使用共享的 `~/.lorelum/config.yaml`。每个模块只读取自己�
 
 Agent 共用的 `agent` section 由 CLI 在宿主 Hook 或 extension bridge 调用时读取，不需要重启 Backend。各消费方独立校验自己负责的字段：`shellSessionInjection` 用于支持 shell 会话身份关联的 adapter，`subagentPackCatalog` 由 omp 与 Antigravity（`agy`）集成读取，其他宿主不受后者影响。CLI 不修改现有用户文件，集成边界见 [Host Hooks 与 omp extension bridge](../cli/hook.md)，配置用法见[用户配置指南](https://lorelum.com/zh/docs/configuration)。
 
+`validate` section 由 `@lorelum/config` 的 `loadValidateSettings()` 独立读取（当前含可选布尔项 `validate.warnBroadTriggerPaths`，默认 `true`），项目级 `.lorelum/config.yaml` 支持同名字段并按 ProjectContext 父到子叠层覆盖且优先于用户级配置；仅在 `lore validate` 调用时生效，用户级配置非法时映射为 `validate.config-invalid`。
+
 Registry source catalog 是 CLI 的另一条用户级状态边界：`~/.lorelum/registries.yaml` 由
 `@lorelum/config` 的 Registry catalog store 所有，供 `lore registry` 与 Pack install/update
 选择 named/default Registry。它不是 `config.yaml` 的 section，也不是 project `.lorelum/config.yaml`

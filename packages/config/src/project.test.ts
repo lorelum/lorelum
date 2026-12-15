@@ -120,6 +120,15 @@ test("project configuration is an immutable snapshot of caller-owned pack settin
   }).toThrow(TypeError);
 });
 
+test("parses optional validate.warnBroadTriggerPaths in project configuration", () => {
+  expect(parseProjectConfig({ validate: { warnBroadTriggerPaths: false } })).toEqual({
+    validate: { warnBroadTriggerPaths: false },
+  });
+  expect(parseProjectConfig({ validate: {} })).toEqual({ validate: {} });
+  expect(() => parseProjectConfig({ validate: { warnBroadTriggerPaths: "no" } })).toThrow();
+  expect(() => parseProjectConfig({ validate: { unknownKey: true } })).toThrow();
+});
+
 test.skipIf(process.platform === "win32")(
   "rejects a FIFO at .lorelum/config.yaml without hanging",
   () =>

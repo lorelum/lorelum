@@ -7,6 +7,7 @@ import { run as runCli } from "../main.js";
 import { describeCommand, snapshotCommandDefinitions } from "../registry.js";
 import { createIsolatedProjectSandbox } from "../project-context/project-sandbox.test-helper.js";
 import { createLocalizationCommands } from "./index.js";
+import { Logger } from "../runtime/logger.js";
 
 const run = (arguments_: readonly string[], options?: Parameters<typeof runCli>[1]) =>
   runCli(["--json", ...arguments_], options);
@@ -329,5 +330,109 @@ test("treats malformed localization manifest as a localization failure", async (
     expect(JSON.parse(output.value).error.code).toBe("localization.invalid");
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("controls broad-trigger-path validation warnings via user and project config", async () => {
+  const projectRoot = await mkdtemp(join(tmpdir(), "lore-validate-triggers-"));
+  try {
+    const packRoot = join(projectRoot, ".lorelum", "packs", "team-pack");
+    await mkdir(join(packRoot, "practices"), { recursive: true });
+    await writeFile(join(packRoot, "pack.yaml"), "name: team-pack\nversion: 0.1.0\n");
+    await writeFile(
+      join(packRoot, "practices", "broad.md"),
+      [
+        "---",
+        "id: team.rules.broad",
+        "title: Broad TypeScript check",
+        "stage: review",
+        "tech_stack: [typescript]",
+        "applies_when: When editing TypeScript source files.",
+        "severity: warn",
+        "triggers:",
+        '  paths: ["**/*.ts"]',
+        "---",
+        "",
+        "Keep strict types.",
+        "",
+      ].join("\n"),
+    );
+
+    // Default warns on broad glob without failing validation (exit 0).
+    const defaultPackOut = new MemoryWriter();
+    expect(await run(["validate", packRoot, "--json"], { registry, stdout: defaultPackOut })).toBe(
+      0,
+    );
+    expect(JSON.parse(defaultPackOut.value).data.pack.diagnostics).toContainEqual(
+      expect.objectContaining({ level: "warning", code: "broad-trigger-path" }),
+    );
+
+    const defaultProjectOut = new MemoryWriter();
+    expect(
+      await run(["validate", projectRoot, "--json"], { registry, stdout: defaultProjectOut }),
+    ).toBe(0);
+    expect(JSON.parse(defaultProjectOut.value).data.project.diagnostics).toContainEqual(
+      expect.objectContaining({ level: "warning", code: "broad-trigger-path" }),
+    );
+
+    // Disabling in project .lorelum/config.yaml silences both pack and project validation warnings.
+    await writeFile(
+      join(projectRoot, ".lorelum", "config.yaml"),
+      "validate:\n  warnBroadTriggerPaths: false\n",
+    );
+    const silencedPackOut = new MemoryWriter();
+    expect(await run(["validate", packRoot, "--json"], { registry, stdout: silencedPackOut })).toBe(
+      0,
+    );
+    expect(
+      JSON.parse(silencedPackOut.value).data.pack.diagnostics.filter(
+        (d: { code: string }) => d.code === "broad-trigger-path",
+      ),
+    ).toEqual([]);
+
+    const silencedProjectOut = new MemoryWriter();
+    expect(
+      await run(["validate", projectRoot, "--json"], { registry, stdout: silencedProjectOut }),
+    ).toBe(0);
+    expect(
+      JSON.parse(silencedProjectOut.value).data.project.diagnostics.filter(
+        (d: { code: string }) => d.code === "broad-trigger-path",
+      ),
+    ).toEqual([]);
+
+    // User config can also disable warnings when project config does not set validate.
+    await rm(join(projectRoot, ".lorelum", "config.yaml"), { force: true });
+    const silencedByUserOut = new MemoryWriter();
+    expect(
+      await run(["validate", packRoot, "--json"], {
+        registry,
+        stdout: silencedByUserOut,
+        runtime: {
+          logger: new Logger(new MemoryWriter()),
+          readConfig: async () => ({ validate: { warnBroadTriggerPaths: false } }),
+        },
+      }),
+    ).toBe(0);
+    expect(
+      JSON.parse(silencedByUserOut.value).data.pack.diagnostics.filter(
+        (d: { code: string }) => d.code === "broad-trigger-path",
+      ),
+    ).toEqual([]);
+
+    // User config invalid validate section fails with validate.config-invalid.
+    const invalidCfgOut = new MemoryWriter();
+    expect(
+      await run(["validate", packRoot, "--json"], {
+        registry,
+        stdout: invalidCfgOut,
+        runtime: {
+          logger: new Logger(new MemoryWriter()),
+          readConfig: async () => ({ validate: { warnBroadTriggerPaths: "nope" } }),
+        },
+      }),
+    ).toBe(2);
+    expect(JSON.parse(invalidCfgOut.value).error.code).toBe("validate.config-invalid");
+  } finally {
+    await rm(projectRoot, { recursive: true, force: true });
   }
 });

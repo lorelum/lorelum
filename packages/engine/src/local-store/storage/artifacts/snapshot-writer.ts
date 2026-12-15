@@ -11,7 +11,8 @@ const LF = Buffer.from([10]);
 function frontmatterFields(
   practice: PackCandidate["sources"][number]["canonicalPractice"]["practice"],
 ): object {
-  const { id, title, stage, tech_stack, applies_when, severity, anti_patterns } = practice;
+  const { id, title, stage, tech_stack, applies_when, severity, anti_patterns, triggers } =
+    practice;
   return {
     id,
     title,
@@ -20,6 +21,7 @@ function frontmatterFields(
     applies_when,
     ...(severity === undefined ? {} : { severity }),
     ...(anti_patterns === undefined || anti_patterns.length === 0 ? {} : { anti_patterns }),
+    ...(triggers === undefined ? {} : { triggers }),
   };
 }
 
