@@ -127,6 +127,7 @@ test("parses optional validate.warnBroadTriggerPaths in project configuration", 
   expect(parseProjectConfig({ validate: {} })).toEqual({ validate: {} });
   expect(() => parseProjectConfig({ validate: { warnBroadTriggerPaths: "no" } })).toThrow();
   expect(() => parseProjectConfig({ validate: { unknownKey: true } })).toThrow();
+  expect(() => parseProjectConfig({ triggers: { mode: "auto" } })).toThrow();
 });
 
 test.skipIf(process.platform === "win32")(

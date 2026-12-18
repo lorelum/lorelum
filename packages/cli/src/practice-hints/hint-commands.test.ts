@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import type { ReadHint, SessionRef } from "@lorelum/backend/client";
+import { AUTO_TRIGGERS_FILENAME, AUTO_TRIGGERS_LOCK_FILENAME } from "@lorelum/engine";
 
 import { run } from "../main.js";
 import { createHintCommands } from "./hint-commands.js";
@@ -361,5 +362,82 @@ describe("lore hint commands", () => {
         hiddenCount: 3,
       },
     });
+  });
+
+  test("appends trigger reset boundary when auto-triggers.jsonl exists (even with 0 active reads) and reports partial success on reset failure", async () => {
+    const sessionsDirectory = await makeSessionsDir();
+    const session: SessionRef = { hostKey: "agy", sessionId: "trigger-clear" };
+    const env = { LORELUM_HOST_KEY: "agy", LORELUM_HOST_SESSION_ID: "trigger-clear" };
+    const sessionDir = join(sessionsDirectory, session.hostKey, session.sessionId);
+    await mkdir(sessionDir, { recursive: true, mode: 0o700 });
+    if (process.platform !== "win32") {
+      await chmod(join(sessionsDirectory, session.hostKey), 0o700);
+      await chmod(sessionDir, 0o700);
+    }
+
+    const auditPath = join(sessionDir, AUTO_TRIGGERS_FILENAME);
+    await writeFile(
+      auditPath,
+      `${JSON.stringify({
+        schemaVersion: 1,
+        type: "trigger",
+        at: "2026-12-17T00:00:00.000Z",
+        hostKey: session.hostKey,
+        sessionId: session.sessionId,
+        practiceId: "pack.rule.one",
+        contentDigest: "sha256:d1",
+        packName: "pack",
+        origin: "store",
+        requestedMode: "hint",
+        effectiveMode: "hint",
+        charsInjected: 0,
+      })}\n`,
+      { mode: 0o600 },
+    );
+    if (process.platform !== "win32") await chmod(auditPath, 0o600);
+
+    // Even with clearedCount === 0, clear appends a reset boundary to existing auto-triggers.jsonl.
+    const clearOk = await invoke(["hint", "clear", "--json"], {
+      sessionsDirectory,
+      environment: env,
+    });
+    expect(clearOk.exitCode).toBe(0);
+    expect(JSON.parse(clearOk.stdout)).toMatchObject({
+      ok: true,
+      data: { clearedCount: 0, state: "cleared" },
+    });
+    const lines = (await readFile(auditPath, "utf8")).trim().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(JSON.parse(lines[1]!)).toMatchObject({
+      schemaVersion: 1,
+      type: "reset",
+      hostKey: "agy",
+      sessionId: "trigger-clear",
+      reason: "hint-clear",
+    });
+
+    // If auto-triggers.jsonl cannot be safely written after read hints clear, report partial success accurately.
+    await appendRead(sessionsDirectory, session, makeHint("partial"));
+    const lockPath = join(sessionDir, AUTO_TRIGGERS_LOCK_FILENAME);
+    if (process.platform !== "win32") {
+      await chmod(auditPath, 0o644);
+      try {
+        const partial = await invoke(["hint", "clear", "--json"], {
+          sessionsDirectory,
+          environment: env,
+        });
+        expect(partial.exitCode).toBe(2);
+        const parsed = JSON.parse(partial.stdout) as {
+          ok: false;
+          error: { code: string; message: string };
+        };
+        expect(parsed.error.code).toBe("hint.write-failed");
+        expect(parsed.error.message).toContain("Cleared session read hints");
+        expect(parsed.error.message).not.toContain("No changes were applied");
+      } finally {
+        await chmod(auditPath, 0o600);
+        await rm(lockPath, { force: true });
+      }
+    }
   });
 });

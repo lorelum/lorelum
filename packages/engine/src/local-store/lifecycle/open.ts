@@ -315,6 +315,11 @@ export async function readInstalledPackPractices(
   );
 }
 
+export interface StoredTriggeredPracticesSnapshot {
+  readonly identity: StoreSnapshotIdentity;
+  readonly practices: readonly StoredTriggeredPractice[];
+}
+
 /** Fast SQLite-only read of Practices declaring deterministic triggers (zero body materialization). */
 export async function readTriggeredPractices(
   rootPath: string,
@@ -328,6 +333,34 @@ export async function readTriggeredPractices(
     },
     [],
   );
+}
+
+/** Single-transaction read of triggered Practice metadata together with its Store snapshot identity. */
+export async function readTriggeredPracticesSnapshot(
+  rootPath: string,
+): Promise<StoredTriggeredPracticesSnapshot> {
+  const [rootBinding, state] = await Promise.all([
+    resolvedRootBinding(rootPath),
+    withReadonlyRepository(
+      rootPath,
+      (repository) => {
+        const metadata = repository.readStoreMetadata();
+        if (metadata === undefined) {
+          return { metadata: undefined, packs: [] as const, practices: [] as const };
+        }
+        return {
+          metadata,
+          packs: repository.readActivePackEntries(),
+          practices: repository.readTriggeredPractices(),
+        };
+      },
+      { metadata: undefined, packs: [] as const, practices: [] as const },
+    ),
+  ]);
+  return {
+    identity: buildIdentity(rootBinding, state.metadata, state.packs),
+    practices: state.practices,
+  };
 }
 
 export type { StoredTriggeredPractice };

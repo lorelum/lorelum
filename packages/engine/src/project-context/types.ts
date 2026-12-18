@@ -59,6 +59,10 @@ export interface ResolveProjectContextOptions {
   readonly startDirectory?: string;
   readonly projectRoot?: string;
   readonly noProject?: boolean;
+  /** Optional pre-merge layer filter (used by trigger trust gating). */
+  readonly layerFilter?: (layerRootPath: string) => Promise<boolean> | boolean;
+  /** Optional observer receiving layer root paths excluded by `layerFilter`. */
+  readonly onExcludedLayers?: (excludedLayerPaths: readonly string[]) => void;
 }
 
 /** Explicit `--project-root` values are invalid input, unlike recoverable layer contents. */

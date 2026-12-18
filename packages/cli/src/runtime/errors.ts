@@ -25,6 +25,7 @@ export const cliErrorCodes = Object.freeze({
   queryUnavailable: "query.unavailable",
   queryFailed: "query.failed",
   queryConfigInvalid: "query.config-invalid",
+  triggerConfigInvalid: "trigger.config-invalid",
   usageInvalid: "usage.invalid",
 });
 
