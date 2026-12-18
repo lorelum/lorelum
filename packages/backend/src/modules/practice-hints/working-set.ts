@@ -13,7 +13,7 @@ import {
   type HintWorkingSetState,
   type HintWorkingSetView,
   type WorkingSetHintItem,
-} from "@lorelum/engine";
+} from "@lorelum/config";
 
 import { BackendError } from "../../protocol/errors";
 import type { SessionRef } from "../sessions/model";

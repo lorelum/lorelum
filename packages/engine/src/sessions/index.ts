@@ -10,11 +10,6 @@ export {
   isValidSessionId,
   isValidSessionRef,
   resolveSessionDirectory,
-  type SessionHostKey,
-  type SessionRef,
-  type SessionStorageErrorCode,
-} from "./session-path";
-export {
   EMPTY_HINT_STATE,
   HINT_STATE_FILENAME,
   MAX_PINNED_HINTS,
@@ -26,10 +21,13 @@ export {
   parsePersistedHint,
   readPrivateSessionTextFile,
   splitJsonlLines,
+  type SessionHostKey,
+  type SessionRef,
+  type SessionStorageErrorCode,
   type BuiltHintWorkingSet,
   type HintWorkingSetState,
   type HintWorkingSetView,
   type SessionHintSnapshot,
   type SessionReadHint,
   type WorkingSetHintItem,
-} from "./hint-working-set";
+} from "@lorelum/config";

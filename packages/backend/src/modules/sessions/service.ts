@@ -6,7 +6,7 @@ import {
   ensurePrivateSessionDirectory,
   existingPrivateSessionDirectory,
   resolveSessionDirectory,
-} from "@lorelum/engine";
+} from "@lorelum/config";
 
 import { BackendError } from "../../protocol/errors";
 import { sessionRefSchema, type SessionRef } from "./model";

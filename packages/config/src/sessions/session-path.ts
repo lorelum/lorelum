@@ -2,7 +2,7 @@ import { lstat, mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 
-import { resolveLorelumPaths } from "@lorelum/config";
+import { resolveLorelumPaths } from "../paths/lorelum";
 
 export const SESSION_HOST_KEYS = [
   "agy",

@@ -196,7 +196,7 @@ Caller B: Future Stage 3/4 host hook adapter (recordAudit=true)
 
 ### 5. 共享会话底座抽离与跨进程审计协调（`packages/engine/src/sessions/` + `triggers/audit.ts`）
 
-- **抽离无 Backend 依赖的会话模块 `packages/engine/src/sessions/`**：
+- **抽离无 Backend/Engine 运行时依赖的会话模块 `packages/config/src/sessions/`**（由 `@lorelum/engine` 的 `sessions/index.ts` 重导出，保证 `@lorelum/backend/client` 严格隔离 `@lorelum/engine` 依赖）：
   - `session-path.ts`：定义 `SessionRef`、`isHostKey`、`isValidSessionId`、`defaultSessionsDirectory`、`resolveSessionDirectory`、`checkPrivateDirectory`、`ensurePrivateDirectory`、`existingPrivateSessionDirectory`（纯 `node:fs/promises`，无 `BackendError` 依赖，抛出类型化 `SessionStorageError`）；
   - `hint-working-set.ts`：迁移 `parsePersistedHint`、`parseState`、`readPrivateTextFile`、`loadSessionFilesFromDirectory`、`buildView`（严格保留先读 `hint-state.json` 再读 `practice-reads.jsonl`、严格 reads 校验、宽松 state 回退、以及文件描述符在原子替换下的可读性）；额外导出 `loadSessionHintSnapshot(sessionsDir, session)` 返回 `{ activeReadDigests: ReadonlyMap<string, string>, droppedIds: ReadonlySet<string> }`，其中 `droppedIds` 明确排除已在 `activeById` 中的 ID（解决 `drop` 后重新 `lore get` 的恢复行为）；
   - `packages/backend/src/modules/sessions/service.ts` 与 `packages/backend/src/modules/practice-hints/working-set.ts` 改为委托 `@lorelum/engine` 并保留原有 `BackendError` 映射与写方法（`clear`/`drop`/`pin`/`unpin`），对外行为与测试 100% 保持不变。
