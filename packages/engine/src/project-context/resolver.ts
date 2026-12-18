@@ -212,8 +212,24 @@ export async function resolveProjectContext(
   if (start === undefined) return undefined;
   const discovered = await discoverLayerPaths(start, storeRootIdentity);
   if (discovered.length === 0) return undefined;
-  const leafPath = discovered.at(-1)!;
-  const loaded = await loadLayers(discovered);
+  let eligiblePaths = discovered;
+  if (options.layerFilter !== undefined) {
+    const allowed: string[] = [];
+    const excluded: string[] = [];
+    for (const layerPath of discovered) {
+      // eslint-disable-next-line no-await-in-loop -- bounded small ancestor chain
+      if (await options.layerFilter(layerPath)) {
+        allowed.push(layerPath);
+      } else {
+        excluded.push(layerPath);
+      }
+    }
+    if (excluded.length > 0) options.onExcludedLayers?.(excluded);
+    if (allowed.length === 0) return undefined;
+    eligiblePaths = allowed;
+  }
+  const leafPath = eligiblePaths.at(-1)!;
+  const loaded = await loadLayers(eligiblePaths);
   if (loaded.layers.length === 0) return undefined;
 
   let config: EffectiveProjectConfig = { base: "user", packs: {} };

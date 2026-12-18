@@ -8,8 +8,9 @@ export type ConfigRule =
   | { readonly kind: "integer"; readonly minimum: number; readonly maximum: number }
   | { readonly kind: "positive-decimal-integer-without-leading-zeros" }
   | { readonly kind: "enum"; readonly values: readonly string[] }
-  | { readonly kind: "shape"; readonly expected: "object" | "boolean" | "string" }
+  | { readonly kind: "shape"; readonly expected: "object" | "array" | "boolean" | "string" }
   | { readonly kind: "non-empty-absolute-path" }
+  | { readonly kind: "trusted-project-root" }
   | { readonly kind: "https-url-without-credentials-or-fragment" }
   | { readonly kind: "max-bytes"; readonly maximum: number };
 
@@ -76,9 +77,13 @@ function ruleDescription(rule: ConfigRule): string {
     case "enum":
       return `one of ${rule.values.map((value) => JSON.stringify(value)).join(", ")}`;
     case "shape":
-      return rule.expected === "object" ? "an object" : `a ${rule.expected}`;
+      return rule.expected === "object" || rule.expected === "array"
+        ? `an ${rule.expected}`
+        : `a ${rule.expected}`;
     case "non-empty-absolute-path":
       return "a non-empty absolute path";
+    case "trusted-project-root":
+      return "a non-empty absolute project directory path (not the filesystem root or home directory)";
     case "https-url-without-credentials-or-fragment":
       return "an HTTPS URL without credentials or a fragment";
     case "max-bytes":

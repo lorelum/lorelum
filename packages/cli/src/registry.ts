@@ -24,6 +24,7 @@ import { createUpdateCommand } from "./install/update-command.js";
 import { createGetCommand } from "./get/get-command.js";
 import { defaultPracticeHints } from "./practice-hints/backend.js";
 import { createHintCommands } from "./practice-hints/hint-commands.js";
+import { createTriggerExplainCommand } from "./triggers/explain-command.js";
 import { createQueryCommand } from "./query/query-command.js";
 import { createProcessSemanticRuntimeClient } from "./query/runtime-client";
 import { createListCommand } from "./list/list-command.js";
@@ -248,7 +249,15 @@ const globalOptions: readonly CommandOption[] = [
     optionRequired: false,
     behavior: "project-root",
     scope: "global",
-    appliesTo: ["query", "get", "index.status", "index.build", "index.rebuild", "context.status"],
+    appliesTo: [
+      "query",
+      "get",
+      "index.status",
+      "index.build",
+      "index.rebuild",
+      "context.status",
+      "trigger.explain",
+    ],
   },
   {
     longFlag: "--no-project",
@@ -256,7 +265,15 @@ const globalOptions: readonly CommandOption[] = [
     optionRequired: false,
     behavior: "no-project",
     scope: "global",
-    appliesTo: ["query", "get", "index.status", "index.build", "index.rebuild", "context.status"],
+    appliesTo: [
+      "query",
+      "get",
+      "index.status",
+      "index.build",
+      "index.rebuild",
+      "context.status",
+      "trigger.explain",
+    ],
   },
   {
     longFlag: "--cache-root",
@@ -427,6 +444,7 @@ export const commandRegistry = snapshotBuiltInCommandDefinitions([
   ...createRegistryCommands(),
   createDismissReminderCommand(),
   ...createHintCommands(),
+  createTriggerExplainCommand({ store: sharedStore, storageRoot: sharedStorageRoot }),
   createRemoveCommand({ store: sharedStore, storageRoot: sharedStorageRoot }),
   createGetCommand({
     store: sharedStore,

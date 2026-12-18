@@ -1,10 +1,14 @@
-import { homedir } from "node:os";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { resolve } from "node:path";
 
-import { resolveLorelumPaths } from "@lorelum/config";
+import {
+  SessionStorageError,
+  defaultSessionsDirectory as engineDefaultSessionsDirectory,
+  ensurePrivateSessionDirectory,
+  existingPrivateSessionDirectory,
+  resolveSessionDirectory,
+} from "@lorelum/config";
 
 import { BackendError } from "../../protocol/errors";
-import { checkDirectory } from "../../runtime/runtime-state";
 import { sessionRefSchema, type SessionRef } from "./model";
 
 export interface SessionService {
@@ -17,13 +21,22 @@ export interface CreateSessionServiceOptions {
   readonly sessionsDirectory?: string;
 }
 
-export function defaultSessionsDirectory(homeDirectory = homedir()): string {
-  return join(resolveLorelumPaths(homeDirectory).rootDirectory, "sessions");
+export function defaultSessionsDirectory(homeDirectory?: string): string {
+  return engineDefaultSessionsDirectory(homeDirectory);
 }
 
-function isWithin(parent: string, child: string): boolean {
-  const difference = relative(parent, child);
-  return difference !== ".." && !difference.startsWith(`..${sep}`) && !isAbsolute(difference);
+function mapSessionError(error: unknown): never {
+  if (error instanceof BackendError) throw error;
+  if (error instanceof SessionStorageError) {
+    if (error.code === "session.invalid") {
+      throw new BackendError("backend.invalid-request", { cause: error });
+    }
+    if (error.code === "session.state-invalid") {
+      throw new BackendError("backend.state-invalid", { cause: error });
+    }
+    throw new BackendError("backend.failed", { cause: error });
+  }
+  throw error;
 }
 
 /** Shared user-level session directory resolver and session identity validator. */
@@ -42,11 +55,11 @@ export function createSessionService(options: CreateSessionServiceOptions = {}):
     sessionDirectory(session) {
       const parsed = sessionRefSchema.safeParse(session);
       if (!parsed.success) throw new BackendError("backend.invalid-request");
-      const directory = resolve(sessionsDirectory, parsed.data.hostKey, parsed.data.sessionId);
-      if (!isWithin(sessionsDirectory, directory) || directory === sessionsDirectory) {
-        throw new BackendError("backend.invalid-request");
+      try {
+        return resolveSessionDirectory(sessionsDirectory, parsed.data);
+      } catch (error) {
+        mapSessionError(error);
       }
-      return directory;
     },
   };
 }
@@ -56,20 +69,12 @@ export async function ensureSessionDirectory(
   sessions: SessionService,
   session: SessionRef,
 ): Promise<string> {
-  const directory = sessions.sessionDirectory(session);
-  const hostDirectory = resolve(directory, "..");
-  const [dirOk, hostOk, rootOk] = await Promise.all([
-    checkDirectory(directory),
-    checkDirectory(hostDirectory),
-    checkDirectory(sessions.sessionsDirectory),
-  ]);
-  if (dirOk && hostOk && rootOk) {
-    return directory;
+  sessions.sessionDirectory(session);
+  try {
+    return await ensurePrivateSessionDirectory(sessions.sessionsDirectory, session);
+  } catch (error) {
+    mapSessionError(error);
   }
-  await checkDirectory(sessions.sessionsDirectory, true);
-  await checkDirectory(hostDirectory, true);
-  await checkDirectory(directory, true);
-  return directory;
 }
 
 /** Return undefined when the session directory has not been created yet. */
@@ -77,12 +82,10 @@ export async function existingSessionDirectory(
   sessions: SessionService,
   session: SessionRef,
 ): Promise<string | undefined> {
-  const directory = sessions.sessionDirectory(session);
-  const hostDirectory = resolve(directory, "..");
-  const [dirOk, hostOk, rootOk] = await Promise.all([
-    checkDirectory(directory),
-    checkDirectory(hostDirectory),
-    checkDirectory(sessions.sessionsDirectory),
-  ]);
-  return dirOk && hostOk && rootOk ? directory : undefined;
+  sessions.sessionDirectory(session);
+  try {
+    return await existingPrivateSessionDirectory(sessions.sessionsDirectory, session);
+  } catch (error) {
+    mapSessionError(error);
+  }
 }

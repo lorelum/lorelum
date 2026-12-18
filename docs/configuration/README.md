@@ -8,6 +8,8 @@ Agent 共用的 `agent` section 由 CLI 在宿主 Hook 或 extension bridge 调�
 
 `validate` section 由 `@lorelum/config` 的 `loadValidateSettings()` 独立读取（当前含可选布尔项 `validate.warnBroadTriggerPaths`，默认 `true`），项目级 `.lorelum/config.yaml` 支持同名字段并按 ProjectContext 父到子叠层覆盖且优先于用户级配置；仅在 `lore validate` 调用时生效，用户级配置非法时映射为 `validate.config-invalid`。
 
+`triggers` section 仅存在于用户级 `~/.lorelum/config.yaml`，由 `@lorelum/config` 的 `loadTriggerSettings()` 独立读取（默认全 `off`），项目级 `.lorelum/config.yaml` 禁止声明该字段。策略求值由 `@lorelum/engine` 的 `evaluateDeterministicTriggers()` 纯离线执行（不启动 Backend），项目 `.lorelum/` 层在 ProjectContext 合并前通过 `trustedProjects` 与 Git worktree 三重归属验证过滤；真实送达审计写入 `~/.lorelum/sessions/<hostKey>/<sessionId>/auto-triggers.jsonl`（权限 `0600`，写路径使用会话短锁 `auto-triggers.lock`，不触碰 `practice-reads.jsonl`），并由 `lore hint clear` 追加 `reset` 分界线。`lore trigger explain` 强制 `recordAudit: false`，非法配置经 `ConfigFailure` 脱敏后映射为 `trigger.config-invalid`。
+
 Registry source catalog 是 CLI 的另一条用户级状态边界：`~/.lorelum/registries.yaml` 由
 `@lorelum/config` 的 Registry catalog store 所有，供 `lore registry` 与 Pack install/update
 选择 named/default Registry。它不是 `config.yaml` 的 section，也不是 project `.lorelum/config.yaml`
