@@ -12,7 +12,7 @@ This runbook is for maintainers publishing a Lorelum CLI prerelease. It describe
 
 ## Version preparation and review
 
-Select only the artifacts in the candidate, using independent SemVer values without a leading `v`. Selectors: `--cli`, `--agy`, `--codex`, `--zcode`, `--cursor`, `--workbuddy`, `--claude`, `--omp`.
+Select only the artifacts in the candidate, using independent SemVer values without a leading `v`. Selectors: `--cli`, `--agy`, `--codex`, `--zcode`, `--cursor`, `--workbuddy`, `--omp`.
 
 ```sh
 bun run release:version prepare --cli 0.1.0-alpha.7 --codex 0.1.0-alpha.8 --dry-run

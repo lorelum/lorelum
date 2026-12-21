@@ -2,7 +2,7 @@
 
 Thanks for your interest in contributing to Lorelum! This doc explains how we work — the workflow, the conventions, and what to expect.
 
-> 🤖 **Using an AI coding assistant (Cursor / Claude Code / Codex)?** Also read [**AGENTS.md**](./AGENTS.md) — it tells the agent how to work _in this specific repo_ (commands, layout, boundaries). This doc is for humans; AGENTS.md is for machines.
+> 🤖 **Using an AI coding assistant (Codex / Cursor / Oh-My-Pi / Antigravity)?** Also read [**AGENTS.md**](./AGENTS.md) — it tells the agent how to work _in this specific repo_ (commands, layout, boundaries). This doc is for humans; AGENTS.md is for machines.
 
 ---
 

@@ -59,7 +59,7 @@ Long conversations now retain earlier key Practices instead of letting recent bu
    - If you still have an unmigrated v1 Store, first install the last transition alpha ([`v0.1.0-alpha.8`](https://github.com/lorelum/lorelum/releases/tag/v0.1.0-alpha.8)), run `lore pack migrate` (pass `--store-root <path>` for non-default Stores), reacquire any saved `packRoot` paths, and then upgrade to `__RELEASE_TAG__`.
 2. **Update the CLI (macOS Apple Silicon) and host Plugins:**
    - If installed via the official installer (`0.1.0-alpha.5` or later), run `lore update` and `lore update --apply`, or use the `install.sh` command below.
-   - All seven host Plugins (**Antigravity**, **Claude Code**, **Codex**, **Cursor**, **Oh-My-Pi**, **WorkBuddy**, **ZCode**) were updated to `__RELEASE_VERSION__` (picking up the updated Skills from `#366` and `#369`, the **Codex** `SessionStart` limit bump from `#364`, and the **Oh-My-Pi** budget/diagnostics updates from `#329` and `#364`)—update your host Plugin through its native mechanism and start a new session.
+   - All six host Plugins (**Antigravity**, **Codex**, **Cursor**, **Oh-My-Pi**, **WorkBuddy**, **ZCode**) were updated to `__RELEASE_VERSION__` (picking up the updated Skills from `#366` and `#369`, the **Codex** `SessionStart` limit bump from `#364`, and the **Oh-My-Pi** budget/diagnostics updates from `#329` and `#364`)—update your host Plugin through its native mechanism and start a new session.
 3. **Restart the local Backend (protocol 5 → 6):**
    - Backend internal protocol bumped from **5** to **6** (CLI JSON envelope remains **2**). Hand off cleanly if an older daemon is running:
 

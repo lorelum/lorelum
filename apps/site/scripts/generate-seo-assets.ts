@@ -73,13 +73,6 @@ const AGENT_TILES: readonly AgentTileSpec[] = [
     imgStyle: "width:72%;height:72%;object-fit:contain",
   },
   {
-    name: "Claude Code",
-    assetPath: "logos/agents-color/claude.png",
-    background: "#D97757",
-    ring: "rgba(0,0,0,0.08)",
-    imgStyle: "width:100%;height:100%;object-fit:cover",
-  },
-  {
     name: "Cursor",
     assetPath: "logos/agents-color/cursor.png",
     background: "#0a0c0f",

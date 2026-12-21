@@ -2,7 +2,6 @@ import { z } from "zod";
 
 export const hostKeySchema = z.enum([
   "agy",
-  "claude",
   "codex",
   "cursor",
   "workbuddy",

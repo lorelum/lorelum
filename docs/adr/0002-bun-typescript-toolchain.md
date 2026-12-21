@@ -12,7 +12,7 @@ The constraints that shaped the choice:
 1. **CLI first.** The primary user-facing surface is a command-line tool. Fast cold start, fast install, and single-binary distribution materially affect user experience.
 2. **MCP is a core surface.** Lorelum's value is delivered to AI agents via an MCP server. The official `@modelcontextprotocol/sdk` is a Node/TypeScript library, so a JS-runtime stack avoids a foreign-function bridge.
 3. **Type safety is non-negotiable for the format layer.** The Practice/pack schema is a public contract. We want runtime validation and static types derived from the same source.
-4. **AI toolchain alignment.** Most AI coding agents and their ecosystems (Cursor, Claude Code, Codex, MCP SDK, embedding SDKs) are TypeScript-first. Working in the same language reduces friction across the board.
+4. **AI toolchain alignment.** Most AI coding agents and their ecosystems (Cursor, Codex, MCP SDK, embedding SDKs) are TypeScript-first. Working in the same language reduces friction across the board.
 5. **Open-core friendly.** The engine is Apache-2.0; we must be able to inspect the dependency tree for license conflicts.
 
 ## Decision

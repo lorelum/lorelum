@@ -24,7 +24,6 @@ function services(overrides: Partial<HookServiceOverrides> = {}): Partial<HookSe
 }
 test.each([
   ["codex", "Bash"],
-  ["claude", "Bash"],
   ["cursor", "Shell"],
   ["workbuddy", "Bash"],
 ] as const)(
@@ -69,7 +68,7 @@ test.each([
   },
 );
 
-test.each(["codex", "claude", "cursor", "workbuddy", "zcode"] as const)(
+test.each(["codex", "cursor", "workbuddy", "zcode"] as const)(
   "%s keeps its native fallback when shell settings fail",
   async (host) => {
     const stdout = new MemoryWriter();

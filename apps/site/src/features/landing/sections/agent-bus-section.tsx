@@ -19,54 +19,48 @@ interface OrbitSlot {
   readonly begin: string;
   /** Secondary trailing pearl offset for Tier-1 full-lifecycle hosts. */
   readonly secondBegin?: string;
+  /** Place the floating label above the medallion when its conduit exits straight downward. */
+  readonly labelAbove?: boolean;
 }
 
 /**
- * Symmetrical orbital geometry for all 7 official hosts in exact priority order:
- * - Upper Arc (4 Priority Tier-1 Full-Lifecycle Agents): Codex, Oh-My-Pi, Antigravity, Claude Code
+ * Symmetrical orbital geometry for all 6 official hosts in exact priority order:
+ * - Upper Arc (3 Priority Tier-1 Full-Lifecycle Agents): Codex, Oh-My-Pi, Antigravity
  * - Lower Arc (3 Standard Agents): Cursor, WorkBuddy, ZCode
  *
  * Every path exits sideways/upward away from the floating label beneath each medallion,
  * ensuring ZERO text ever overlaps an optical fiber conduit.
  */
 const ORBIT_SLOTS: readonly OrbitSlot[] = [
-  // 0: Codex — (14%, 25%) -> SVG (168, 105)
+  // 0: Codex — (22%, 24%) -> SVG (264, 101)
   {
-    xPct: 14,
-    yPct: 25,
-    conduitPath: "M 168 105 C 324 105, 420 198, 600 202",
+    xPct: 22,
+    yPct: 24,
+    conduitPath: "M 264 101 C 396 101, 468 194, 600 202",
     dur: "3.1s",
     begin: "-0.3s",
     secondBegin: "-1.85s",
   },
-  // 1: Oh-My-Pi — (35%, 20%) -> SVG (420, 84)
+  // 1: Oh-My-Pi — (50%, 19%) -> SVG (600, 80)
   {
-    xPct: 35,
-    yPct: 20,
-    conduitPath: "M 420 84 C 492 84, 526 176, 600 202",
+    xPct: 50,
+    yPct: 19,
+    conduitPath: "M 600 80 L 600 202",
     dur: "2.8s",
     begin: "-1.1s",
     secondBegin: "-2.5s",
+    labelAbove: true,
   },
-  // 2: Antigravity — (65%, 20%) -> SVG (780, 84)
+  // 2: Antigravity — (78%, 24%) -> SVG (936, 101)
   {
-    xPct: 65,
-    yPct: 20,
-    conduitPath: "M 780 84 C 708 84, 674 176, 600 202",
-    dur: "2.8s",
-    begin: "-0.6s",
-    secondBegin: "-2.0s",
-  },
-  // 3: Claude Code — (86%, 25%) -> SVG (1032, 105)
-  {
-    xPct: 86,
-    yPct: 25,
-    conduitPath: "M 1032 105 C 876 105, 780 198, 600 202",
+    xPct: 78,
+    yPct: 24,
+    conduitPath: "M 936 101 C 804 101, 732 194, 600 202",
     dur: "3.1s",
-    begin: "-1.4s",
-    secondBegin: "-2.95s",
+    begin: "-0.6s",
+    secondBegin: "-2.15s",
   },
-  // 4: Cursor — (22%, 76%) -> SVG (264, 319)
+  // 3: Cursor — (22%, 76%) -> SVG (264, 319)
   {
     xPct: 22,
     yPct: 76,
@@ -74,7 +68,7 @@ const ORBIT_SLOTS: readonly OrbitSlot[] = [
     dur: "3.5s",
     begin: "-0.9s",
   },
-  // 5: WorkBuddy — (50%, 79%) -> SVG (600, 332)
+  // 4: WorkBuddy — (50%, 79%) -> SVG (600, 332)
   {
     xPct: 50,
     yPct: 79,
@@ -82,7 +76,7 @@ const ORBIT_SLOTS: readonly OrbitSlot[] = [
     dur: "3.2s",
     begin: "-2.1s",
   },
-  // 6: ZCode — (78%, 76%) -> SVG (936, 319)
+  // 5: ZCode — (78%, 76%) -> SVG (936, 319)
   {
     xPct: 78,
     yPct: 76,
@@ -483,7 +477,7 @@ export function AgentBusSection() {
             </div>
           </div>
 
-          {/* All 7 Sculptural Floating macOS App-Icon Medallions in Official Priority Order */}
+          {/* All 6 Sculptural Floating macOS App-Icon Medallions in Official Priority Order */}
           {hosts.map((host, idx) => {
             const slot = ORBIT_SLOTS[idx];
             if (!slot) return null;
@@ -504,8 +498,10 @@ export function AgentBusSection() {
                     <AgentIcon hostId={host.id} className="size-[58px] lg:size-[60px]" />
                   </span>
 
-                  {/* Crisp Product Name Floating Cleanly Underneath (Never Shifts Icon Center) */}
-                  <span className="pointer-events-none absolute left-1/2 top-full mt-2.5 -translate-x-1/2 whitespace-nowrap text-[13px] font-semibold tracking-[-0.015em] text-[#11181e] transition-colors duration-150 group-hover:text-[#116b51] dark:text-[#E8F2EE] dark:group-hover:text-[#6EE7B7]">
+                  {/* Crisp Product Name Floating Cleanly Away From Conduit (Never Shifts Icon Center) */}
+                  <span
+                    className={`pointer-events-none absolute left-1/2 -translate-x-1/2 whitespace-nowrap text-[13px] font-semibold tracking-[-0.015em] text-[#11181e] transition-colors duration-150 group-hover:text-[#116b51] dark:text-[#E8F2EE] dark:group-hover:text-[#6EE7B7] ${slot.labelAbove ? "bottom-full mb-2.5" : "top-full mt-2.5"}`}
+                  >
                     {host.name}
                   </span>
                 </Link>
@@ -514,7 +510,7 @@ export function AgentBusSection() {
           })}
         </div>
 
-        {/* Mobile Responsive Constellation (Clean Vertical Core -> 7 Uniform Floating Medallions) */}
+        {/* Mobile Responsive Constellation (Clean Vertical Core -> 6 Uniform Floating Medallions) */}
         <div className="landing-bus-stage mt-7 px-4 py-6 md:hidden">
           <div className="flex flex-col items-center">
             <span className="landing-bus-hub-pill inline-flex items-center gap-1.5 px-3 py-1 font-mono text-[10.5px] font-medium text-[#116b51] dark:border-[#35B88F]/30 dark:bg-[#121D19]/90 dark:text-[#6EE7B7]">
@@ -538,7 +534,7 @@ export function AgentBusSection() {
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-x-3 gap-y-5 min-[460px]:grid-cols-4">
+          <div className="grid grid-cols-3 gap-x-3 gap-y-5">
             {hosts.map((host) => (
               <Link
                 key={host.id}

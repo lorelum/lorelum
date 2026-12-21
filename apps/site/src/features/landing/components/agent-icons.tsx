@@ -17,11 +17,10 @@ interface AgentIconMeta {
 }
 
 /**
- * Calibrated full-bleed macOS-grade squircle app icons for all 7 official coding agents:
+ * Calibrated full-bleed macOS-grade squircle app icons for all 6 official coding agents:
  * - Codex: sculpted official white OpenAI macOS app icon (outer shadow trimmed flush)
  * - Oh-My-Pi: official obsidian pixel Pi
  * - Antigravity: official Google multicolor A on crisp white squircle surface
- * - Claude Code: official full-bleed terracotta app icon with white starburst
  * - Cursor: official full-bleed black shaded prism
  * - WorkBuddy: official full-bleed emerald gradient mascot
  * - ZCode: official full-bleed charcoal Z (outer whitespace trimmed flush)
@@ -42,11 +41,6 @@ const AGENT_ICON_META: Record<AgentHostId, AgentIconMeta> = {
     frameClass:
       "bg-gradient-to-b from-[#FFFFFF] to-[#F5F7FA] p-0 ring-1 ring-inset ring-slate-900/[0.09]",
     imgClass: "size-[72%] object-contain",
-  },
-  claude: {
-    src: "/logos/agents-color/claude.png",
-    frameClass: "bg-[#D97757] p-0 ring-1 ring-inset ring-black/[0.08]",
-    imgClass: "size-full object-cover",
   },
   cursor: {
     src: "/logos/agents-color/cursor.png",

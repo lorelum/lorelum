@@ -28,7 +28,7 @@
 
 Lorelum 是面向 AI Agent 的本地知识检索层。它把可复用的经验组织成独立完整的 **Practice**（含适用条件、具体做法与反模式），并打包为版本化的 **Knowledge Pack（知识包）**。
 
-与其把几百上千条规则塞进越写越长的 `AGENTS.md` / `CLAUDE.md`，或在宿主里装满彼此冲突的知识型 Skill，不如只装一个很轻的 Lorelum 入口，让 Agent 在设计、编码和 Code Review 时共用同一套 Practice，按需只取出当下真正需要的那几条（详见[为什么需要 Lorelum](https://lorelum.com/zh/docs/why-lorelum)）。
+与其把几百上千条规则塞进越写越长的 `AGENTS.md`，或在宿主里装满彼此冲突的知识型 Skill，不如只装一个很轻的 Lorelum 入口，让 Agent 在设计、编码和 Code Review 时共用同一套 Practice，按需只取出当下真正需要的那几条（详见[为什么需要 Lorelum](https://lorelum.com/zh/docs/why-lorelum)）。
 
 ## 怎么用
 
@@ -52,7 +52,7 @@ lore get backend-engineering.delivery.align-effects-and-acknowledgements
 - **本地语义与融合检索**：`lore query` 在本地对已安装 Practice 排序，轻量本地 Backend 在多次请求间复用模型。
 - **精确 ID 直读**：`lore get <practice-id>` 返回 Practice 完整正文与关联资源目录。
 - **版本化 Knowledge Pack**：支持从[官方目录](https://github.com/lorelum/lorelum-packs)、团队私有 Git Registry 或本地目录安装、更新与隔离管理。
-- **主流 Agent 原生集成**：提供通用 Skill，以及 Codex、Oh-My-Pi、Antigravity、Claude Code、Cursor、WorkBuddy、ZCode 官方 Plugin。
+- **主流 Agent 原生集成**：提供通用 Skill，以及 Codex、Oh-My-Pi、Antigravity、Cursor、WorkBuddy、ZCode 官方 Plugin。
 - **Pack 编写工具链**：内置 `lore validate`、`format`、`i18n sync`，方便沉淀与维护团队知识库。
 
 ## 快速开始
@@ -79,7 +79,6 @@ lore get <practice-id>
 | [Codex](https://lorelum.com/zh/docs/codex) | Skill、主会话 Pack Catalog、会话已读记录、子 Agent 候选提示、compact 后刷新 |
 | [Oh-My-Pi](https://lorelum.com/zh/docs/omp) | Skill、主会话 Pack Catalog、子 Agent 候选（可选 Catalog）、compact 后刷新、todo 提醒 |
 | [Antigravity](https://lorelum.com/zh/docs/agy) | Skill（`/lorelum`）、主会话 Pack Catalog、`run_command` 会话记录、子 Agent 候选（可选 Catalog） |
-| [Claude Code](https://lorelum.com/zh/docs/claude) | Skill（`/lorelum:lorelum`）、主会话 Pack Catalog、会话与子 Agent 候选、compact 后刷新 |
 | [Cursor](https://lorelum.com/zh/docs/cursor) | Skill、`/lore`、异步主会话 Pack Catalog、Shell 会话记录 |
 | [WorkBuddy](https://lorelum.com/zh/docs/workbuddy) | Skill、`/lore`、主会话 Pack Catalog、Bash 会话记录、compact 后刷新 |
 | [ZCode](https://lorelum.com/zh/docs/zcode) | Skill、`/lore`、主会话 Pack Catalog、Bash 会话记录 |

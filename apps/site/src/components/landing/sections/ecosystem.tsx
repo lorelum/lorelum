@@ -14,7 +14,6 @@ const AGENT_WORKFLOWS: Array<{
   src: string;
   href?: string;
 }> = [
-  { name: "Claude Code", src: "/logos/agents/claude.svg" },
   {
     name: "Codex",
     src: "/logos/agents/codex.svg",

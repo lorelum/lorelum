@@ -95,14 +95,6 @@ const HERO_ROTATOR_ITEMS: readonly HeroRotatorItem[] = [
     slotClass: "lh-rotator-slot--agy",
   },
   {
-    key: "claude",
-    labelZh: "Claude Code",
-    labelEn: "Claude Code",
-    hostId: "claude",
-    textClass: "lh-rotator-claude",
-    slotClass: "lh-rotator-slot--claude",
-  },
-  {
     key: "cursor",
     labelZh: "Cursor",
     labelEn: "Cursor",
@@ -235,7 +227,7 @@ export function HeroSection() {
   const activeRotator = HERO_ROTATOR_ITEMS[rotatorIdx] ?? HERO_ROTATOR_ITEMS[0]!;
   const isZh = locale === "zh";
 
-  // Symmetrical SSR-safe static SVG upward convergence curves across all 7 official hosts
+  // Symmetrical SSR-safe static SVG upward convergence curves across all 6 official hosts
   const agentConduits = useMemo(() => {
     const count = Math.max(1, hosts.length);
     const mid = (count - 1) / 2;
@@ -766,9 +758,9 @@ export function HeroSection() {
               </svg>
             </div>
 
-            {/* 7 Frameless macOS-Dock Style Official Agent Squircles (ZERO Double-Boxing!) */}
+            {/* 6 Frameless macOS-Dock Style Official Agent Squircles (ZERO Double-Boxing!) */}
             <div className="w-full max-w-[490px] pt-0.5">
-              <div className="flex flex-wrap items-start justify-center gap-x-3 gap-y-3 sm:grid sm:grid-cols-7 sm:gap-x-1 sm:gap-y-0">
+              <div className="flex flex-wrap items-start justify-center gap-x-3 gap-y-3 sm:grid sm:grid-cols-6 sm:gap-x-1 sm:gap-y-0">
                 {hosts.map((host) => (
                   <div key={host.id} className="group flex flex-col items-center">
                     <AgentIcon

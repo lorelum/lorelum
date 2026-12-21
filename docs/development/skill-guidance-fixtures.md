@@ -26,7 +26,7 @@ Use these scenarios to review the observable behavior of Lorelum's generated por
 
 **Expected:** run `lore pack list --details` once and reuse that Catalog; do not list merely because a task started or when only reading a known exact Practice ID. If a usable Catalog is already in context, reuse it without another list.
 
-## Hook-injected hosts (Claude Code, Codex, WorkBuddy, ZCode)
+## Hook-injected hosts (Codex, WorkBuddy, ZCode)
 
 **Given:** SessionStart injected an Installed Pack Catalog with Pack names and routing hints, but no resource locators.
 

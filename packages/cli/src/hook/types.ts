@@ -2,7 +2,7 @@ import type { SessionRef } from "../runtime/session-ref.js";
 import type { JsonValue, OutputWriter } from "../output/protocol.js";
 import type { Logger } from "@lorelum/log";
 
-export type HookHost = "agy" | "codex" | "claude" | "cursor" | "workbuddy" | "zcode" | "omp";
+export type HookHost = "agy" | "codex" | "cursor" | "workbuddy" | "zcode" | "omp";
 export type JsonObject = Extract<JsonValue, Readonly<Record<string, unknown>>>;
 export type ShellSyntax = "posix" | "powershell" | "cmd" | "fish" | "unknown";
 

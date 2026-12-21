@@ -28,10 +28,6 @@ export const guidanceProfiles = {
     description: injectedCatalogDescription,
     catalog: subagentManagedCatalog,
   },
-  claude: {
-    description: injectedCatalogDescription,
-    catalog: sharedCatalog,
-  },
   codex: {
     description: injectedCatalogDescription,
     catalog: sharedCatalog,

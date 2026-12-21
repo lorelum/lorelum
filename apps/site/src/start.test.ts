@@ -226,7 +226,7 @@ describe("public/_headers Cloudflare Static Assets matching", () => {
       "/og/lorelum-og.png",
       "/assets/main.js",
       "/brand/lorelum-icon.svg",
-      "/logos/claude.svg",
+      "/logos/agents/codex.svg",
       "/images/avatars/alex.jpg",
       "/favicon.ico",
       "/icon-192.png",

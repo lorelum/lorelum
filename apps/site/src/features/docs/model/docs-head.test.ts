@@ -44,7 +44,7 @@ describe("docsDocumentTitle", () => {
   });
 
   test("adds integration suffix for host guides without changing regular pages", () => {
-    for (const host of ["codex", "claude", "cursor", "omp", "agy", "workbuddy", "zcode"]) {
+    for (const host of ["codex", "cursor", "omp", "agy", "workbuddy", "zcode"]) {
       expect(docsDocumentTitle("en", "Host", [host])).toBe("Host Integration | Lorelum");
       expect(docsDocumentTitle("zh", "Host", [host])).toBe("Host 接入指南 | Lorelum");
     }

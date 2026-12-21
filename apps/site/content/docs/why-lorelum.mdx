@@ -10,7 +10,7 @@ The gap is rarely raw coding ability. It is **missing engineering judgment at th
 
 ## Why loading hundreds of static rules breaks down
 
-`AGENTS.md`, `CLAUDE.md`, and global instructions work well for a small set of repository-wide invariants. They stop scaling once experience grows to hundreds or thousands of rules:
+`AGENTS.md` and global instructions work well for a small set of repository-wide invariants. They stop scaling once experience grows to hundreds or thousands of rules:
 
 - **More rules lower per-rule compliance:** stuffing every deployment rule, concurrency invariant, UI guideline, and review checklist into every turn dilutes attention. Research shows frontier models drop to ~68% compliance at 500 simultaneous instructions ([*IFScale*, NeurIPS 2025](https://arxiv.org/abs/2507.11538)), and recall degrades in the middle of long contexts ([*Lost in the Middle*, TACL 2024](https://arxiv.org/abs/2307.03172)).
 - **Drift is silent:** an agent does not warn you when it ignores rule #247. It ships code that looks fine until you catch the violation yourself.
@@ -44,7 +44,7 @@ No heavyweight external review orchestrator, and no brittle glue between a stand
 
 ## Team alignment, institutional knowledge, and the Pack ecosystem
 
-For engineering teams, scattered judgment hurts even more. Teammates often use different coding agents—Codex, Oh-My-Pi, Antigravity, Claude Code, Cursor—while architecture invariants, postmortem lessons, release checklists, and review standards stay buried in wikis, chat threads, or senior engineers' heads. New hires ramp slowly, and agents drift away from team conventions.
+For engineering teams, scattered judgment hurts even more. Teammates often use different coding agents—Codex, Oh-My-Pi, Antigravity, Cursor—while architecture invariants, postmortem lessons, release checklists, and review standards stay buried in wikis, chat threads, or senior engineers' heads. New hires ramp slowly, and agents drift away from team conventions.
 
 Lorelum turns that knowledge into **reviewable, versioned, host-agnostic Knowledge Packs**:
 
