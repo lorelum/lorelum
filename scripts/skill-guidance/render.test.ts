@@ -30,27 +30,40 @@ test("shared retrieval, resource, and recovery contracts are present for every p
       "skip `lore query` and `lore pack list --details` for that read",
     );
     expect(rendered.skill).toContain("lore query ");
-    expect(rendered.skill).toContain("Do not pack unrelated mechanisms into one broad query.");
+    expect(rendered.skill).toContain(
+      "Do not pack unrelated mechanisms into one broad query; run separate queries sequentially.",
+    );
     expect(rendered.skill).toContain("Do not treat an initial prompt-based query as final.");
     expect(rendered.skill).toContain(
       "if a material decision still needs guidance and no exact ID applies, query before implementing.",
     );
     expect(rendered.skill).toContain(
-      "Whenever reading code or diffs exposes a new risk boundary not covered by Practices you already read",
+      "When reading code or diffs exposes a new, task-relevant risk boundary that needs a decision, is not covered by Practices you already read",
     );
     expect(rendered.skill).toContain(
-      "and no exact ID applies, run a focused follow-up `lore query`.",
+      "and has no applicable exact ID, run a focused follow-up `lore query`.",
     );
     expect(rendered.skill).toContain(
-      "at most one query per distinct uncovered boundary (excluding recovery retries); skip splitting on a single-concern task and do not re-query during routine edits or test runs:",
+      "at most one query per distinct uncovered boundary (excluding recovery retries or one refinement after missing key context); skip splitting on a single-concern task and do not re-query during routine edits or test runs:",
     );
-    expect(rendered.skill).toContain(
-      "# Split independent risk boundaries in one task into separate focused queries:",
+    const findStart = rendered.skill.indexOf("## Find and read guidance");
+    const findEnd = rendered.skill.indexOf("## Use linked Pack resources");
+    expect(findStart).toBeGreaterThan(-1);
+    expect(findEnd).toBeGreaterThan(findStart);
+    const findSection = rendered.skill.slice(findStart, findEnd);
+    const splitComment =
+      "# Split independent risk boundaries in one task into separate focused queries:";
+    const followUpComment =
+      "# Follow up if reading target code exposes another uncovered boundary:";
+    expect(findSection).toContain(splitComment);
+    expect(findSection).toContain(followUpComment);
+    const splitBlock = findSection.slice(
+      findSection.indexOf(splitComment),
+      findSection.indexOf(followUpComment),
     );
-    expect(rendered.skill).toContain(
-      "# Follow up if reading target code exposes another uncovered boundary:",
-    );
-    expect(rendered.skill.match(/^lore query "/gm)?.length).toBe(3);
+    const followUpBlock = findSection.slice(findSection.indexOf(followUpComment));
+    expect(splitBlock.match(/^lore query "/gm)?.length).toBe(2);
+    expect(followUpBlock.match(/^lore query "/gm)?.length).toBe(1);
     expect(rendered.skill).toContain("lore pack list <pack-name>");
     expect(rendered.skill).toContain(
       "Run documented commands (`lore query`, `lore get`, `lore pack list`) directly without checking `--help` first.",

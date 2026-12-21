@@ -40,7 +40,7 @@ Use these scenarios to review the observable behavior of Lorelum's generated por
 
 **When:** the Agent investigates and implements the change.
 
-**Expected:** split independent uncovered risk boundaries into separate focused `lore query` calls rather than packing unrelated concerns into one combined query. When the prompt only states a symptom, inspect the target code first if needed to ground the query before implementing; if an earlier prompt-based query was already run, do not treat it as final—issue a focused follow-up `lore query` for any newly exposed uncovered risk boundary, then `lore get <practice-id>` before applying.
+**Expected:** split independent uncovered risk boundaries into separate focused `lore query` calls run sequentially rather than packing unrelated concerns into one combined query. When the prompt only states a symptom, inspect the target code first if needed—then, if a material decision still needs guidance and no exact ID applies, query before implementing. If an earlier prompt-based query was already run, do not treat it as final—when reading code or diffs exposes a new, task-relevant risk boundary that needs a decision, is not covered by already-read Practices, and has no applicable exact ID, issue a focused follow-up `lore query`, then `lore get <practice-id>` before applying.
 
 ## Single-concern task restraint
 

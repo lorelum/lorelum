@@ -36,4 +36,4 @@
 ## 3. 已披露边界与独立观察
 
 1. **宿主覆盖范围**：本轮双宿主对照覆盖 **Antigravity (`gemini-4-neon-high`)** 与 **OMP (`openai/gpt-6.3-astra / medium`)** 两类宿主及两类模型家族；Codex 宿主尚未纳入本轮实机对照，待后续在可用 Codex 环境下补测。
-2. **并行拆查触发本地嵌入 `embedding.busy`**：OMP T1 同轮并行发出 4 条 `lore query` 时，3 条命中单线程嵌入忙错误（随后模型改为串行重试全部成功）。该问题归属本地 Backend 请求排队能力，不在本改动范围。
+2. **并行拆查触发本地嵌入 `embedding.busy`**：OMP T1 同轮并行发出 4 条 `lore query` 时，3 条命中单线程嵌入忙错误（随后模型改为串行重试全部成功）。本次已在模板补充 `run separate queries sequentially` 作为轻量防护，避免并行工具调用宿主在非阻断不重试规则下丢弃后续拆查；根本的并发请求排队仍归属后续 Backend 侧改进。
