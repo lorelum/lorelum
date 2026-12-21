@@ -341,3 +341,83 @@ test("only configured preparation routes are exposed", async () => {
   ).toBe(404);
   expect((await f.request("/model/status")).status).toBe(200);
 });
+
+test("concurrent /embeddings HTTP requests queue cleanly and client abort evicts queued waiters", async () => {
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((resolve) => {
+    releaseFirst = resolve;
+  });
+  let enteredFirst!: () => void;
+  const firstEntered = new Promise<void>((resolve) => {
+    enteredFirst = resolve;
+  });
+  let enteredAbortedEmbed!: () => void;
+  const abortedEmbedQueued = new Promise<void>((resolve) => {
+    enteredAbortedEmbed = resolve;
+  });
+  const dispatched: string[] = [];
+  const f = fixture({
+    createRuntime: () => ({
+      start: async () => "cpu",
+      stop: async () => {},
+      exited: new Promise(() => {}),
+      async encodeBatch(inputs) {
+        dispatched.push(inputs[0]!);
+        if (dispatched.length === 1) {
+          enteredFirst();
+          await firstGate;
+        }
+        return inputs.map(() => [1, ...Array<number>(383).fill(0)]);
+      },
+    }),
+  });
+  await f.embedding.load();
+
+  const observedService = {
+    ...f.embedding,
+    embed(
+      kind: "query" | "document",
+      inputs: readonly string[],
+      options?: { readonly signal?: AbortSignal | undefined },
+    ) {
+      const result = f.embedding.embed(kind, inputs, options);
+      if (inputs[0] === "aborted") {
+        expect(options?.signal?.aborted).toBe(false);
+        enteredAbortedEmbed();
+      }
+      return result;
+    },
+  };
+  const controller = embeddingController(observedService, () => true);
+
+  const req1 = f.request("/embeddings", "POST", { kind: "query", inputs: ["first"] });
+  await firstEntered;
+
+  const abortController = new AbortController();
+  const abortedReq = controller.handle(
+    new Request("http://127.0.0.1/internal/v1/embeddings", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ kind: "query", inputs: ["aborted"] }),
+      signal: abortController.signal,
+    }),
+  );
+  // Wait until the HTTP body is parsed and the request is actually seated in the service queue.
+  await abortedEmbedQueued;
+
+  const req2 = f.request("/embeddings", "POST", { kind: "query", inputs: ["second"] });
+
+  abortController.abort(new Error("http disconnect"));
+  const abortedRes = await abortedReq;
+  expect(abortedRes.status).toBe(503);
+  expect(await abortedRes.json()).toMatchObject({
+    error: { code: "embedding.deadline-exceeded" },
+  });
+
+  releaseFirst();
+  const [res1, res2] = await Promise.all([req1, req2]);
+  expect(res1.status).toBe(200);
+  expect(res2.status).toBe(200);
+  expect(dispatched).toEqual(["first", "second"]);
+  await f.embedding.unload();
+});

@@ -22,7 +22,7 @@ const identity = {
   protocolVersion: PROTOCOL_VERSION,
 } as const;
 
-function request(body: unknown): Request {
+function request(body: unknown, signal?: AbortSignal): Request {
   return new Request("http://127.0.0.1/internal/v1/query", {
     method: "POST",
     headers: {
@@ -31,6 +31,7 @@ function request(body: unknown): Request {
       "content-type": "application/json",
     },
     body: JSON.stringify(body),
+    ...(signal === undefined ? {} : { signal }),
   });
 }
 
@@ -460,7 +461,12 @@ test("uses the Store target runtime whenever semantic query supplies a cache roo
         retrievalMethod: "multi-view-vector",
       },
       query: { text: "deployment" },
-      policy: { maxWaitMs: 5000, minCoveragePercent: 80, ranking: "rrf60" },
+      policy: {
+        maxWaitMs: 5000,
+        minCoveragePercent: 80,
+        ranking: "rrf60",
+        signal: expect.any(AbortSignal),
+      },
     },
   ]);
 });
@@ -572,4 +578,35 @@ test("returns the preparation ID without a ranking while the model is preparing"
   );
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual(pending);
+});
+
+test("forwards HTTP request abort signal to semanticRuntime.query", async () => {
+  let receivedSignal: AbortSignal | undefined;
+  const instance = app(
+    { query: async () => ({ mode: "keyword", results: [] }) },
+    createContentAddressedSemanticRuntimeStub({
+      async query(_root, _target, _query, policy) {
+        receivedSignal = policy.signal;
+        return {
+          mode: "semantic",
+          ranking: "rrf60",
+          profileId: "test-profile",
+          results: [],
+          coverage: "complete",
+        };
+      },
+    }),
+  );
+  const abortController = new AbortController();
+  const response = await instance.handle(
+    request(
+      { storageRoot: "/tmp/query-controller", query: { text: "signal" } },
+      abortController.signal,
+    ),
+  );
+  expect(response.status).toBe(200);
+  expect(receivedSignal).toBeDefined();
+  expect(receivedSignal?.aborted).toBe(false);
+  abortController.abort(new Error("client closed"));
+  expect(receivedSignal?.aborted).toBe(true);
 });

@@ -49,7 +49,8 @@ export function embeddingController(service: EmbeddingService, available: () => 
     )
     .post(
       BACKEND_ROUTES.embeddings,
-      ({ body }) => invoke(() => service.embed(body.kind, body.inputs)),
+      ({ body, request }) =>
+        invoke(() => service.embed(body.kind, body.inputs, { signal: request.signal })),
       { body: embeddingRequestSchema },
     );
 }

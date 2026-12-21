@@ -34,6 +34,7 @@ import { BackendError } from "../../protocol/errors";
 import { resolveRequestedRetrievalMethod } from "../../protocol/retrieval-method";
 import { EmbeddingError, embeddingErrorCodes } from "../embedding/errors";
 import type { PreparationDiagnosticContext } from "../embedding/service";
+import type { CancellableEmbeddingPort } from "../index/embedding-adapter";
 import type { ModelPreparation, ModelStatus } from "../embedding/dto";
 import type { IndexOperation, IndexOperationErrorCode, IndexStatus } from "../index/model";
 import type { QueryRanking } from "./model";
@@ -159,6 +160,7 @@ interface QueryPolicy {
   readonly ranking: QueryRanking;
   readonly maxWaitMs: number;
   readonly minCoveragePercent: number;
+  readonly signal?: AbortSignal | undefined;
 }
 interface SemanticTarget {
   readonly kind: "project" | "store";
@@ -216,7 +218,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     >,
     private readonly encoding: EncodingContract,
     private readonly documentEmbedding: EmbeddingPort,
-    private readonly queryEmbedding: EmbeddingPort,
+    private readonly queryEmbedding: CancellableEmbeddingPort,
     private readonly modelPreparation: ContentAddressedSemanticModelPreparation,
     private readonly onIndexActivityChange?: (active: boolean) => Promise<void>,
     private readonly diagnostics: LogEmitter = noopEmitter,
@@ -417,7 +419,18 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       : this.storeTarget(root, request);
   }
 
-  private progress(target: SemanticTarget): ContentAddressedSemanticProgressService {
+  private queryEmbeddingFor(signal?: AbortSignal): EmbeddingPort {
+    if (signal === undefined) return this.queryEmbedding;
+    return {
+      maxBatchSize: this.queryEmbedding.maxBatchSize,
+      embed: (inputs) => this.queryEmbedding.embed(inputs, { signal }),
+    };
+  }
+
+  private progress(
+    target: SemanticTarget,
+    queryEmbedding: EmbeddingPort = this.queryEmbedding,
+  ): ContentAddressedSemanticProgressService {
     return new ContentAddressedSemanticProgressService(
       target.corpus,
       target.cacheRoot,
@@ -425,7 +438,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       this.documentEmbedding,
       undefined,
       undefined,
-      this.queryEmbedding,
+      queryEmbedding,
     );
   }
 
@@ -659,13 +672,14 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     policy: QueryPolicy,
     diagnosticContext?: PreparationDiagnosticContext,
   ): Promise<ContentAddressedSemanticQueryResult> {
-    const progress = this.progress(target);
+    const queryEmbedding = this.queryEmbeddingFor(policy.signal);
+    const progress = this.progress(target, queryEmbedding);
     const complete = async () => {
       const services = createContentAddressedSemanticServices(
         target.corpus,
         target.cacheRoot,
         target.execution,
-        this.queryEmbedding,
+        queryEmbedding,
         policy.ranking,
         target.targetSlotId,
       );

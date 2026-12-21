@@ -96,6 +96,7 @@ export function queryController(
                     ranking: resolveRequestedQueryRanking(body.query),
                     maxWaitMs: body.query.maxWaitMs ?? 3_000,
                     minCoveragePercent: body.query.minCoveragePercent ?? 0,
+                    signal: request.signal,
                   },
                   { traceId, requestId, diagnosticLevel },
                 );
