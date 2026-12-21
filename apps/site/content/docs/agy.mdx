@@ -8,7 +8,7 @@ Antigravity (hereafter `agy`, matching its CLI command) shares `~/.gemini/config
 
 ## Before you start
 
-Complete [Quickstart](./quickstart) with a `lore` CLI release that supports `lore hook agy` (newer than `0.1.0-alpha.7`; older builds fail open without blocking commands) and at least one installed Pack. Shell session recording is supported on macOS/Linux (Windows skips command rewriting while keeping `lore query`/`get` working).
+Complete [Quickstart](./quickstart) with a `lore` CLI release that supports `lore hook agy` (newer than `0.1.0-alpha.7`; older builds fail open without blocking commands) and at least one installed Pack. Shell session recording is supported on macOS, Linux, and Windows PowerShell.
 
 ## Install
 
@@ -32,7 +32,7 @@ Use Lorelum to check relevant Practices before we design or review this change.
 
 ## Supported features
 
-- **Included:** Lorelum Skill (`/lorelum`), CLI `get`/`query`, Main Pack Catalog, `run_command` session recording (macOS/Linux; Antigravity shows a one-line `CommandLine` transparency notice when prepending session env vars, and Windows skips rewriting), originating-Main read hints for `invoke_subagent` subagents, opt-in subagent Pack Catalog, and Main post-compaction refresh (Pack Catalog and read candidates).
+- **Included:** Lorelum Skill (`/lorelum`), CLI `get`/`query`, Main Pack Catalog, `run_command` session recording (macOS/Linux POSIX shells and Windows PowerShell; Antigravity shows a one-line `CommandLine` transparency notice when prepending session env vars), originating-Main read hints for `invoke_subagent` subagents, opt-in subagent Pack Catalog, and Main post-compaction refresh (Pack Catalog and read candidates).
 - **Limits:** `/swarm` workers do not run user plugin Hooks/Skills (workers can still call `lore` directly or receive Practice IDs from the coordinator).
 - Shared command env-var prepending behavior is documented in [Agent integration](./agent-setup#why-environment-assignments-appear-before-commands). Compare all hosts in the [capability matrix](./agent-setup#host-capabilities).
 
@@ -59,6 +59,6 @@ Or remove it from **Customizations > Installed** in the Antigravity App. Your `l
 1. Run `agy plugin list` to confirm `lorelum` is installed and enabled.
 2. Confirm `lore --version` works in Antigravity's environment and supports `lore hook agy`.
 3. Start a new conversation after installing or updating.
-4. If subagents miss read hints, ensure the local Backend was running during Main's `lore get` on macOS/Linux.
+4. If subagents miss read hints, ensure the local Backend was running during Main's `lore get`.
 
 For query or model issues, see [Troubleshooting](./troubleshooting).

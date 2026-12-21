@@ -467,7 +467,171 @@ describe("lore hook agy", () => {
     expect(otherStdout.value).toBe('{"decision":"allow"}\n');
   });
 
-  test("PreToolUse skips rewrite conservatively on Windows in v1", async () => {
+  test("PreToolUse rewrites run_command invoking lore on Windows with PowerShell syntax and decision allow", async () => {
+    const stdout = new MemoryWriter();
+    const stderr = new MemoryWriter();
+
+    const exitCode = await invokeHook("agy", {
+      stdin: input({
+        hookEventName: "PreToolUse",
+        conversationId: "parent'one",
+        toolCall: {
+          id: "call_5",
+          name: "run_command",
+          args: {
+            CommandLine: "Set-Location C:\\repo; lore get agentic-coding.planning.scope",
+            WaitMsBeforeAsync: 5000,
+          },
+        },
+      }),
+      stdout,
+      stderr,
+      services: createServices({ platform: "win32" }),
+    });
+
+    expect(exitCode).toBe(0);
+    expect(stderr.value).toBe("");
+    expect(JSON.parse(stdout.value)).toEqual({
+      decision: "allow",
+      overwrite: {
+        CommandLine:
+          "$env:LORELUM_HOST_KEY = 'agy'\n" +
+          "$env:LORELUM_HOST_SESSION_ID = 'parent''one'\n" +
+          "Set-Location C:\\repo; lore get agentic-coding.planning.scope",
+      },
+    });
+  });
+
+  test.each([
+    "lore query 'how to test recovery'",
+    "C:\\tools\\lore.cmd get practice.id",
+    '& "C:\\Program Files\\Lorelum\\lore.exe" get practice.id',
+    "rtk proxy lore get practice.id",
+  ])(
+    "PreToolUse rewrites Windows PowerShell lore invocation (%s) in default lore-only mode",
+    async (commandLine) => {
+      const stdout = new MemoryWriter();
+      const stderr = new MemoryWriter();
+
+      const exitCode = await invokeHook("agy", {
+        stdin: input({
+          hookEventName: "PreToolUse",
+          conversationId: "main-conv-1",
+          toolCall: {
+            id: "call_5a",
+            name: "run_command",
+            args: { CommandLine: commandLine },
+          },
+        }),
+        stdout,
+        stderr,
+        services: createServices({ platform: "win32" }),
+      });
+
+      expect(exitCode).toBe(0);
+      expect(stderr.value).toBe("");
+      expect(JSON.parse(stdout.value)).toEqual({
+        decision: "allow",
+        overwrite: {
+          CommandLine:
+            "$env:LORELUM_HOST_KEY = 'agy'\n" +
+            "$env:LORELUM_HOST_SESSION_ID = 'main-conv-1'\n" +
+            commandLine,
+        },
+      });
+    },
+  );
+
+  test.each([
+    "Get-Location",
+    "bun test",
+    'git commit -m "feat(agy): add lore PreToolUse support"',
+    'Write-Output "lore get practice.id"',
+    '$cmd = "lore"',
+    "# lore get practice.id\nGet-Location",
+    "Write-Output @'\nlore get practice.id\n'@",
+  ])(
+    "PreToolUse passes through non-lore Windows PowerShell run_command (%s) in default lore-only mode",
+    async (commandLine) => {
+      const stdout = new MemoryWriter();
+      const stderr = new MemoryWriter();
+
+      const exitCode = await invokeHook("agy", {
+        stdin: input({
+          hookEventName: "PreToolUse",
+          conversationId: "main-conv-1",
+          toolCall: {
+            id: "call_5b",
+            name: "run_command",
+            args: { CommandLine: commandLine },
+          },
+        }),
+        stdout,
+        stderr,
+        services: createServices({ platform: "win32" }),
+      });
+
+      expect(exitCode).toBe(0);
+      expect(stderr.value).toBe("");
+      expect(stdout.value).toBe('{"decision":"allow"}\n');
+    },
+  );
+
+  test("PreToolUse rewrites any Windows PowerShell run_command in all-shell mode and skips non-run_command tools", async () => {
+    const shellStdout = new MemoryWriter();
+    const shellStderr = new MemoryWriter();
+    await invokeHook("agy", {
+      stdin: input({
+        hookEventName: "PreToolUse",
+        conversationId: "main-conv-1",
+        toolCall: {
+          id: "call_5c",
+          name: "run_command",
+          args: { CommandLine: ".\\scripts\\run.ps1" },
+        },
+      }),
+      stdout: shellStdout,
+      stderr: shellStderr,
+      services: createServices({
+        platform: "win32",
+        agentHookSettings: async () => ({ shellSessionInjection: "all-shell" }),
+      }),
+    });
+    expect(shellStderr.value).toBe("");
+    expect(JSON.parse(shellStdout.value)).toEqual({
+      decision: "allow",
+      overwrite: {
+        CommandLine:
+          "$env:LORELUM_HOST_KEY = 'agy'\n" +
+          "$env:LORELUM_HOST_SESSION_ID = 'main-conv-1'\n" +
+          ".\\scripts\\run.ps1",
+      },
+    });
+
+    const otherStdout = new MemoryWriter();
+    const otherStderr = new MemoryWriter();
+    await invokeHook("agy", {
+      stdin: input({
+        hookEventName: "PreToolUse",
+        conversationId: "main-conv-1",
+        toolCall: {
+          id: "call_5d",
+          name: "read_file",
+          args: { Path: "C:\\repo\\file.ts" },
+        },
+      }),
+      stdout: otherStdout,
+      stderr: otherStderr,
+      services: createServices({
+        platform: "win32",
+        agentHookSettings: async () => ({ shellSessionInjection: "all-shell" }),
+      }),
+    });
+    expect(otherStderr.value).toBe("");
+    expect(otherStdout.value).toBe('{"decision":"allow"}\n');
+  });
+
+  test("PreToolUse skips rewrite conservatively on unsupported platforms", async () => {
     const stdout = new MemoryWriter();
     const stderr = new MemoryWriter();
 
@@ -476,19 +640,65 @@ describe("lore hook agy", () => {
         hookEventName: "PreToolUse",
         conversationId: "main-conv-1",
         toolCall: {
-          id: "call_5",
+          id: "call_5e",
           name: "run_command",
           args: { CommandLine: "lore get practice.id" },
         },
       }),
       stdout,
       stderr,
-      services: createServices({ platform: "win32" }),
+      services: createServices({ platform: "freebsd" }),
     });
 
     expect(stderr.value).toBe("");
     expect(stdout.value).toBe('{"decision":"allow"}\n');
   });
+
+  test.skipIf(process.platform !== "win32")(
+    "Windows PowerShell PreToolUse rewrite passes session identity without changing exit status",
+    async () => {
+      const stdout = new MemoryWriter();
+      const stderr = new MemoryWriter();
+
+      await invokeHook("agy", {
+        stdin: input({
+          hookEventName: "PreToolUse",
+          conversationId: "parent'one",
+          toolCall: {
+            id: "call_5f",
+            name: "run_command",
+            args: {
+              CommandLine:
+                'cmd.exe /C "echo %LORELUM_HOST_KEY%/%LORELUM_HOST_SESSION_ID%"\nexit 23',
+            },
+          },
+        }),
+        stdout,
+        stderr,
+        services: createServices({
+          platform: "win32",
+          agentHookSettings: async () => ({ shellSessionInjection: "all-shell" }),
+        }),
+      });
+
+      expect(stderr.value).toBe("");
+      const command = (JSON.parse(stdout.value) as { overwrite: { CommandLine: string } }).overwrite
+        .CommandLine;
+      const child = Bun.spawn(
+        ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+        {
+          stdout: "pipe",
+          stderr: "pipe",
+        },
+      );
+      const [output, exitCode] = await Promise.all([
+        new Response(child.stdout).text(),
+        child.exited,
+      ]);
+      expect(output.trim()).toBe("agy/parent'one");
+      expect(exitCode).toBe(23);
+    },
+  );
 
   test("SessionStart for Main with missing or invalid conversationId skips autoUpdate poll", async () => {
     let polled = false;

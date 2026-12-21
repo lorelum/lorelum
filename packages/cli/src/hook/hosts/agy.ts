@@ -170,7 +170,12 @@ export function createAgyEndpoint(
         if (!isRecord(toolCall) || toolCall.name !== "run_command") {
           return { decision: "allow" };
         }
-        const syntax = platform === "darwin" || platform === "linux" ? "posix" : undefined;
+        const syntax =
+          platform === "win32"
+            ? "powershell"
+            : platform === "darwin" || platform === "linux"
+              ? "posix"
+              : undefined;
         if (syntax === undefined) {
           return { decision: "allow" };
         }
