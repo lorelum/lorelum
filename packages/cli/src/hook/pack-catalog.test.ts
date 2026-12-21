@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { DEFAULT_MAX_CHARACTERS, renderPackCatalog } from "./pack-catalog.js";
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_CHARACTERS, renderPackCatalog } from "./pack-catalog.js";
 
 describe("renderPackCatalog", () => {
   test("sorts, deduplicates, and normalizes summaries", () => {
@@ -267,5 +267,81 @@ describe("renderPackCatalog", () => {
       /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/,
     );
     expect(output).toContain("...");
+  });
+
+  test("enforces the default UTF-8 byte cap for multibyte CJK catalogs so Codex does not spill", () => {
+    const output = renderPackCatalog([
+      {
+        name: "a-cjk-heavy",
+        appliesTo: ["zh"],
+        description: "中文规范入口 `lore get a-cjk-heavy.start`。" + "中文详细说明".repeat(1_500),
+      },
+      {
+        name: "z-product-first-spec",
+        appliesTo: ["spec-driven-development"],
+        description:
+          "Run `lore get product-first-spec.planning.decide-spec-and-product-plan-gate` first.",
+      },
+    ]);
+
+    expect(output.length).toBeLessThanOrEqual(DEFAULT_MAX_CHARACTERS);
+    expect(Buffer.byteLength(output, "utf8")).toBeLessThanOrEqual(DEFAULT_MAX_BYTES);
+    expect(output).toContain("Catalog entries truncated.");
+    expect(output).toContain("lore get a-cjk-heavy.start");
+    expect(output).toContain(
+      "lore get product-first-spec.planning.decide-spec-and-product-plan-gate",
+    );
+  });
+
+  test("keeps short descriptions visible across uniform packs under tight per-pack quotas", () => {
+    for (const count of [122, 125, 130]) {
+      const packs = Array.from({ length: count }, (_, index) => ({
+        name: `p${100 + index}`,
+        appliesTo: ["frontend", "backend", "typescript", "javascript"],
+        description: "React only",
+      }));
+
+      const output = renderPackCatalog(packs);
+
+      expect(output.length).toBeLessThanOrEqual(DEFAULT_MAX_CHARACTERS);
+      const descriptionCount = output.match(/  Description: React only/g)?.length ?? 0;
+      expect(descriptionCount).toBe(count);
+    }
+  });
+
+  test("skips an oversized pack name instead of dropping later fitting pack names", () => {
+    const output = renderPackCatalog([
+      {
+        name: "a".repeat(9_000),
+        appliesTo: ["ts"],
+        description: "ok",
+      },
+      {
+        name: "b-fitting-pack",
+        appliesTo: ["ts"],
+        description: "ok",
+      },
+    ]);
+
+    expect(output.length).toBeLessThanOrEqual(DEFAULT_MAX_CHARACTERS);
+    expect(output).toContain("Catalog entries truncated.");
+    expect(output).toContain("- b-fitting-pack");
+    expect(output).not.toContain("- aaaa");
+  });
+
+  test("preserves the complete refresh command at the minimum 64-character budget", () => {
+    const output = renderPackCatalog(
+      [
+        {
+          name: "frontend",
+          appliesTo: ["ts"],
+          description: "x".repeat(500),
+        },
+      ],
+      { maxCharacters: 64 },
+    );
+
+    expect(output.length).toBeLessThanOrEqual(64);
+    expect(output).toContain("lore pack list --details");
   });
 });

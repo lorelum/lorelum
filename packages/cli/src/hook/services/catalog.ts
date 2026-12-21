@@ -1,7 +1,11 @@
 import type { SessionRef } from "../../runtime/session-ref.js";
 import type { ListService, StorageRoot } from "@lorelum/engine";
 import { resolveInvocationStorageRoot } from "../../store/storage-root.js";
-import { DEFAULT_MAX_CHARACTERS, renderInstalledPackCatalog } from "../pack-catalog.js";
+import {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_CHARACTERS,
+  renderInstalledPackCatalog,
+} from "../pack-catalog.js";
 import type { AutoUpdatePoller, CatalogReader, ReadHintReader } from "../types.js";
 
 /** Read installed Pack metadata without querying Practices or connecting to the Backend. */
@@ -38,6 +42,7 @@ export async function readCatalogWithReadHints(
   }
   const catalog = await services.readCatalog({
     maxCharacters: DEFAULT_MAX_CHARACTERS - (hints === undefined ? 0 : hints.length + 2),
+    maxBytes: DEFAULT_MAX_BYTES - (hints === undefined ? 0 : Buffer.byteLength(hints, "utf8") + 2),
   });
   return hints === undefined ? catalog : `${catalog}\n\n${hints}`;
 }

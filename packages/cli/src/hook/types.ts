@@ -11,7 +11,10 @@ export interface TextInput {
 }
 
 export interface CatalogReader {
-  readCatalog(options?: { readonly maxCharacters?: number }): Promise<string>;
+  readCatalog(options?: {
+    readonly maxCharacters?: number;
+    readonly maxBytes?: number;
+  }): Promise<string>;
 }
 
 export interface AutoUpdatePoller {

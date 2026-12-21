@@ -3,7 +3,11 @@ import type { ReadHint } from "@lorelum/backend/client";
 import type { ListPackDetailsResult } from "@lorelum/engine";
 import type { HookServiceOverrides } from "./command.js";
 import { invokeHook } from "./endpoint.test-helper.js";
-import { DEFAULT_MAX_CHARACTERS, renderInstalledPackCatalog } from "./pack-catalog.js";
+import {
+  DEFAULT_MAX_BYTES,
+  DEFAULT_MAX_CHARACTERS,
+  renderInstalledPackCatalog,
+} from "./pack-catalog.js";
 
 const details: ListPackDetailsResult = {
   generation: 1,
@@ -276,4 +280,51 @@ test("agy Main PreInvocation recovers bounded Catalog and read hints within the 
   expect(context).toContain(hint.title);
   expect(context).not.toContain(hint.digest);
   expect(readRecentHints.mock.calls).toEqual([["agy", "current-session"]]);
+});
+
+test("compact recovery keeps multibyte CJK Catalog and candidates within the shared UTF-8 byte budget", async () => {
+  const cjkDetails: ListPackDetailsResult = {
+    ...details,
+    packs: [
+      {
+        name: "a-cjk-pack",
+        version: "1.0.0",
+        packRoot: "/store/a-cjk-pack",
+        description: "中文入口 `lore get a-cjk-pack.entry`。" + "中文工程实践说明".repeat(900),
+      },
+      {
+        name: "z-product-first-spec",
+        version: "1.0.0",
+        packRoot: "/store/z-product-first-spec",
+        description:
+          "Run `lore get product-first-spec.planning.decide-spec-and-product-plan-gate`.",
+      },
+    ],
+  };
+  const cjkHints = Array.from({ length: 12 }, (_, index) => ({
+    ...hint,
+    id: `cjk.practice-${index}`,
+    title: "中文规范标题".repeat(12),
+    appliesWhen: "在设计或重构核心边界之前阅读".repeat(6),
+  }));
+  const { response } = await invoke(
+    "codex",
+    {
+      hook_event_name: "SessionStart",
+      source: "compact",
+      session_id: "current-session",
+    },
+    {
+      list: { listPackDetails: async () => cjkDetails },
+      practiceHints: { readRecentHints: async () => cjkHints },
+    },
+  );
+  const context = response.hookSpecificOutput!.additionalContext;
+  expect(context.length).toBeLessThanOrEqual(DEFAULT_MAX_CHARACTERS);
+  expect(Buffer.byteLength(context, "utf8")).toBeLessThanOrEqual(DEFAULT_MAX_BYTES);
+  expect(context).toContain("lore get a-cjk-pack.entry");
+  expect(context).toContain(
+    "lore get product-first-spec.planning.decide-spec-and-product-plan-gate",
+  );
+  expect(context).toContain("cjk.practice-0");
 });

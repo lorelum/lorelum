@@ -21,12 +21,16 @@ export interface InstalledPackCatalogEntry {
   readonly appliesTo: readonly string[];
 }
 
-// Default character cap for the shared Hook Pack Catalog across all supported hosts.
-// Stay comfortably below host limits: Claude Code caps Hook additionalContext at
-// 10,000 chars (leaving headroom for the optional <=400-char update notice and
-// separator), while Codex `hooks.json` `additionalContextLimit` (5000) is measured
-// in approximate tokens (~20,000 English chars; default 2,500 tokens is ~10,000).
+// Default character and UTF-8 byte caps for the shared Hook Pack Catalog across
+// all supported hosts. Claude Code caps Hook additionalContext at 10,000 chars
+// (leaving headroom for the optional <=400-char update notice and separator).
+// Codex `hooks.json` `additionalContextLimit` (5000) is measured in approximate
+// tokens (`ceil(utf8Bytes / 4)`, i.e. 20,000 UTF-8 bytes), so capping the
+// Catalog at 18,000 UTF-8 bytes prevents multibyte/CJK content (even with a
+// <=400-char CJK update notice or shared compact hints) from triggering Codex
+// output spill.
 export const DEFAULT_MAX_CHARACTERS = 8_000;
+export const DEFAULT_MAX_BYTES = 18_000;
 
 const CATALOG_HEADER = "Lorelum Installed Pack Catalog";
 const CATALOG_INTRO = "This compact catalog is a relevance hint, not complete guidance.";
@@ -34,16 +38,19 @@ const CATALOG_FOOTER =
   "For a matching task or decision, use the Lorelum Skill to retrieve detailed Practices. Do not infer that a Pack is irrelevant from missing description or stack scope.";
 const TRUNCATION_NOTE =
   "Catalog entries truncated. Other Packs may still be installed; run `lore pack list --details` to refresh when needed.";
-const MINIMAL_TRUNCATION_CONTEXT =
-  "Lorelum catalog truncated. Run `lore pack list --details` to refresh when needed.";
+// 50 ASCII chars/bytes: fits whole inside the minimum legal budget (64) so the
+// refresh command is never truncated.
+const MINIMAL_TRUNCATION_CONTEXT = "Catalog truncated. Run `lore pack list --details`.";
 const SCOPE_PREFIX = "\n  Stack scope: ";
 const DESCRIPTION_PREFIX = "\n  Description: ";
 const ELLIPSIS = "...";
 const MAX_WORD_BACKTRACK = 24;
 const MIN_MEANINGFUL_FIELD_VALUE = 12;
+const MIN_FIELD_FLOOR = 8;
 
 export interface RenderPackCatalogOptions {
   readonly maxCharacters?: number;
+  readonly maxBytes?: number;
 }
 
 /** Replace control characters with spaces and collapse whitespace runs. */
@@ -56,24 +63,56 @@ function comparePacks(left: InstalledPackCatalogEntry, right: InstalledPackCatal
   return left.name < right.name ? -1 : left.name > right.name ? 1 : 0;
 }
 
-function sliceSafeCodeUnits(text: string, maxLength: number): string {
-  if (maxLength <= 0) return "";
-  if (text.length <= maxLength) return text;
-  let end = maxLength;
-  const lastCode = text.charCodeAt(end - 1);
-  if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
-    end -= 1;
-  }
-  return text.slice(0, end);
+function utf8ByteLength(text: string): number {
+  return Buffer.byteLength(text, "utf8");
 }
 
-function truncateValue(value: string, maxLength: number): string {
-  if (maxLength <= 0) return "";
-  if (value.length <= maxLength) return value;
-  const contentBudget = maxLength - ELLIPSIS.length;
-  if (contentBudget <= 0) return "";
+function sliceSafeWithinBudget(text: string, maxChars: number, maxBytes: number): string {
+  if (maxChars <= 0 || maxBytes <= 0) return "";
+  let end = Math.min(text.length, maxChars);
+  if (end < text.length) {
+    const lastCode = text.charCodeAt(end - 1);
+    if (lastCode >= 0xd800 && lastCode <= 0xdbff) {
+      end -= 1;
+    }
+  }
+  const candidate = text.slice(0, end);
+  if (utf8ByteLength(candidate) <= maxBytes) return candidate;
 
-  let cut = sliceSafeCodeUnits(value, contentBudget);
+  let bytes = 0;
+  let index = 0;
+  while (index < end) {
+    const code = text.charCodeAt(index);
+    let charLen = 1;
+    let charBytes = 1;
+    if (code >= 0xd800 && code <= 0xdbff && index + 1 < end) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        charLen = 2;
+        charBytes = 4;
+      } else {
+        charBytes = 3;
+      }
+    } else if (code >= 0x800) {
+      charBytes = 3;
+    } else if (code >= 0x80) {
+      charBytes = 2;
+    }
+    if (bytes + charBytes > maxBytes) break;
+    bytes += charBytes;
+    index += charLen;
+  }
+  return text.slice(0, index);
+}
+
+function truncateValue(value: string, maxChars: number, maxBytes: number): string {
+  if (maxChars <= 0 || maxBytes <= 0) return "";
+  if (value.length <= maxChars && utf8ByteLength(value) <= maxBytes) return value;
+  const contentCharBudget = maxChars - ELLIPSIS.length;
+  const contentByteBudget = maxBytes - ELLIPSIS.length;
+  if (contentCharBudget <= 0 || contentByteBudget <= 0) return "";
+
+  let cut = sliceSafeWithinBudget(value, contentCharBudget, contentByteBudget);
   if (cut.length === 0) return "";
 
   const nextChar = value[cut.length];
@@ -82,7 +121,7 @@ function truncateValue(value: string, maxLength: number): string {
     if (
       lastSpace > 0 &&
       cut.length - lastSpace <= MAX_WORD_BACKTRACK &&
-      lastSpace >= Math.floor(contentBudget / 2)
+      lastSpace >= Math.floor(cut.length / 2)
     ) {
       cut = cut.slice(0, lastSpace);
     }
@@ -90,7 +129,7 @@ function truncateValue(value: string, maxLength: number): string {
 
   cut = cut.trimEnd();
   if (cut.length === 0) {
-    cut = sliceSafeCodeUnits(value, contentBudget).trimEnd();
+    cut = sliceSafeWithinBudget(value, contentCharBudget, contentByteBudget).trimEnd();
   }
   return cut.length === 0 ? "" : `${cut}${ELLIPSIS}`;
 }
@@ -110,10 +149,16 @@ function renderPackWithinBudget(
   pack: InstalledPackCatalogEntry,
   nameLine: string,
   fullRendered: string,
-  extraBudget: number,
+  extraChars: number,
+  extraBytes: number,
 ): string {
-  if (extraBudget >= fullRendered.length - nameLine.length) return fullRendered;
-  if (extraBudget <= 0) return nameLine;
+  if (
+    extraChars >= fullRendered.length - nameLine.length &&
+    extraBytes >= utf8ByteLength(fullRendered) - utf8ByteLength(nameLine)
+  ) {
+    return fullRendered;
+  }
+  if (extraChars <= 0 || extraBytes <= 0) return nameLine;
 
   const scopeValue = pack.appliesTo.length > 0 ? pack.appliesTo.join(", ") : undefined;
   const descValue =
@@ -122,60 +167,106 @@ function renderPackWithinBudget(
   if (scopeValue === undefined && descValue === undefined) return nameLine;
 
   if (scopeValue !== undefined && descValue === undefined) {
-    const truncatedScope = truncateValue(scopeValue, extraBudget - SCOPE_PREFIX.length);
+    const truncatedScope = truncateValue(
+      scopeValue,
+      extraChars - SCOPE_PREFIX.length,
+      extraBytes - SCOPE_PREFIX.length,
+    );
     return truncatedScope === "" ? nameLine : `${nameLine}${SCOPE_PREFIX}${truncatedScope}`;
   }
 
   if (scopeValue === undefined && descValue !== undefined) {
-    const truncatedDesc = truncateValue(descValue, extraBudget - DESCRIPTION_PREFIX.length);
+    const truncatedDesc = truncateValue(
+      descValue,
+      extraChars - DESCRIPTION_PREFIX.length,
+      extraBytes - DESCRIPTION_PREFIX.length,
+    );
     return truncatedDesc === "" ? nameLine : `${nameLine}${DESCRIPTION_PREFIX}${truncatedDesc}`;
   }
 
-  // Both Stack scope and Description are present and exceed extraBudget together.
-  const fullScopeLineLength = SCOPE_PREFIX.length + scopeValue!.length;
-  const minCombinedBudget =
-    SCOPE_PREFIX.length +
-    MIN_MEANINGFUL_FIELD_VALUE +
-    DESCRIPTION_PREFIX.length +
-    MIN_MEANINGFUL_FIELD_VALUE;
+  // Both Stack scope and Description are present and exceed the available summary budget together.
+  const scopeValueBytes = utf8ByteLength(scopeValue!);
+  const descValueBytes = utf8ByteLength(descValue!);
+  const fullScopeChars = SCOPE_PREFIX.length + scopeValue!.length;
+  const fullScopeBytes = SCOPE_PREFIX.length + scopeValueBytes;
+  const fullDescChars = DESCRIPTION_PREFIX.length + descValue!.length;
+  const fullDescBytes = DESCRIPTION_PREFIX.length + descValueBytes;
 
-  let scopeBudget = fullScopeLineLength;
+  const scopeFloorChars = SCOPE_PREFIX.length + Math.min(scopeValue!.length, MIN_FIELD_FLOOR);
+  const scopeFloorBytes = SCOPE_PREFIX.length + Math.min(scopeValueBytes, MIN_FIELD_FLOOR * 3);
+  const descFloorChars = DESCRIPTION_PREFIX.length + Math.min(descValue!.length, MIN_FIELD_FLOOR);
+  const descFloorBytes = DESCRIPTION_PREFIX.length + Math.min(descValueBytes, MIN_FIELD_FLOOR * 3);
+
+  const descDesiredMinChars =
+    DESCRIPTION_PREFIX.length + Math.min(descValue!.length, MIN_MEANINGFUL_FIELD_VALUE);
+  const descDesiredMinBytes =
+    DESCRIPTION_PREFIX.length + Math.min(descValueBytes, MIN_MEANINGFUL_FIELD_VALUE * 3);
+
+  let scopeCharCap = fullScopeChars;
+  let scopeByteCap = fullScopeBytes;
   if (
-    extraBudget - fullScopeLineLength < DESCRIPTION_PREFIX.length + MIN_MEANINGFUL_FIELD_VALUE &&
-    fullScopeLineLength > Math.floor(extraBudget / 2) &&
-    extraBudget >= minCombinedBudget
+    (extraChars - fullScopeChars < descDesiredMinChars ||
+      extraBytes - fullScopeBytes < descDesiredMinBytes) &&
+    extraChars >= scopeFloorChars + descFloorChars &&
+    extraBytes >= scopeFloorBytes + descFloorBytes
   ) {
-    scopeBudget = Math.min(
-      fullScopeLineLength,
-      Math.max(SCOPE_PREFIX.length + MIN_MEANINGFUL_FIELD_VALUE, Math.floor(extraBudget / 3)),
+    const targetDescChars = Math.min(
+      fullDescChars,
+      Math.max(descFloorChars, Math.ceil((extraChars * 2) / 3)),
+    );
+    const targetDescBytes = Math.min(
+      fullDescBytes,
+      Math.max(descFloorBytes, Math.ceil((extraBytes * 2) / 3)),
+    );
+    scopeCharCap = Math.min(
+      fullScopeChars,
+      Math.max(scopeFloorChars, extraChars - targetDescChars),
+    );
+    scopeByteCap = Math.min(
+      fullScopeBytes,
+      Math.max(scopeFloorBytes, extraBytes - targetDescBytes),
     );
   }
 
   let result = nameLine;
-  let remaining = extraBudget;
-  if (scopeBudget <= remaining) {
-    const scopeText = truncateValue(scopeValue!, scopeBudget - SCOPE_PREFIX.length);
+  let remainingChars = extraChars;
+  let remainingBytes = extraBytes;
+  if (scopeCharCap <= remainingChars && scopeByteCap <= remainingBytes) {
+    const scopeText = truncateValue(
+      scopeValue!,
+      scopeCharCap - SCOPE_PREFIX.length,
+      scopeByteCap - SCOPE_PREFIX.length,
+    );
     if (scopeText !== "") {
       const scopeSegment = `${SCOPE_PREFIX}${scopeText}`;
       result += scopeSegment;
-      remaining -= scopeSegment.length;
+      remainingChars -= scopeSegment.length;
+      remainingBytes -= utf8ByteLength(scopeSegment);
     }
   } else {
-    const scopeText = truncateValue(scopeValue!, remaining - SCOPE_PREFIX.length);
+    const scopeText = truncateValue(
+      scopeValue!,
+      remainingChars - SCOPE_PREFIX.length,
+      remainingBytes - SCOPE_PREFIX.length,
+    );
     if (scopeText !== "") {
       return `${nameLine}${SCOPE_PREFIX}${scopeText}`;
     }
     return nameLine;
   }
 
-  const descText = truncateValue(descValue!, remaining - DESCRIPTION_PREFIX.length);
+  const descText = truncateValue(
+    descValue!,
+    remainingChars - DESCRIPTION_PREFIX.length,
+    remainingBytes - DESCRIPTION_PREFIX.length,
+  );
   if (descText !== "") {
     result += `${DESCRIPTION_PREFIX}${descText}`;
   }
   return result;
 }
 
-/** Max-min fair (water-filling) allocation of summary characters across all Packs. */
+/** Max-min fair (water-filling) allocation of summary units across all Packs. */
 function allocateSummaryBudgets(needs: readonly number[], totalExtra: number): number[] {
   const allocations = new Array<number>(needs.length).fill(0);
   let remaining = totalExtra;
@@ -212,12 +303,6 @@ function allocateSummaryBudgets(needs: readonly number[], totalExtra: number): n
   return allocations;
 }
 
-function truncate(text: string, maxCharacters: number, suffix: string): string {
-  if (text.length <= maxCharacters) return text;
-  const available = Math.max(0, maxCharacters - suffix.length);
-  return sliceSafeCodeUnits(text, available).trimEnd() + suffix;
-}
-
 function renderContext(body: string, truncationNote?: string): string {
   return [CATALOG_HEADER, CATALOG_INTRO, body, truncationNote, CATALOG_FOOTER]
     .filter((section): section is string => section !== undefined && section !== "")
@@ -232,6 +317,12 @@ export function renderPackCatalog(
   const maxCharacters = options.maxCharacters ?? DEFAULT_MAX_CHARACTERS;
   if (!Number.isSafeInteger(maxCharacters) || maxCharacters < 64) {
     throw new RangeError("Pack Catalog character budget must be an integer of at least 64.");
+  }
+  const maxBytes =
+    options.maxBytes ??
+    (options.maxCharacters === undefined ? DEFAULT_MAX_BYTES : maxCharacters * 3);
+  if (!Number.isSafeInteger(maxBytes) || maxBytes < 64) {
+    throw new RangeError("Pack Catalog byte budget must be an integer of at least 64.");
   }
 
   // The manifest guarantees unique active Pack names; keep the first entry in
@@ -255,37 +346,64 @@ export function renderPackCatalog(
       ? "No installed Knowledge Packs are currently available."
       : fullEntries.join("\n");
   const complete = renderContext(body);
-  if (complete.length <= maxCharacters) return complete;
+  if (complete.length <= maxCharacters && utf8ByteLength(complete) <= maxBytes) return complete;
 
   const preservedContext = renderContext("", TRUNCATION_NOTE);
-  if (preservedContext.length > maxCharacters) {
-    return truncate(MINIMAL_TRUNCATION_CONTEXT, maxCharacters, "\n[Catalog truncated]");
+  const preservedBytes = utf8ByteLength(preservedContext);
+  if (preservedContext.length > maxCharacters || preservedBytes > maxBytes) {
+    return MINIMAL_TRUNCATION_CONTEXT;
   }
 
-  const bodyBudget = Math.max(0, maxCharacters - preservedContext.length - 2);
+  const bodyCharBudget = Math.max(0, maxCharacters - preservedContext.length - 2);
+  const bodyByteBudget = Math.max(0, maxBytes - preservedBytes - 2);
   const nameLines = sortedPacks.map((pack) => renderNormalizedPack(pack, false));
-  const totalNameLength = nameLines.reduce((sum, line) => sum + line.length, 0);
+  const nameLineBytes = nameLines.map(utf8ByteLength);
+  const totalNameChars = nameLines.reduce((sum, line) => sum + line.length, 0);
+  const totalNameBytes = nameLineBytes.reduce((sum, size) => sum + size, 0);
   const separatorTotal = Math.max(0, sortedPacks.length - 1);
 
-  if (totalNameLength + separatorTotal > bodyBudget) {
+  if (
+    totalNameChars + separatorTotal > bodyCharBudget ||
+    totalNameBytes + separatorTotal > bodyByteBudget
+  ) {
     const nameOnlyEntries: string[] = [];
-    let usedLength = 0;
-    for (const nameLine of nameLines) {
+    let usedChars = 0;
+    let usedBytes = 0;
+    for (let index = 0; index < nameLines.length; index += 1) {
+      const nameLine = nameLines[index]!;
+      const lineBytes = nameLineBytes[index]!;
       const separatorLength = nameOnlyEntries.length === 0 ? 0 : 1;
-      if (usedLength + separatorLength + nameLine.length > bodyBudget) break;
+      if (
+        usedChars + separatorLength + nameLine.length > bodyCharBudget ||
+        usedBytes + separatorLength + lineBytes > bodyByteBudget
+      ) {
+        continue;
+      }
       nameOnlyEntries.push(nameLine);
-      usedLength += separatorLength + nameLine.length;
+      usedChars += separatorLength + nameLine.length;
+      usedBytes += separatorLength + lineBytes;
     }
     return renderContext(nameOnlyEntries.join("\n"), TRUNCATION_NOTE);
   }
 
-  const extraBudget = bodyBudget - totalNameLength - separatorTotal;
-  const needs = sortedPacks.map(
+  const extraCharBudget = bodyCharBudget - totalNameChars - separatorTotal;
+  const extraByteBudget = bodyByteBudget - totalNameBytes - separatorTotal;
+  const charNeeds = sortedPacks.map(
     (_, index) => fullEntries[index]!.length - nameLines[index]!.length,
   );
-  const allocations = allocateSummaryBudgets(needs, extraBudget);
+  const byteNeeds = sortedPacks.map(
+    (_, index) => utf8ByteLength(fullEntries[index]!) - nameLineBytes[index]!,
+  );
+  const charAllocations = allocateSummaryBudgets(charNeeds, extraCharBudget);
+  const byteAllocations = allocateSummaryBudgets(byteNeeds, extraByteBudget);
   const compactEntries = sortedPacks.map((pack, index) =>
-    renderPackWithinBudget(pack, nameLines[index]!, fullEntries[index]!, allocations[index]!),
+    renderPackWithinBudget(
+      pack,
+      nameLines[index]!,
+      fullEntries[index]!,
+      charAllocations[index]!,
+      byteAllocations[index]!,
+    ),
   );
   return renderContext(compactEntries.join("\n"), TRUNCATION_NOTE);
 }

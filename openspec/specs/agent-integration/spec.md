@@ -206,13 +206,14 @@ SessionStart Hook 的有界 Catalog SHALL 为每个 Pack 提供名称、非空�
 
 ### Requirement: Hook routing Catalog allocates budget fairly across Packs
 
-共享 Installed Pack Catalog 渲染器 SHALL 使用 `8000` 字符作为默认上下文预算上限（在受支持宿主的真实限额之下留出安全余量，例如 Claude Code 的 10,000 字符上限与 Codex 的近似 token 限额 `additionalContextLimit`）。当所有已安装 Pack 的名称、适用范围与描述完整渲染后不超过当前预算上限时，输出 MUST 完整保留每个 Pack 且不包含截断提示。
+共享 Installed Pack Catalog 渲染器 SHALL 使用 `8000` 字符且不超过 `18000` UTF-8 字节作为默认上下文预算上限（在受支持宿主的真实限额之下留出安全余量，例如 Claude Code 的 10,000 字符上限与 Codex 按 `ceil(UTF-8 字节数 / 4)` 计量的 `additionalContextLimit` 近似 token 限额，确保多字节或中文目录叠加附加项后同样不触发 Codex spill）。当所有已安装 Pack 的名称、适用范围与描述完整渲染后不超过当前字符与字节预算上限时，输出 MUST 完整保留每个 Pack 且不包含截断提示。
 
-当完整渲染超过当前预算上限时，输出 MUST 严格不超过预算上限、保留截断提示与路由页脚，并按以下公平约束裁剪正文：
+当完整渲染超过当前字符或字节预算上限时，输出 MUST 严格不超过预算上限、保留截断提示与路由页脚，并按以下公平约束裁剪正文：
 
 - 只要所有 Pack 的名称行都能装入可用正文预算，输出 MUST 保留全部 Pack 的完整名称（不得切断名称），并在剩余预算内为各 Pack 公平分配摘要配额——较短 Pack 完整保留自身适用范围与描述并将未用配额释放给其余 Pack，仅超出公平配额的较长 Pack 截断自身摘要并在截断处以 `...` 标示；不得因字母序靠前的 Pack 描述过长而将字母序靠后的 Pack 削为无摘要的纯名称。
 - 当单个 Pack 的摘要超出其分配配额时，输出 SHALL 在该配额内保留完整名称，并优先保留 `Stack scope` 与截断后的 `Description` 开头，使入口路由提示尽可能可见。
-- 仅当全部 Pack 的名称行本身已超出可用正文预算时，输出 MAY 按字典序省略装不下的后续 Pack，并保持已输出 Pack 名称完整。
+- 仅当全部 Pack 的名称行本身已超出可用正文预算时，输出 MAY 跳过装不下的名称行并按相对字典序保留其余能够完整装入的 Pack 名称（不得切断名称）。
+- 当给定预算极小（仍满足最小合法预算 `64` 字符）而无法容纳完整页眉与页脚框架时，输出 SHALL 返回简洁截断提示并完整保留 `lore pack list --details` 刷新命令。
 
 #### Scenario: Ten official Packs render completely under the default budget
 
@@ -406,7 +407,7 @@ Claude Code、Codex 与 WorkBuddy 的原生 `SessionStart` Hook SHALL 仅在 `so
 
 ### Requirement: Recovery shares bounded context and preserves optional failure semantics
 
-恢复 SHALL 复用已有候选簿与 renderer，MUST NOT 新增持久阅读历史。候选片段最多 1800 字符；Claude Code、Codex、WorkBuddy 与 Antigravity（`agy`）的 compact 恢复文本（Catalog、分隔符、候选）总计最多 8000 字符。有候选时 SHALL 缩减 Catalog 预算，无候选时 SHALL 使用完整原预算；条目和免责声明 MUST 完整。omp SHALL 保持 Catalog 8000 与候选 1800 的独立片段预算。
+恢复 SHALL 复用已有候选簿与 renderer，MUST NOT 新增持久阅读历史。候选片段最多 1800 字符；Claude Code、Codex、WorkBuddy 与 Antigravity（`agy`）的 compact 恢复文本（Catalog、分隔符、候选）总计最多 8000 字符且不超过 18000 UTF-8 字节。有候选时 SHALL 缩减 Catalog 的字符与字节预算，无候选时 SHALL 使用完整原预算；条目和免责声明 MUST 完整。omp SHALL 保持 Catalog 8000 字符（18000 UTF-8 字节）与候选 1800 字符的独立片段预算。
 
 候选为空、身份无效、Backend 不可用、失败或超时 MUST 省略候选、保留可用 Catalog 并继续任务，不自动启动 Backend、不逐请求重试、不把未记录说成从未阅读。Catalog 自身失败 SHALL 沿用既有失败语义。更新通知、权限、shell 身份策略与子 Agent 来源合同 MUST 保持不变。
 

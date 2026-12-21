@@ -6,9 +6,9 @@
 
 汇总当前全部受支持宿主的真实上限：
 
-| 宿主 | 上限机制 | Catalog 8,000 字符（含附加项）余量 |
+| 宿主 | 上限机制 | Catalog 8,000 字符 / 18,000 UTF-8 字节（含附加项）余量 |
 | --- | --- | --- |
-| Codex | `additionalContextLimit: 5000`（近似 token，约 20,000 英文字符） | 8,000 + 402 更新提醒 ≈ 2,100 tokens，远低于 5,000 tokens（且低于 Codex 默认 2,500 tokens） |
+| Codex | `additionalContextLimit: 5000`（近似 token，按 `ceil(UTF-8 字节数 / 4)` 估算，对应 `20,000` UTF-8 字节） | 18,000 UTF-8 字节 + 最多 400 字全多字节更新提醒（1,202 字节）= `19,202 <= 20,000` 字节（≤ 4,801 tokens）；compact 恢复共享 18,000 字节（≤ 4,500 tokens），中英混排或全中文均不触发 spill |
 | Claude Code | Hook `additionalContext` 上限 `10,000` 字符 | 8,000 + 402 更新提醒 = `8,402 <= 10,000`；compact 共享上限 `8,000 <= 10,000` |
 | Antigravity (`agy`) | `injectSteps` `systemMessage` | 8,000 字符无宿主截断；compact 恢复共享 `8,000` |
 | Oh-My-Pi (`omp`) | `MAX_CATALOG_CHARS` 同步调整为 `8_000`；`MAX_STDOUT_BYTES = 32_768` | 即使全 CJK 3 字节 UTF-8（~24 KB）加 JSON 封装仍低于 32 KB |

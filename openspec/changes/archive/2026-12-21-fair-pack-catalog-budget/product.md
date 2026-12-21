@@ -84,8 +84,8 @@ For a matching task or decision, use the Lorelum Skill to retrieve detailed Prac
 
 | 场景 | 可见结果 | 既有工作与恢复 |
 | --- | --- | --- |
-| 极端多 Pack（所有 Pack 名称行本身就超出可用正文预算） | 按字典序保留能装下的完整 `- <packName>` 行（绝不切断 Pack 名称），省略其余条目并附带 `Catalog entries truncated...` 提示，总长度仍 `<= maxCharacters` | 会话照常启动；按提示运行 `lore pack list --details` 查看完整列表 |
-| 极窄预算（连头部、截断提示与页脚框架都无法完整容纳） | 返回裁剪后的单句提示（保留 `lore pack list --details` 刷新指引），总长度 `<= maxCharacters` | 不抛异常、不阻塞宿主；按需手动列举 Pack |
+| 极端多 Pack（所有 Pack 名称行本身就超出可用正文预算） | 跳过单个装不下的超长名称行，按相对字典序保留其余能够完整装入的 `- <packName>` 行（绝不切断 Pack 名称），并附带 `Catalog entries truncated...` 提示，总长度与字节数均不超限 | 会话照常启动；按提示运行 `lore pack list --details` 查看完整列表 |
+| 极窄预算（`>= 64` 字符，连头部、截断提示与页脚框架都无法完整容纳） | 返回固定短句 `Catalog truncated. Run \`lore pack list --details\`.`（50 字符），完整保留可执行刷新命令 | 不抛异常、不阻塞宿主；按需手动列举 Pack |
 | 带有可选更新提醒（`SessionStart`） | 更新提醒仍最多 `400` 字符，附于 Catalog 之后，总计最多 `8402` 字符（低于 Claude Code 10,000 字符与 Codex 5,000 tokens 上限）；更新检查失败时仅略过提醒 | Catalog 正常可用，原任务不受影响 |
 | 旧版 Oh-My-Pi 插件（上限仍为 4000 字符）搭配新版 CLI 且已安装 Pack 渲染超过 4000 字符 | Oh-My-Pi 扩展按旧上限拒绝该 Catalog，在 UI 通知或 stderr 输出一次非阻塞诊断，本轮不注入 Catalog | 对话照常继续，Agent 可按 Skill 缺失 Catalog 路径运行一次 `lore pack list --details`；升级 Oh-My-Pi 插件并重载后即恢复自动注入 |
 | Pack Store 不可读或已读候选服务不可用 | 沿用既有非阻塞降级（候选失败保留完整 `8000` 字符 Catalog；Store 失败按宿主输出 `{ "continue": true }` 或 `{}` 并退出码 `0`） | 会话不被阻塞，已有 Store 与会话数据不受损 |
