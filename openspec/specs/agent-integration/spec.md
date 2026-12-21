@@ -166,7 +166,7 @@ SessionStart Hook 的有界 Catalog SHALL 为每个 Pack 提供名称、非空�
 - **THEN** Skill MUST 从 `pack list <name>` 获取该 Pack 的当前 root，而不得从 Hook Catalog 猜测路径
 
 ### Requirement: Claude Code 会话身份传递不改变原命令权限
-Claude Code 集成 SHALL 只对 `Bash` 与 `PowerShell` 两个 shell 工具的 `PreToolUse` 改写工具输入以传递宿主与会话 ID。改写语法按工具选择：`Bash` SHALL 使用 Unix shell 环境变量语法（Windows 上 Claude Code 的 Bash 工具同样经 POSIX 风格 shell 执行），`PowerShell` SHALL 使用 PowerShell 环境变量语法。改写 MUST 仅通过 `hookSpecificOutput.updatedInput` 生效并保留原输入的其他字段，MUST NOT 携带 `permissionDecision`，MUST NOT 改变原命令的权限、批准与退出语义。Claude Code 与 Codex 共同消费用户级 `agent.shellSessionInjection`：默认 `lore-only` 仅在外层命令文本出现独立 `lore` 字样时注入，`all-shell` 对每次有效 shell 工具调用注入；两种模式 MUST 跳过非 shell 工具，MUST NOT 为判断而读取脚本内容或解析 shell 语法。配置损坏或取值无效时 MUST 不改写该次命令，也 MUST NOT 阻塞原工具调用；无法安全改写时 MUST 不假称显式绑定已生效。
+Claude Code 集成 SHALL 只对 `Bash` 与 `PowerShell` 两个 shell 工具的 `PreToolUse` 改写工具输入以传递宿主与会话 ID。改写语法按工具选择：`Bash` SHALL 使用 Unix shell 环境变量语法（Windows 上 Claude Code 的 Bash 工具同样经 POSIX 风格 shell 执行），`PowerShell` SHALL 使用 PowerShell 环境变量语法。改写 MUST 仅通过 `hookSpecificOutput.updatedInput` 生效并保留原输入的其他字段，MUST NOT 携带 `permissionDecision`，MUST NOT 改变原命令的权限、批准与退出语义。Claude Code 与 Codex 共同消费用户级 `agent.shellSessionInjection`：默认 `lore-only` 仅在外层命令的命令位置调用 `lore`（含路径、命令替换、环境变量前缀与常见透明包装器）时注入，不因引号字面量、普通参数、注释或 heredoc 文本出现 `lore` 而改写；`all-shell` 对每次有效 shell 工具调用注入。两种模式 MUST 跳过非 shell 工具，MUST NOT 为判断而读取脚本内容、启动外部 shell 或引入完整 shell AST 解析。配置损坏或取值无效时 MUST 不改写该次命令，也 MUST NOT 阻塞原工具调用；无法安全改写时 MUST 不假称显式绑定已生效。
 
 #### Scenario: Bash 工具注入会话身份
 - **WHEN** Claude Code 的 Bash `PreToolUse` 带有会话 ID 且命中注入条件（任意平台，含 Windows 经 POSIX 风格 shell 执行的 Bash）
@@ -177,7 +177,7 @@ Claude Code 集成 SHALL 只对 `Bash` 与 `PowerShell` 两个 shell 工具的 `
 - **THEN** Hook MUST 以 PowerShell `$env:` 语法在命令前注入宿主与会话 ID，并同样不携带 `permissionDecision`
 
 #### Scenario: 默认只检测外层命令
-- **WHEN** 用户未配置 `agent.shellSessionInjection`，Claude Code 发来的 shell 命令文本不含独立的 `lore` 字样，即使它运行的脚本内部可能调用 `lore get`
+- **WHEN** 用户未配置 `agent.shellSessionInjection`，Claude Code 发来的 shell 命令未在外层命令位置调用 `lore`（即使参数、引号、heredoc 出现 `lore` 字样，或所运行脚本内部调用 `lore get`）
 - **THEN** Hook MUST 不注入会话变量；脚本内读取 MAY 漏记，且原命令正常执行
 
 #### Scenario: 用户选择每个 shell 命令都注入

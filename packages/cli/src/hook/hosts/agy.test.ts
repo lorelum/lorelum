@@ -355,7 +355,38 @@ describe("lore hook agy", () => {
     });
   });
 
-  test("PreToolUse passes through non-lore run_command in default lore-only mode with decision allow", async () => {
+  test.each([
+    "bun test",
+    'git commit -m "feat(hints): add lore hint working-set management"',
+    'gh pr create --title "fix lore hook" --body "mentions lore query"',
+    "python3 - <<'PY'\nprint(\"lore\")\nPY",
+  ])(
+    "PreToolUse passes through non-lore run_command (%s) in default lore-only mode with decision allow",
+    async (commandLine) => {
+      const stdout = new MemoryWriter();
+      const stderr = new MemoryWriter();
+
+      await invokeHook("agy", {
+        stdin: input({
+          hookEventName: "PreToolUse",
+          conversationId: "main-conv-1",
+          toolCall: {
+            id: "call_2",
+            name: "run_command",
+            args: { CommandLine: commandLine },
+          },
+        }),
+        stdout,
+        stderr,
+        services: createServices({ platform: "linux" }),
+      });
+
+      expect(stderr.value).toBe("");
+      expect(stdout.value).toBe('{"decision":"allow"}\n');
+    },
+  );
+
+  test("PreToolUse rewrites rtk-wrapped lore run_command in default lore-only mode", async () => {
     const stdout = new MemoryWriter();
     const stderr = new MemoryWriter();
 
@@ -364,18 +395,24 @@ describe("lore hook agy", () => {
         hookEventName: "PreToolUse",
         conversationId: "main-conv-1",
         toolCall: {
-          id: "call_2",
+          id: "call_2b",
           name: "run_command",
-          args: { CommandLine: "bun test" },
+          args: { CommandLine: "rtk proxy lore get agentic-coding.planning.scope" },
         },
       }),
       stdout,
       stderr,
-      services: createServices({ platform: "linux" }),
+      services: createServices({ platform: "darwin" }),
     });
 
     expect(stderr.value).toBe("");
-    expect(stdout.value).toBe('{"decision":"allow"}\n');
+    expect(JSON.parse(stdout.value)).toEqual({
+      decision: "allow",
+      overwrite: {
+        CommandLine:
+          "export LORELUM_HOST_KEY='agy'\nexport LORELUM_HOST_SESSION_ID='main-conv-1'\nrtk proxy lore get agentic-coding.planning.scope",
+      },
+    });
   });
 
   test("PreToolUse rewrites any run_command in all-shell mode and skips non-run_command tools", async () => {

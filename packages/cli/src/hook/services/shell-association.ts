@@ -1,6 +1,7 @@
 import type { SessionRef } from "@lorelum/backend/client";
 import type { AgentHookSettings } from "../agent-settings.js";
 import type { ShellAssociator, ShellSyntax } from "../types.js";
+import { invokesLoreCommand } from "./lore-command-detector.js";
 
 export function createShellAssociator(
   loadSettings: () => Promise<AgentHookSettings>,
@@ -26,12 +27,13 @@ export function associateShellCommand(
   settings: AgentHookSettings,
   syntax: ShellSyntax,
 ): string | undefined {
-  if (settings.shellSessionInjection === "lore-only" && !containsLoreToken(command)) {
+  if (syntax === "unknown") {
+    return undefined;
+  }
+  if (settings.shellSessionInjection === "lore-only" && !invokesLoreCommand(command, syntax)) {
     return undefined;
   }
   switch (syntax) {
-    case "unknown":
-      return undefined;
     case "powershell":
       return (
         `$env:LORELUM_HOST_KEY = ${powerShellQuote(session.hostKey)}\n` +
@@ -73,8 +75,4 @@ function shellQuote(value: string): string {
 
 function powerShellQuote(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
-}
-
-function containsLoreToken(command: string): boolean {
-  return /(^|[^A-Za-z0-9_-])lore(?=$|[^A-Za-z0-9_-])/.test(command);
 }

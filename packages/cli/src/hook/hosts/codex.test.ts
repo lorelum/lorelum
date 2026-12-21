@@ -142,7 +142,7 @@ describe("lore hook codex", () => {
     ["echo before | lore get practice.id", true],
     ["printf '%s' \"$(lore get practice.id)\"", true],
     ["/usr/local/bin/lore get practice.id", true],
-    ["echo 'lore get practice.id'", true],
+    ["echo 'lore get practice.id'", false],
     ["git status", false],
     ["sh scripts/read-practice.sh", false],
     ["echo lorelum", false],

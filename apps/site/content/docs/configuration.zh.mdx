@@ -38,8 +38,8 @@ updates:
 
 `agent.shellSessionInjection` 控制在支持 shell 会话绑定的宿主中，哪些命令会注入会话身份（背景见[会话中的已读候选](./agent-setup#会话中的已读候选)）：
 
-- `lore-only`（默认）：仅当外层命令文本包含独立 `lore` 字样时注入。
-- `all-shell`：对每次受支持的 shell 工具调用注入（适合在本地脚本内部间接调用 `lore get` 的场景）。
+- `lore-only`（默认）：仅当外层命令位置实际调用 `lore`（含路径、命令替换、环境变量前缀与常见透明包装器）时注入，忽略参数、引号、注释或 heredoc 中的 `lore` 字样。
+- `all-shell`：对每次受支持的 shell 工具调用注入（适合脚本或 `sh -c` 字符串内部间接调用 `lore get` 的场景）。
 
 ```yaml
 agent:
