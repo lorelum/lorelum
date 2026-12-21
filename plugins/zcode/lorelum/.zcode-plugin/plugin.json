@@ -7,7 +7,7 @@
     "url": "https://lorelum.com"
   },
   "homepage": "https://lorelum.com",
-  "license": "Apache-2.0",
+  "license": "LicenseRef-Apache-2.0-NC",
   "repository": "https://github.com/lorelum/lorelum",
   "keywords": ["lorelum", "zcode", "practices", "engineering-guidance"],
   "skills": "skills",

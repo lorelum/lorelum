@@ -2,7 +2,7 @@
   <h1 align="center">Lorelum</h1>
   <p align="center">在任务需要时，为 AI Agent 按需检索合适的 Practice 指导。</p>
   <p align="center">
-    <a href="./LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+    <a href="./LICENSE"><img alt="License: Apache 2.0-NC" src="https://img.shields.io/badge/license-Apache_2.0--NC-blue"></a>
     <a href="https://github.com/lorelum/lorelum/releases"><img alt="状态：public alpha" src="https://img.shields.io/badge/status-public%20alpha-orange"></a>
     <a href="./CONTRIBUTING.md"><img alt="欢迎贡献" src="https://img.shields.io/badge/contributions-welcome-brightgreen"></a>
   </p>
@@ -100,6 +100,6 @@ lore get <practice-id>
 
 ## License
 
-本仓库采用 [Apache 2.0](./LICENSE)；[官方 Knowledge Pack](https://github.com/lorelum/lorelum-packs) 采用 CC-BY-4.0。
+本仓库采用 [Apache 2.0-NC](./LICENSE)（源码可用）；[官方 Knowledge Pack](https://github.com/lorelum/lorelum-packs) 采用 CC-BY-4.0。
 
 **Lorelum** 取自 **Lore**（在实践中传承的知识）与 **Lum**（光）：在 Agent 需要判断的那一刻，把沉淀下来的经验照进上下文。

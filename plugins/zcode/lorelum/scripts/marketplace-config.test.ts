@@ -37,7 +37,7 @@ test("ZCode marketplace exposes the lorelum Plugin from the lorelum-plugins name
   expect(manifest.name).toBe("lorelum");
   expect(manifest.name).toMatch(/^[a-z0-9][a-z0-9._-]{0,127}$/);
   expect(manifest.description).toContain("ZCode");
-  expect(manifest.license).toBe("Apache-2.0");
+  expect(manifest.license).toBe("LicenseRef-Apache-2.0-NC");
   expect(manifest.mcpServers).toBeUndefined();
   // ZCode discovers a Plugin's hooks/hooks.json automatically. A manifest
   // `hooks: "hooks"` entry means the directory is a Hook file and emits a
