@@ -17,7 +17,11 @@ function deferred<T>() {
   });
   return { promise, resolve };
 }
-function fixture(overrides: Partial<EmbeddingRuntime> = {}, settings = DEFAULT_BACKEND_SETTINGS) {
+function fixture(
+  overrides: Partial<EmbeddingRuntime> = {},
+  settings = DEFAULT_BACKEND_SETTINGS,
+  serviceOptions: { readonly maxQueuedRequests?: number } = {},
+) {
   const end = deferred<void>();
   let starts = 0;
   let stops = 0;
@@ -40,6 +44,7 @@ function fixture(overrides: Partial<EmbeddingRuntime> = {}, settings = DEFAULT_B
   const service = createEmbeddingService({
     createRuntime: () => runtime,
     settings,
+    ...serviceOptions,
   });
   return { service, encoded, end, starts: () => starts, stops: () => stops };
 }
@@ -184,18 +189,216 @@ test("retains structured resource failure in model status and preparation errors
   );
 });
 
-test("one inflight request, responsive status, excess admission rejected", async () => {
-  const pending = deferred<number[][]>();
-  const f = fixture({ encodeBatch: () => pending.promise });
+test("concurrent queries serialize through one native slot while status stays responsive", async () => {
+  const gates = [deferred<number[][]>(), deferred<number[][]>(), deferred<number[][]>()];
+  const calls: string[] = [];
+  let active = 0;
+  let maxActive = 0;
+  const f = fixture({
+    async encodeBatch(inputs) {
+      const idx = calls.length;
+      calls.push(inputs[0]!);
+      active++;
+      maxActive = Math.max(maxActive, active);
+      try {
+        return await gates[idx]!.promise;
+      } finally {
+        active--;
+      }
+    },
+  });
   await f.service.load();
-  const request = f.service.embed("query", ["one", "two"]);
+  const r1 = f.service.embed("query", ["first"]);
+  const r2 = f.service.embed("query", ["second"]);
+  const r3 = f.service.embed("query", ["third"]);
   expect(f.service.status().state).toBe("ready");
-  await expect(f.service.embed("query", ["two"])).rejects.toMatchObject({ code: "embedding.busy" });
-  pending.resolve([
+  expect(calls).toEqual(["first"]);
+
+  const vec = (seed: number) => [seed, ...Array<number>(383).fill(0)];
+  gates[0]!.resolve([vec(1)]);
+  expect((await r1).vectors).toEqual([vec(1)]);
+  expect(calls).toEqual(["first", "second"]);
+
+  gates[1]!.resolve([vec(2)]);
+  expect((await r2).vectors).toEqual([vec(2)]);
+  expect(calls).toEqual(["first", "second", "third"]);
+
+  gates[2]!.resolve([vec(3)]);
+  expect((await r3).vectors).toEqual([vec(3)]);
+  expect(maxActive).toBe(1);
+  await f.service.unload();
+});
+
+test("foreground queries preempt queued document batches while preserving FIFO within each class", async () => {
+  const firstGate = deferred<number[][]>();
+  const order: string[] = [];
+  const f = fixture({
+    async encodeBatch(inputs, _signal, kind) {
+      order.push(`${kind}:${inputs[0]}`);
+      if (order.length === 1) return firstGate.promise;
+      return inputs.map(() => [1, ...Array<number>(383).fill(0)]);
+    },
+  });
+  await f.service.load();
+
+  const doc1 = f.service.embed("document", ["doc-1"]);
+  const doc2 = f.service.embed("document", ["doc-2"]);
+  const doc3 = f.service.embed("document", ["doc-3"]);
+  const q1 = f.service.embed("query", ["q-1"]);
+  const q2 = f.service.embed("query", ["q-2"]);
+
+  firstGate.resolve([[1, ...Array<number>(383).fill(0)]]);
+  await Promise.all([doc1, doc2, doc3, q1, q2]);
+  expect(order).toEqual([
+    "document:doc-1",
+    "query:q-1",
+    "query:q-2",
+    "document:doc-2",
+    "document:doc-3",
+  ]);
+  await f.service.unload();
+});
+
+test("excess admission beyond queue limit rejects with embedding.busy without disrupting active work", async () => {
+  const gate = deferred<number[][]>();
+  let callCount = 0;
+  const f = fixture(
+    {
+      async encodeBatch(inputs) {
+        callCount++;
+        if (callCount === 1) return gate.promise;
+        return inputs.map(() => [1, ...Array<number>(383).fill(0)]);
+      },
+    },
+    DEFAULT_BACKEND_SETTINGS,
+    { maxQueuedRequests: 2 },
+  );
+  await f.service.load();
+
+  const inflight = f.service.embed("query", ["active"]);
+  const queued1 = f.service.embed("query", ["queued-1"]);
+  const queued2 = f.service.embed("query", ["queued-2"]);
+  await expect(f.service.embed("query", ["overflow"])).rejects.toMatchObject({
+    code: "embedding.busy",
+  });
+
+  gate.resolve([[1, ...Array<number>(383).fill(0)]]);
+  const results = await Promise.all([inflight, queued1, queued2]);
+  expect(results).toHaveLength(3);
+  expect(callCount).toBe(3);
+  await f.service.unload();
+});
+
+test("queue wait timeout and caller cancellation evict waiters without recycling the healthy runtime", async () => {
+  const gate = deferred<number[][]>();
+  const dispatched: string[] = [];
+  const f = fixture(
+    {
+      async encodeBatch(inputs) {
+        dispatched.push(inputs[0]!);
+        if (dispatched.length === 1) return gate.promise;
+        return inputs.map(() => [1, ...Array<number>(383).fill(0)]);
+      },
+    },
+    { ...DEFAULT_BACKEND_SETTINGS, requestTimeoutMs: 40 },
+  );
+  await f.service.load();
+
+  // Hold the slot with a multi-doc batch that gets a larger budget (2 * 1500ms = 3000ms)
+  const docBatch = f.service.embed("document", ["hold-1", "hold-2"]);
+  const abortController = new AbortController();
+  const cancelledQuery = f.service.embed("query", ["cancelled"], {
+    signal: abortController.signal,
+  });
+  const timedOutQuery = f.service.embed("query", ["timed-out"]);
+
+  abortController.abort(new Error("client disconnected"));
+  await expect(cancelledQuery).rejects.toMatchObject({ code: "embedding.deadline-exceeded" });
+  await expect(timedOutQuery).rejects.toMatchObject({ code: "embedding.deadline-exceeded" });
+
+  // Wait timeout/cancel must NOT recycle the runtime or flip state to failed
+  expect(f.service.status().state).toBe("ready");
+  expect(f.stops()).toBe(0);
+
+  // Release the held batch; evicted waiters must never be dispatched
+  gate.resolve([
     [1, ...Array<number>(383).fill(0)],
     [1, ...Array<number>(383).fill(0)],
   ]);
-  await request;
+  await docBatch;
+  expect(dispatched).toEqual(["hold-1"]);
+
+  // Healthy runtime continues serving new requests
+  expect((await f.service.embed("query", ["after"])).vectors).toHaveLength(1);
+  expect(dispatched).toEqual(["hold-1", "after"]);
+  await f.service.unload();
+});
+
+test("unload drains queued waiters immediately with embedding.busy and waits only for the active call", async () => {
+  const gate = deferred<number[][]>();
+  const dispatched: string[] = [];
+  const f = fixture({
+    async encodeBatch(inputs) {
+      dispatched.push(inputs[0]!);
+      return gate.promise;
+    },
+  });
+  await f.service.load();
+
+  const active = f.service.embed("query", ["active"]);
+  const queued = f.service.embed("query", ["queued"]);
+  const unloading = f.service.unload();
+
+  await expect(queued).rejects.toMatchObject({ code: "embedding.busy" });
+  gate.resolve([[1, ...Array<number>(383).fill(0)]]);
+  await active;
+  expect((await unloading).state).toBe("unloaded");
+  expect(dispatched).toEqual(["active"]);
+});
+
+test("fatal recovery and unexpected exit drain queued waiters with embedding.not-loaded", async () => {
+  const gate = deferred<number[][]>();
+  const dispatched: string[] = [];
+  const f = fixture({
+    async encodeBatch(inputs) {
+      dispatched.push(inputs[0]!);
+      return gate.promise;
+    },
+  });
+  await f.service.load();
+
+  const active = f.service.embed("query", ["active"]);
+  const queued = f.service.embed("query", ["queued"]);
+  f.end.resolve();
+  await expect(queued).rejects.toMatchObject({ code: "embedding.not-loaded" });
+
+  gate.resolve([[1, ...Array<number>(383).fill(0)]]);
+  await expect(active).rejects.toMatchObject({ code: "embedding.not-loaded" });
+  expect(dispatched).toEqual(["active"]);
+  await f.service.unload();
+});
+
+test("recoverable input error on active request lets queued request succeed on the same runtime", async () => {
+  const gate = deferred<void>();
+  const f = fixture({
+    async encodeBatch(inputs) {
+      if (inputs[0] === "oversized") {
+        await gate.promise;
+        throw new EmbeddingError("embedding.input-too-long");
+      }
+      return inputs.map(() => [1, ...Array<number>(383).fill(0)]);
+    },
+  });
+  await f.service.load();
+
+  const bad = f.service.embed("document", ["oversized"]);
+  const good = f.service.embed("query", ["healthy"]);
+  gate.resolve();
+
+  await expect(bad).rejects.toMatchObject({ code: "embedding.input-too-long" });
+  expect((await good).vectors).toHaveLength(1);
+  expect(f.service.status().state).toBe("ready");
+  expect(f.stops()).toBe(0);
   await f.service.unload();
 });
 
