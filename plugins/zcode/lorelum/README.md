@@ -21,7 +21,7 @@ The same ABI also handles the `PreToolUse` event for the `Bash` tool. When the s
 
 Two ZCode boundaries are deliberate. The rewrite never returns a `permissionDecision`: in ZCode a Hook `allow` decision would approve a call that would otherwise ask the user, while `updatedInput` applies without one, so the host approval flow stays untouched. And ZCode offers no subagent-start event, so this Plugin registers no hook for subagent candidate hints and the Pack Catalog is not a read hint; ZCode currently participates in recording reads only. Updating the Plugin requires a new session before the `PreToolUse` Hook runs, and an older `lore` CLI degrades the event to a harmless `{"continue":true}` no-op.
 
-The integration requests Pack names, descriptions, and stack scopes, not Pack roots, Practice bodies, or resource content. It does not install or update Packs or automatically run query/get; the Skill makes task-specific decisions. Input or Store failures write stderr diagnostics and return a non-blocking response.
+The integration requests Pack names and descriptions, not stack scopes, Pack roots, Practice bodies, or resource content. It does not install or update Packs or automatically run query/get; the Skill makes task-specific decisions. Input or Store failures write stderr diagnostics and return a non-blocking response.
 
 ## Integration scope
 

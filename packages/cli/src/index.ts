@@ -1,7 +1,7 @@
 export { createProgram, type CliRuntime, type ProgramLifecycle } from "./create-program.js";
 export { run, type RunOptions } from "./main.js";
 export {
-  DEFAULT_MAX_CHARACTERS,
+  DEFAULT_MAX_BYTES,
   renderPackCatalog,
   type InstalledPackCatalogEntry,
   type RenderPackCatalogOptions,

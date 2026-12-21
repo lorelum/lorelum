@@ -13,8 +13,8 @@ import {
   type BridgeRequest,
 } from "./subprocess";
 
-const MAX_CATALOG_CHARS = 4_000;
-const MAX_READ_HINTS_CHARS = 1_800;
+const MAX_CATALOG_BYTES = 20_000;
+const MAX_READ_HINTS_BYTES = 2_000;
 const MAX_UPDATE_NOTICE_CHARS = 400;
 const DIAGNOSTIC =
   "Lorelum Catalog was not injected; check that the installed lore CLI supports `lore hook omp`, then reload omp.";
@@ -268,7 +268,7 @@ export function registerLorelum(
       updateEligibleSessionId = undefined;
       const readMetadata = async (
         request: BridgeRequest,
-        maxChars: number,
+        maxBytes: number,
       ): Promise<RequestMessage | undefined> => {
         try {
           let execution = await execute({ cwd: ctx.cwd, signal: readController.signal, request });
@@ -300,7 +300,7 @@ export function registerLorelum(
           if (
             typeof response.additionalContext !== "string" ||
             response.additionalContext.trim().length === 0 ||
-            response.additionalContext.length > maxChars
+            Buffer.byteLength(response.additionalContext, "utf8") > maxBytes
           ) {
             const stderrDetail = firstStderrLine(execution.stderr);
             throw new Error(stderrDetail ?? "No usable metadata in bridge response");
@@ -343,12 +343,12 @@ export function registerLorelum(
                 agentKind: ctx.agent.kind === "sub" ? "sub" : "main",
                 ...(checkUpdates ? { sessionId, checkUpdates: true } : {}),
               },
-              MAX_CATALOG_CHARS,
+              MAX_CATALOG_BYTES,
             ),
             hintSessionId
               ? readMetadata(
                   { event: "read-hints", sessionId: hintSessionId },
-                  MAX_READ_HINTS_CHARS,
+                  MAX_READ_HINTS_BYTES,
                 )
               : undefined,
           ]);

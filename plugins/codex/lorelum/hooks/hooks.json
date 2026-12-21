@@ -9,7 +9,7 @@
             "type": "command",
             "command": "if output=\"$(lore hook codex)\"; then printf '%s\\n' \"$output\"; else printf '%s\\n' '{\"continue\":true}'; fi",
             "timeout": 10,
-            "additionalContextLimit": 5000,
+            "additionalContextLimit": 6000,
             "commandWindows": "try { $output = & lore hook codex; if ($LASTEXITCODE -eq 0) { $output } else { '{\"continue\":true}' } } catch { '{\"continue\":true}' }"
           }
         ]

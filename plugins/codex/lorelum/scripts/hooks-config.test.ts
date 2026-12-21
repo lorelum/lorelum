@@ -24,7 +24,7 @@ test("restores the Pack Catalog through SessionStart after compaction", async ()
   expect(configuration.hooks.SessionStart).toEqual([
     {
       matcher: "^(startup|resume|clear|compact)$",
-      hooks: [expect.objectContaining({ additionalContextLimit: 5_000 })],
+      hooks: [expect.objectContaining({ additionalContextLimit: 6_000 })],
     },
   ]);
   expect(configuration.hooks.PostCompact).toBeUndefined();
