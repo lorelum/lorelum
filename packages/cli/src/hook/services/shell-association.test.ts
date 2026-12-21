@@ -112,6 +112,33 @@ test.each(["echo %LORELUM_HOST_KEY%", "echo first\necho second"])(
   },
 );
 
+test("powershell quoting escapes Unicode smart single quotes without breaking the string literal", async () => {
+  const shell = createShellAssociator(async () => ({ shellSessionInjection: "all-shell" }));
+  const sessionId = "a\u2018b\u2019c\u201Ad\u201Be";
+  const tail =
+    "[Console]::OutputEncoding = [Text.Encoding]::UTF8\n" +
+    "[Console]::Write($env:LORELUM_HOST_SESSION_ID)";
+  const rewritten = await shell.associateShell({
+    session: { hostKey: "agy", sessionId },
+    command: tail,
+    syntax: "powershell",
+  });
+  expect(rewritten).toBe(
+    "$env:LORELUM_HOST_KEY = 'agy'\n" +
+      "$env:LORELUM_HOST_SESSION_ID = 'a\u2018\u2018b\u2019\u2019c\u201A\u201Ad\u201B\u201Be'\n" +
+      tail,
+  );
+  if (process.platform === "win32") {
+    const child = Bun.spawn(
+      ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", rewritten!],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    const [output, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+    expect(exitCode).toBe(0);
+    expect(output).toBe(sessionId);
+  }
+});
+
 test("unknown syntax never adds an association", async () => {
   const shell = createShellAssociator(async () => ({ shellSessionInjection: "all-shell" }));
   expect(

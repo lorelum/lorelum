@@ -81,6 +81,13 @@ export async function verifyAgyHookScenario(
       String(preToolResponse.overwrite.CommandLine),
       /LORELUM_HOST_SESSION_ID='main-session'/,
     );
+  } else if (process.platform === "win32") {
+    assert(isRecord(preToolResponse.overwrite));
+    assert.match(String(preToolResponse.overwrite.CommandLine), /\$env:LORELUM_HOST_KEY = 'agy'/);
+    assert.match(
+      String(preToolResponse.overwrite.CommandLine),
+      /\$env:LORELUM_HOST_SESSION_ID = 'main-session'/,
+    );
   } else {
     assert.equal("overwrite" in preToolResponse, false);
   }

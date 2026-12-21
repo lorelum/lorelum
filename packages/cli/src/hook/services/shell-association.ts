@@ -74,5 +74,6 @@ function shellQuote(value: string): string {
 }
 
 function powerShellQuote(value: string): string {
-  return `'${value.replaceAll("'", "''")}'`;
+  // PowerShell treats ASCII `'` and Unicode smart single quotes as single-quote string delimiters.
+  return `'${value.replace(/['\u2018\u2019\u201A\u201B]/g, "$&$&")}'`;
 }
