@@ -30,6 +30,27 @@ test("shared retrieval, resource, and recovery contracts are present for every p
       "skip `lore query` and `lore pack list --details` for that read",
     );
     expect(rendered.skill).toContain("lore query ");
+    expect(rendered.skill).toContain("Do not pack unrelated mechanisms into one broad query.");
+    expect(rendered.skill).toContain("Do not treat an initial prompt-based query as final.");
+    expect(rendered.skill).toContain(
+      "if a material decision still needs guidance and no exact ID applies, query before implementing.",
+    );
+    expect(rendered.skill).toContain(
+      "Whenever reading code or diffs exposes a new risk boundary not covered by Practices you already read",
+    );
+    expect(rendered.skill).toContain(
+      "and no exact ID applies, run a focused follow-up `lore query`.",
+    );
+    expect(rendered.skill).toContain(
+      "at most one query per distinct uncovered boundary (excluding recovery retries); skip splitting on a single-concern task and do not re-query during routine edits or test runs:",
+    );
+    expect(rendered.skill).toContain(
+      "# Split independent risk boundaries in one task into separate focused queries:",
+    );
+    expect(rendered.skill).toContain(
+      "# Follow up if reading target code exposes another uncovered boundary:",
+    );
+    expect(rendered.skill.match(/^lore query "/gm)?.length).toBe(3);
     expect(rendered.skill).toContain("lore pack list <pack-name>");
     expect(rendered.skill).toContain(
       "Run documented commands (`lore query`, `lore get`, `lore pack list`) directly without checking `--help` first.",

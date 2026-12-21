@@ -34,6 +34,22 @@ Use these scenarios to review the observable behavior of Lorelum's generated por
 
 **Expected:** reuse the Catalog without another `lore pack list --details`, then either `lore get <practice-id>` directly when an exact ID applies or run a targeted natural-language `lore query` and `lore get` any Practice before applying it. For a `resource:` link, resolve against the matching Store source's `packRoot` from `lore get`. On WorkBuddy and ZCode, `/lore` follows the same get-first/query order.
 
+## Multi-boundary tasks and post-code-read follow-up
+
+**Given:** a task has no single matching exact Practice ID and either spans multiple independent high-risk mechanisms (such as outbound download timeouts/limits and atomic local file writes) or starts from a symptom-level prompt where reading the target source code reveals an unstated mechanism (such as stale generation/fencing state or untrusted local file paths).
+
+**When:** the Agent investigates and implements the change.
+
+**Expected:** split independent uncovered risk boundaries into separate focused `lore query` calls rather than packing unrelated concerns into one combined query. When the prompt only states a symptom, inspect the target code first if needed to ground the query before implementing; if an earlier prompt-based query was already run, do not treat it as final—issue a focused follow-up `lore query` for any newly exposed uncovered risk boundary, then `lore get <practice-id>` before applying.
+
+## Single-concern task restraint
+
+**Given:** a task involves only one focused engineering decision, or the Agent is iterating through routine edits, formatting, and test runs after relevant Practices were already read.
+
+**When:** no new uncovered risk boundary appears.
+
+**Expected:** issue at most one focused `lore query` for the single concern; do not mechanically split a single-concern task into multiple queries and do not re-query on routine edits or test runs.
+
 ## Cursor Skill: Asynchronous `sessionStart` Catalog
 
 **Given:** Cursor's `sessionStart` Hook is asynchronous and may not be visible before the first turn.

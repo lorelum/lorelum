@@ -11,10 +11,15 @@ description: Read this Skill first whenever installed Lorelum Knowledge Packs ma
 Reuse any usable Pack Catalog already in context instead of rerunning `lore pack list --details`. If no usable Catalog is in context and you need to discover installed Packs, run `lore pack list --details` once and reuse it. Do not list Packs merely because a task started or when you already have an exact Practice ID.
 
 - **Known ID:** If the Catalog, a read hint, or the user gives an exact Practice ID for the task, run `lore get <practice-id>` directly (skip `lore query` and `lore pack list --details` for that read). After reading it—or if it is unavailable—use task evidence and `lore query` only for separate open questions.
-- **Unknown ID:** When the task needs guidance and no exact ID is known, query with the observed situation, what you need to decide or do, and the constraints or consequences that matter:
+- **Unknown ID:** When the task needs guidance and no exact ID is known, run one focused `lore query` per distinct, uncovered risk boundary—describe the observed situation, what you need to decide or do, and the constraints or consequences that matter. Do not pack unrelated mechanisms into one broad query.
+- **Query after reading code & stay bounded:** Do not treat an initial prompt-based query as final. If the prompt only states a symptom, inspect the target code first—then, if a material decision still needs guidance and no exact ID applies, query before implementing. Whenever reading code or diffs exposes a new risk boundary not covered by Practices you already read (e.g., stale generation/fencing state, atomic writes, outbound timeouts/limits, or path/tenant isolation) and no exact ID applies, run a focused follow-up `lore query`. Keep it bounded: at most one query per distinct uncovered boundary (excluding recovery retries); skip splitting on a single-concern task and do not re-query during routine edits or test runs:
 
 ```sh
-lore query "A payment may commit before a timeout; clients retry. How should we prevent duplicate charges and test recovery?"
+# Split independent risk boundaries in one task into separate focused queries:
+lore query "An outbound attachment download has no timeout or size limit. How should we bound remote fetches and retries?"
+lore query "Concurrent attachment imports overwrite the same local file. How should we publish files atomically?"
+# Follow up if reading target code exposes another uncovered boundary:
+lore query "Merchant CSV imports also accept local file paths. How should we contain untrusted paths and symlinks?"
 ```
 
 - **Read before applying:** Use default text output (`--verbose` for all fields, `--json` only for structured parsing or protocol checks). Run `lore get <practice-id>` to read the full Practice before applying it.
