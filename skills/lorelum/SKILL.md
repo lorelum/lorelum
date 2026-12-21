@@ -11,10 +11,15 @@ description: Read this Skill first whenever installed Lorelum Knowledge Packs ma
 Reuse any usable Pack Catalog already in context instead of rerunning `lore pack list --details`. If no usable Catalog is in context and you need to discover installed Packs, run `lore pack list --details` once and reuse it. Do not list Packs merely because a task started or when you already have an exact Practice ID.
 
 - **Known ID:** If the Catalog, a read hint, or the user gives an exact Practice ID for the task, run `lore get <practice-id>` directly (skip `lore query` and `lore pack list --details` for that read). After reading it—or if it is unavailable—use task evidence and `lore query` only for separate open questions.
-- **Unknown ID:** When the task needs guidance and no exact ID is known, query with the observed situation, what you need to decide or do, and the constraints or consequences that matter:
+- **Unknown ID:** When the task needs guidance and no exact ID is known, run one focused `lore query` per distinct uncovered decision or risk boundary—state the observed situation, what you need to decide, and the constraints or consequences that matter. Do not combine unrelated concerns into one broad query.
+- **Re-query after reading code & stay bounded:** Do not treat an upfront query as final. For symptom-only prompts, inspect the target code first and query before implementing if a material decision still lacks an exact ID. If reading code or diffs exposes a new task-relevant decision not covered by Practices you already read (and without an exact ID), run a focused follow-up `lore query`. Stay bounded: at most one query per distinct uncovered boundary (excluding recovery retries or one refinement when key context was missing), do not split single-concern tasks, and do not re-query during routine edits or test runs unless a new uncovered boundary appears:
 
 ```sh
+# Split distinct boundaries in one task into separate focused queries:
 lore query "A payment may commit before a timeout; clients retry. How should we prevent duplicate charges and test recovery?"
+lore query "Switching accounts in the dashboard lets an older fetch overwrite the newly selected account state. How should we isolate stale async results?"
+# Follow up if reading code or diffs exposes another uncovered boundary:
+lore query "The checkout form parses a user-supplied return URL before redirecting. How should we validate redirect targets safely?"
 ```
 
 - **Read before applying:** Use default text output (`--verbose` for all fields, `--json` only for structured parsing or protocol checks). Run `lore get <practice-id>` to read the full Practice before applying it.
