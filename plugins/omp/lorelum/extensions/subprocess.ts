@@ -6,7 +6,7 @@ import {
 import { win32 } from "node:path";
 
 export const BRIDGE_TIMEOUT_MS = 10_000;
-const MAX_STDOUT_BYTES = 32_768;
+const MAX_STDOUT_BYTES = 65_536;
 const MAX_STDERR_BYTES = 4_096;
 
 export interface BridgeExecution {

@@ -1,7 +1,7 @@
 import type { SessionRef } from "../../runtime/session-ref.js";
 import type { ListService, StorageRoot } from "@lorelum/engine";
 import { resolveInvocationStorageRoot } from "../../store/storage-root.js";
-import { DEFAULT_MAX_CHARACTERS, renderInstalledPackCatalog } from "../pack-catalog.js";
+import { renderInstalledPackCatalog } from "../pack-catalog.js";
 import type { AutoUpdatePoller, CatalogReader, ReadHintReader } from "../types.js";
 
 /** Read installed Pack metadata without querying Practices or connecting to the Backend. */
@@ -25,20 +25,15 @@ export function createCatalogReader(
   };
 }
 
-/** Compact recovery shares the Catalog budget; optional hints cannot discard a usable Catalog. */
+/** Compact recovery keeps Catalog and read-hints budgets independent; optional hints cannot discard a usable Catalog. */
 export async function readCatalogWithReadHints(
   services: CatalogReader & ReadHintReader,
   session: SessionRef,
 ): Promise<string> {
-  let hints: string | undefined;
-  try {
-    hints = await services.readHintContext(session);
-  } catch {
-    // Candidate recovery is optional, including when the Backend is unavailable.
-  }
-  const catalog = await services.readCatalog({
-    maxCharacters: DEFAULT_MAX_CHARACTERS - (hints === undefined ? 0 : hints.length + 2),
-  });
+  const [catalog, hints] = await Promise.all([
+    services.readCatalog(),
+    services.readHintContext(session).catch(() => undefined),
+  ]);
   return hints === undefined ? catalog : `${catalog}\n\n${hints}`;
 }
 

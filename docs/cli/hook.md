@@ -10,7 +10,7 @@ printf '%s\n' '{"hook_event_name":"SessionStart"}' | lore hook workbuddy
 printf '%s\n' '{"hook_event_name":"SessionStart"}' | lore hook zcode
 ```
 
-成功时，Claude Code、Codex、WorkBuddy 与 ZCode 的 stdout 是包含 `hookSpecificOutput.hookEventName` 和受限 `additionalContext` 的对象；Cursor 的 stdout 是单行 JSON 对象，顶层直接含字符串字段 `additional_context`，不使用 `hookSpecificOutput` 包装；Antigravity（`agy`）的 `SessionStart` 与 `PreInvocation` stdout 是 `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` 或 `{}`，`PreToolUse` stdout 含 `"decision":"allow"` 及可选 `overwrite.CommandLine`。Catalog 包含已安装 Pack 的名称、可选 description 和非空 `appliesTo`，不注入版本或 `packRoot`；它只是 Pack-level 的检索路由提示，不是完整 Practice 内容，也不包含 resource 文件清单或内容。需要按当前 Practice source 读取资源时，从 `lore get` 对应 Store source 获取可读 root；明确浏览一个 Pack 时用 `lore pack list <name>`。Store root 是可变的 `current` view，后续 mutation 后可能解析到新 bytes 或消失；ProjectContext 的 `project-layer-N` 是逻辑来源而非文件路径。不要推导 Store 内部路径。
+成功时，Claude Code、Codex、WorkBuddy 与 ZCode 的 stdout 是包含 `hookSpecificOutput.hookEventName` 和受限 `additionalContext` 的对象；Cursor 的 stdout 是单行 JSON 对象，顶层直接含字符串字段 `additional_context`，不使用 `hookSpecificOutput` 包装；Antigravity（`agy`）的 `SessionStart` 与 `PreInvocation` stdout 是 `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` 或 `{}`，`PreToolUse` stdout 含 `"decision":"allow"` 及可选 `overwrite.CommandLine`。Catalog 仅包含已安装 Pack 的名称与可选 description（`- <name>: <description>`），不再输出 `Stack scope`（`appliesTo`），也不注入版本或 `packRoot`；它只是 Pack-level 的检索路由提示，不是完整 Practice 内容，也不包含 resource 文件清单或内容。需要按当前 Practice source 读取资源时，从 `lore get` 对应 Store source 获取可读 root；明确浏览一个 Pack 时用 `lore pack list <name>`。Store root 是可变的 `current` view，后续 mutation 后可能解析到新 bytes 或消失；ProjectContext 的 `project-layer-N` 是逻辑来源而非文件路径。不要推导 Store 内部路径。
 
 每个命令通过宿主原生事件提供 Pack Catalog；具体触发时机由宿主决定，matcher 只过滤已经发生的事件，不会创造启动、恢复或 compact 事件。Claude Code、Codex、WorkBuddy 的 compact SessionStart 还会恢复本会话已读候选，见下节。ZCode 只在 startup/resume 执行 SessionStart；Cursor 不在 compact 后重跑 sessionStart。CLI 不自动 query/get Practice、启动 Backend、下载模型、构建 index 或修改 Store。
 
@@ -25,15 +25,15 @@ printf '%s\n' '{"hook_event_name":"SessionStart"}' \
 
 ## Main compact 候选恢复
 
-Claude Code、Codex、WorkBuddy 的 `SessionStart` 在 `source=compact` 且会话身份有效时，复用公共候选 reader/renderer 并在原 `hookSpecificOutput.additionalContext` 返回 Catalog 与候选。恢复正文总计最多 4000 字符，候选最多 1800，先为候选预留空间再用既有 Catalog renderer 裁剪目录；不切断候选 JSON 条目。无候选或候选读取故障保留完整预算的 Catalog，不启动 Backend。startup/resume/clear/fork 不新增 Main 候选，更新通知资格与时机不变。
+Claude Code、Codex、WorkBuddy 的 `SessionStart` 在 `source=compact` 且会话身份有效时，复用公共候选 reader/renderer 并在原 `hookSpecificOutput.additionalContext` 返回 Catalog 与候选。Catalog 与候选使用各自独立的 UTF-8 字节预算（Catalog 最多 20000 UTF-8 字节 / 约 5000 近似 tokens，按公平配额裁剪且超长条目仅截断自身；候选最多 2000 UTF-8 字节 / 约 500 近似 tokens，不切断候选 JSON 条目），两者互不扣减。无候选或候选读取故障保留完整预算的 Catalog，不启动 Backend。startup/resume/clear/fork 不新增 Main 候选，更新通知资格与时机不变。
 
-Antigravity（`agy`）主会话通过 `PreInvocation` 增量扫描 `transcriptPath` 检测新增 `type: "CHECKPOINT"` 步骤记录，复用同一 `readCatalogWithReadHints` 4000/1800 预算返回 `injectSteps`，并仅在恢复后将 `{ offset, lastCheckpointStep }` 懒落盘至 `~/.lorelum/sessions/agy/<conversationId>/compact-cursor.json`（不启 Backend；普通未压缩会话不写盘；子 Agent 直接返回 `{}`；位点写盘失败时降级返回 `{}` 防止每轮重复注入）。直接 `/compact` 在下一轮首调立即可见，`/compact <后续指令>` 在下一步模型调用生效，能力表标为 `✓`。ZCode 与 Cursor 没有 compact 后的上下文入口，不注册额外 Hook、不用其他事件伪装恢复；记录阅读仍可工作。各宿主功能边界见[用户功能对比](https://lorelum.com/zh/docs/agent-setup#宿主功能对比)。
+Antigravity（`agy`）主会话通过 `PreInvocation` 增量扫描 `transcriptPath` 检测新增 `type: "CHECKPOINT"` 步骤记录，复用同一 `readCatalogWithReadHints` 20000/2000 字节独立预算返回 `injectSteps`，并仅在恢复后将 `{ offset, lastCheckpointStep }` 懒落盘至 `~/.lorelum/sessions/agy/<conversationId>/compact-cursor.json`（不启 Backend；普通未压缩会话不写盘；子 Agent 直接返回 `{}`；位点写盘失败时降级返回 `{}` 防止每轮重复注入）。直接 `/compact` 在下一轮首调立即可见，`/compact <后续指令>` 在下一步模型调用生效，能力表标为 `✓`。ZCode 与 Cursor 没有 compact 后的上下文入口，不注册额外 Hook、不用其他事件伪装恢复；记录阅读仍可工作。各宿主功能边界见[用户功能对比](https://lorelum.com/zh/docs/agent-setup#宿主功能对比)。
 
 ## 自动版本提醒
 
 原生 Codex、Claude Code、WorkBuddy、ZCode 的 `SessionStart` 若含有效 `session_id` 且 `source` 为 `startup` 或 `resume`，可在成功读取 Catalog 后调用本地 update sidecar。Cursor 的原生 `sessionStart` 沿用字符串 `session_id` 优先、否则 `conversation_id` 的身份规则。Antigravity（`agy`）的主会话 `SessionStart`（`rootConversationId` 缺失或等于 `conversationId`）在 `conversationId` 有效时同样在成功读取 Catalog 后轮询 sidecar；子会话 `SessionStart` 与 `PreToolUse` 不轮询。缺失身份、其他来源、compact 和所有工具/子 Agent Hook 保持原路径。sidecar 只读用户级状态并按需启动独立 worker，不能在 Hook 中等待发行网络。
 
-已就绪的提醒作为 Catalog 之外的独立段落附到原宿主 context 字符串，不增加宿主未知 JSON 字段。Catalog 保留 4000 字符预算，提醒最多 400 字符，加分隔最多 4402 字符。更新配置/状态失败只略过提醒，不丢成功 Catalog，不增加 stderr 更新警告；Catalog 自身失败仍按原降级。该 ABI 不提供送达确认，不能据此声称人类已阅读。
+已就绪的提醒作为 Catalog 之外的独立段落附到原宿主 context 字符串，不增加宿主未知 JSON 字段。Catalog 保留 20000 UTF-8 字节预算，提醒最多 400 字符，独立拼接。更新配置/状态失败只略过提醒，不丢成功 Catalog，不增加 stderr 更新警告；Catalog 自身失败仍按原降级。该 ABI 不提供送达确认，不能据此声称人类已阅读。
 
 ## omp extension bridge
 
@@ -43,7 +43,7 @@ Antigravity（`agy`）主会话通过 `PreInvocation` 增量扫描 `transcriptPa
 printf '%s\n' '{"event":"catalog"}' | lore hook omp
 ```
 
-成功 stdout 为单行 `{"additionalContext":"<Catalog>"}`。Catalog 复用共享检索与渲染，最多 4000 字符，字段和数据边界与上述 SessionStart Catalog 相同；不会自动 query/get 或启动模型/Backend。
+成功 stdout 为单行 `{"additionalContext":"<Catalog>"}`。Catalog 复用共享检索与渲染，最多 20000 UTF-8 字节（约 5000 近似 tokens），字段和数据边界与上述 SessionStart Catalog 相同；不会自动 query/get 或启动模型/Backend。
 
 Catalog 请求可带 `agentKind: "main" | "sub"`，省略保持 main 语义。主 Agent 始终有 Catalog；子请求显式传 `sub`，由 CLI 独立读取 `~/.lorelum/config.yaml` 的布尔项 `agent.subagentPackCatalog`（默认 false）。缺省/false 正常返回 `{}` 且不读取 Store，不是故障；true 复用既有 renderer，只额外提供 Pack 目录 metadata，不含完整 Pack 或 Practice 正文。extension 不直接读配置文件。下一次子 Agent Catalog bridge 调用读取设置；新子 Agent 或下一次会话/compact 刷新采用新值，同一生命周期普通请求仍复用快照，无需重启 Backend。开关不影响 read-hints。
 
@@ -60,7 +60,7 @@ Main 的前台或后台压缩提交后，extension 捕获当前实际 session ID
 另有两类请求，共用上述非阻塞失败与单行 JSON 规则：
 
 - `{"event":"shell","sessionId":"<实际 omp session ID>","command":"lore get <id>"}`：按 `agent.shellSessionInjection` 返回 `{"command":"<带会话身份前缀的命令>"}`；不匹配或不适用时为 `{}`。默认只在外层命令位置调用 `lore` 时改写，`all-shell` 覆盖全部 Bash。保留工具其余输入与宿主审批；身份前缀仅属于该命令，不修改全局环境。
-- `{"event":"read-hints","sessionId":"<目标 omp session ID>"}`：协议不变；子 Agent 传源头 Main ID，Main compact 恢复传自己的实际 ID。读取已有 Backend 候选，返回 `{"additionalContext":"<有界候选 metadata>"}`；无候选为 `{}`。复用 renderer 的 1800 字符预算与历史候选警告，不启动 Backend 或读取正文。
+- `{"event":"read-hints","sessionId":"<目标 omp session ID>"}`：协议不变；子 Agent 传源头 Main ID，Main compact 恢复传自己的实际 ID。读取已有 Backend 候选，返回 `{"additionalContext":"<有界候选 metadata>"}`；无候选为 `{}`。复用 renderer 的 2000 UTF-8 字节预算（约 500 近似 tokens）与历史候选警告，不启动 Backend 或读取正文。
 
 task/eval 的实际派发通过原生 child registry ID 交接源头 Main session；所有嵌套子 Agent 继承该 Main 身份，直接父 Agent 身份仅用于核对，不把 `parentId` 当 session ID，也不依赖共享事件总线。默认子 Agent 只有 Main 成功 get 的摘要；自身 get 仍归自身 session，不自动并入 Main。候选与 Catalog 开关独立。无可靠 Main 身份不得猜候选，但显式 true 时仍能取得 Catalog。并行、嵌套、会话切换、冲突与过期读取不得混入其他会话候选。
 
@@ -75,9 +75,9 @@ task/eval 的实际派发通过原生 child registry ID 交接源头 Main sessio
 ## 宿主差异
 
 - Antigravity（`agy`）Plugin 将原生 `hooks.json` 放在插件根目录（不得放 `hooks/hooks.json`），无 `commandWindows` 字段（Unix 走 `sh -c`，Windows 走 `cmd /c`）。实机验证 Antigravity 的 `PreToolUse` 在非零退出时会 fail-closed 拦截命令，因此 `hooks.json` 通过跨 shell `||` 兜底保证 `lore` 缺失或版本过旧（非零退出）时 `SessionStart` 与 `PreInvocation` 返回 `{}`、`PreToolUse` 返回 `{"decision":"allow"}` 并以 `0` 退出（对于已含 `lore hook agy` 但未含 `PreInvocation` 分支的早期 CLI，其 `PreInvocation` 以退出码 `0` 返回 `{"decision":"allow"}`，实机同样 fail-open）。协议全部采用 camelCase 字段：`SessionStart` 按 `rootConversationId` 区分主会话与子 Agent，主会话返回 `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}`（含 Catalog 与可选异步更新提示），子 Agent 默认仅按 `rootConversationId` 注入源头主会话已读候选（复用 `agent.subagentPackCatalog`，默认 `false`；显式开启时若 Store 失败仍保留已取得的候选），无内容或主会话 Store 降级返回 `{}`；`PreInvocation` 仅对主会话增量扫描 `transcriptPath` 中的新 `CHECKPOINT` 并复用 `readCatalogWithReadHints` 恢复一次，位点懒落盘至 `~/.lorelum/sessions/agy/<conversationId>/compact-cursor.json`；`PreToolUse`（`matcher: "run_command"`）在 macOS/Linux 上按共享 `agent.shellSessionInjection` 策略返回 `{"decision":"allow","overwrite":{"CommandLine":...}}`，把审批交还宿主默认策略而不返回 `"auto_approve"`，Windows 在 v1 保守跳过改写。**关键约束**：Antigravity `PreToolUse` 收到 `{}` 会拒绝工具调用，因此所有不改写与 `PreToolUse` / 畸形 JSON 降级路径均输出 `{"decision":"allow"}`。
-- Codex Plugin 在 `hooks.json` 中内联调用 `lore hook codex`，并提供 PowerShell 的 `commandWindows` 变体与 `additionalContextLimit`。
+- Codex Plugin 在 `hooks.json` 中内联调用 `lore hook codex`，并提供 PowerShell 的 `commandWindows` 变体与 `additionalContextLimit`（单位为按 UTF-8 字节估算的近似 token，非字符；`SessionStart` 配置为 `6000`，为 5,000 tokens Catalog 叠加 500 tokens 已读候选或更新提醒留出余量）。
 - Codex 的 `PreToolUse` 只处理 `Bash` tool，保留其他输入字段，在符合共享策略时返回 `updatedInput` 与宿主要求的 `permissionDecision: "allow"`；macOS/Linux 使用 Unix `export`，原生 Windows PowerShell 使用 `$env:`。两种模式都仍启动 Codex Pre Hook 进程。Codex `SubagentStart` 根据同会话的 Backend 已读候选注入有界元数据，不自动读取正文；通用的候选存储和 CLI 成功 `get` 报告由 Backend/CLI 拥有，不是 Codex Hook 的私有状态。
 - Cursor Plugin 以事件名 `sessionStart`（camelCase）与顶层 `additional_context` envelope 调用 `lore hook cursor`；宿主对该事件是 fire-and-forget，`{ "continue": true }` 降级输出为无害 no-op。Cursor 的 `preToolUse` 只处理 `Shell` tool（终端工具的宿主名），返回扁平 `updated_input` 字段（snake_case，非嵌套 `hookSpecificOutput`），不带 `permission` 决定；会话 ID 读取 `session_id` 并在缺失时回退 `conversation_id`。Windows 上 Hook 命令经 PowerShell 执行且 `lore.cmd` 可按名解析，命令保持裸 `lore hook cursor`，宿主默认 fail-open，无需输出过滤包装。Cursor 的 `subagentStart` 响应不支持注入 context，该事件不注册 Hook 并返回空 no-op。
 - WorkBuddy Plugin 使用宿主原生 `command` 形式；其 hooks schema 没有 `commandWindows` 与 `additionalContextLimit` 字段（未知键被宿主剥离，不得携带）。其 `hooks.json` 由宿主自动发现，manifest 中的 `hooks` 字段反而是 inline 对象或精确文件路径语义，不得使用。WorkBuddy 对 SessionStart matcher 按 `RegExp(matcher).test(source)` 求值，声明非锚定列表 `startup|resume|clear|compact`。Windows 上 Hook 命令经 Git Bash 执行，命令携带 `|| lore.cmd` 回退。WorkBuddy 的 `PreToolUse` 只处理 `Bash` tool，全平台返回 Unix `export` 前缀的 `updatedInput`（其 Bash 工具在 Windows 上也走 Git Bash），且不带 `permissionDecision`——宿主的 `allow` 会绕过权限系统。WorkBuddy 派发 `SubagentStart` 但丢弃 Hook stdout，该事件不注册 Hook 并返回空 no-op。
-- ZCode 不支持 `commandWindows` 与 `additionalContextLimit`；其 Plugin 使用宿主原生的 `process` Hook，以 argv 形式直接运行 `lore hook zcode`，不经过 shell、Git Bash 或平台包装脚本。上下文预算由 CLI 渲染器的 4000 字符上限保证，与 Codex 共享同一实现。ZCode 的 `PreToolUse` 只处理 `Bash` tool：全平台返回前置 Unix `export` 的 `updatedInput`（Bash tool 的执行 shell 由宿主自行解析并在会话上下文告知——Windows 上默认自动检测 Git Bash），并且不返回 `permissionDecision`——ZCode 会把 Hook 的 `allow` 决定应用为对原本需要用户确认的调用的放行，而 `updatedInput` 的应用不需要该字段。ZCode 的输出 schema 在所有事件上接受顶层 `continue`，旧 CLI 的降级 envelope 是无害 no-op，因此 Plugin 无需输出过滤包装。ZCode 没有子 Agent 启动事件：不注册 `SubagentStart` Hook，也不把 SessionStart Catalog 当作已读候选提示。
+- ZCode 不支持 `commandWindows` 与 `additionalContextLimit`；其 Plugin 使用宿主原生的 `process` Hook，以 argv 形式直接运行 `lore hook zcode`，不经过 shell、Git Bash 或平台包装脚本。上下文预算由 CLI 渲染器的 20000 UTF-8 字节上限保证，与 Codex 共享同一实现。ZCode 的 `PreToolUse` 只处理 `Bash` tool：全平台返回前置 Unix `export` 的 `updatedInput`（Bash tool 的执行 shell 由宿主自行解析并在会话上下文告知——Windows 上默认自动检测 Git Bash），并且不返回 `permissionDecision`——ZCode 会把 Hook 的 `allow` 决定应用为对原本需要用户确认的调用的放行，而 `updatedInput` 的应用不需要该字段。ZCode 的输出 schema 在所有事件上接受顶层 `continue`，旧 CLI 的降级 envelope 是无害 no-op，因此 Plugin 无需输出过滤包装。ZCode 没有子 Agent 启动事件：不注册 `SubagentStart` Hook，也不把 SessionStart Catalog 当作已读候选提示。
 - omp 普通 Bash 使用 POSIX 语法；可确定的外部 shell 调用读取宿主 `settings.getShellConfig()` 解析的实际路径，识别 POSIX、PowerShell、CMD、fish。`agent.omp.shell` 可覆盖语法，配置方式见[用户指南](https://lorelum.com/zh/docs/configuration#agent-shell-会话身份)。未知 shell、无法安全保留 CMD 原命令或无效配置时跳过身份注入、原命令非阻塞继续；客户端远程终端未暴露实际 shell。

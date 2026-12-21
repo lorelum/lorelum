@@ -24,11 +24,10 @@ export async function verifyOmpHookScenario(
   assert.deepEqual(Object.keys(response), ["additionalContext"]);
   assert.equal(typeof response.additionalContext, "string");
   const context = response.additionalContext as string;
-  assert(context.length <= 4000);
-  assert.match(context, /integration-pack/);
-  assert.match(context, /minimal-pack/);
-  assert.match(context, /Process integration fixture/);
-  assert.match(context, /Stack scope: bun, typescript/);
+  assert(Buffer.byteLength(context, "utf8") <= 20_000);
+  assert.match(context, /- integration-pack: Process integration fixture/);
+  assert.match(context, /- minimal-pack/);
+  assert.equal(context.includes("Stack scope:"), false);
   assert.equal(context.includes(fixture.storageRoot), false);
   assert.equal(
     context.includes("This complete body must survive installation and retrieval."),

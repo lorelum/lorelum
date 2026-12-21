@@ -255,7 +255,7 @@ describe("Lorelum bridge subprocess boundary", () => {
       signal: new AbortController().signal,
       request: { event: "catalog", agentKind: "main" },
     });
-    fake.stdout.write("x".repeat(32_769));
+    fake.stdout.write("x".repeat(65_537));
     await expect(pending).rejects.toThrow("output budget");
     expect(fake.kill).toHaveBeenCalledWith("SIGKILL");
   });
