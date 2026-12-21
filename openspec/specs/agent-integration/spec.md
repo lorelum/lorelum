@@ -155,7 +155,23 @@ generic Skill 以及 Codex、ZCode、Cursor、WorkBuddy 的宿主 Skill SHALL �
 - **THEN** Agent MUST 只生成同 trace 的本地 feedback draft，展示 artifact 路径、included evidence、`externalReview` 与 `missingEvidence`，且不得将草稿视为上传、公开 Issue、triage 或产品变更授权
 
 ### Requirement: Hook routing Catalog does not own resource locators
-SessionStart Hook 的有界 Catalog SHALL 为每个 Pack 提供名称、非空描述与适用范围，但 MUST 不在每个条目中常驻注入版本或 `packRoot`。Skill 在选中 Practice 后 MUST 从 `get` 的对应 source 读取 Store root 来解析 Pack-root-relative `resource:` 链接；显式浏览 Pack 时 SHALL 从 `pack list <name>` 获取 root。多来源 MUST 分别处理；ProjectContext 的逻辑层标签 MUST 不当作可读目录。
+SessionStart Hook 的有界 Catalog SHALL 为每个 Pack 提供名称与可选非空描述，不再输出 `Stack scope`（`appliesTo`），且 MUST 不在每个条目中常驻注入版本或 `packRoot`。Skill 在选中 Practice 后 MUST 从 `get` 的对应 source 读取 Store root 来解析 Pack-root-relative `resource:` 链接；显式浏览 Pack 时 SHALL 从 `pack list <name>` 获取 root。多来源 MUST 分别处理；ProjectContext 的逻辑层标签 MUST 不当作可读目录。
+
+### Requirement: Hook routing Catalog allocates UTF-8 byte budget fairly across Packs
+共享 Installed Pack Catalog 渲染器 SHALL 使用 `20000` UTF-8 字节（约 `5000` 近似 tokens，按 `4` 字节/token 折算）作为默认上下文预算上限。当所有已安装 Pack 的名称与描述完整渲染后不超过当前字节预算上限时，输出 MUST 完整保留每个 Pack 且不包含截断提示。
+
+当完整渲染超过当前字节预算上限时，输出 MUST 严格不超过预算上限、保留截断提示与路由页脚，并按以下公平约束裁剪正文：
+
+- 只要所有 Pack 的名称行都能装入可用正文预算，输出 MUST 保留全部 Pack 的完整名称（不得切断名称），并在剩余字节预算内为各 Pack 公平分配描述配额——较短 Pack 完整保留自身描述并将未用配额释放给其余 Pack，仅超出公平配额的较长 Pack 在 UTF-8 码点边界截断自身描述并在截断处以 `...` 标示；不得因字母序靠前的 Pack 描述过长而将字母序靠后的 Pack 削为无描述的纯名称。
+- 仅当全部 Pack 的名称行本身已超出可用正文预算时，输出 MAY 按字典序省略装不下的后续 Pack，并保持已输出 Pack 名称完整。
+
+#### Scenario: Oversized early Packs truncate only themselves instead of starving later Packs
+- **WHEN** 字母序靠前的少数 Pack 拥有极长描述导致完整 Catalog 超出字节预算上限，而字母序靠后的 Pack 描述较短且在公平配额内
+- **THEN** 返回的 Catalog MUST 不超过字节预算上限、包含截断提示，仅截断靠前的超长 Pack 描述（以 `...` 结尾）并保留其名称与开头内容，同时完整保留字母序靠后的 Pack 描述
+
+#### Scenario: Multi-byte UTF-8 descriptions respect byte budget without splitting code points
+- **WHEN** 已安装 Pack 包含中文或 emoji 等多字节 UTF-8 描述并触发裁剪
+- **THEN** 返回的 Catalog MUST 严格不超过 UTF-8 字节预算上限，且 MUST NOT 切断 UTF-8 码点或 UTF-16 代理对
 
 #### Scenario: A resource link is followed without a Catalog root
 - **WHEN** Hook Catalog 没有 root 且 Agent 通过 query、get 读到 Store Practice 的资源链接
@@ -204,7 +220,7 @@ Claude Code 集成 SHALL 在 `SubagentStart` 带有会话 ID 且该会话存在�
 - **THEN** Hook MUST 输出空对象并允许子 Agent 正常启动
 
 ### Requirement: Omp extension Catalog bridge
-Lorelum SHALL 提供 `lore hook omp` 供原生 omp extension 调用。命令 SHALL 接受 stdin JSON `{"event":"catalog","agentKind":"main"}`；可选 `agentKind` SHALL 为 `main` 或 `sub`，省略 MUST 保持 main 旧语义。Main MUST 始终使用既有 Catalog；sub SHALL 由 CLI 读取 `~/.lorelum/config.yaml` 布尔项 `agent.subagentPackCatalog`，默认 false。false 时 MUST 在读取 Store 前正常返回 `{}`；显式 true 时 SHALL 复用共享 renderer。extension MUST 显式标记 sub 请求、接受正常 `{}`，MUST NOT 直接读取配置。成功输出单行 `{"additionalContext": "<Catalog>"}`；Catalog MUST 只含 Pack routing metadata，最多 4000 字符，MUST NOT 包含完整 Pack 或 Practice 正文、自动 query/get 或启动语义准备。
+Lorelum SHALL 提供 `lore hook omp` 供原生 omp extension 调用。命令 SHALL 接受 stdin JSON `{"event":"catalog","agentKind":"main"}`；可选 `agentKind` SHALL 为 `main` 或 `sub`，省略 MUST 保持 main 旧语义。Main MUST 始终使用既有 Catalog；sub SHALL 由 CLI 读取 `~/.lorelum/config.yaml` 布尔项 `agent.subagentPackCatalog`，默认 false。false 时 MUST 在读取 Store 前正常返回 `{}`；显式 true 时 SHALL 复用共享 renderer。extension MUST 显式标记 sub 请求、接受正常 `{}`，MUST NOT 直接读取配置。成功输出单行 `{"additionalContext": "<Catalog>"}`；Catalog MUST 只含 Pack routing metadata，最多 20000 UTF-8 字节（约 5000 近似 tokens），MUST NOT 包含完整 Pack 或 Practice 正文、自动 query/get 或启动语义准备。
 
 输入不支持、JSON 损坏或 Catalog 读取失败时，bridge MUST 输出单行 `{}` 并以退出码 0 返回，诊断 MUST 写 stderr；非法命令参数 SHALL 保持普通 CLI 用法错误语义。
 
@@ -304,13 +320,13 @@ Claude Code、Codex 与 WorkBuddy 的原生 `SessionStart` Hook SHALL 仅在 `so
 
 ### Requirement: Recovery shares bounded context and preserves optional failure semantics
 
-恢复 SHALL 复用已有候选簿与 renderer，MUST NOT 新增持久阅读历史。候选片段最多 1800 字符；Claude Code、Codex、WorkBuddy 的 compact 恢复文本（Catalog、分隔符、候选）总计最多 4000 字符。有候选时 SHALL 缩减 Catalog 预算，无候选时 SHALL 使用完整原预算；条目和免责声明 MUST 完整。omp SHALL 保持 Catalog 4000 与候选 1800 的独立片段预算。
+恢复 SHALL 复用已有候选簿与 renderer，MUST NOT 新增持久阅读历史。Catalog 与已读候选 SHALL 各自使用独立的 UTF-8 字节预算：Catalog 最多 20000 UTF-8 字节（约 5000 近似 tokens），已读候选片段最多 2000 UTF-8 字节（约 500 近似 tokens），两者互不扣减，原生 compact 恢复拼接后的总计不超过 22002 UTF-8 字节（约 5501 近似 tokens）；条目和免责声明 MUST 完整。omp SHALL 保持同一 Catalog 20000 字节与候选 2000 字节的独立片段预算。
 
 候选为空、身份无效、Backend 不可用、失败或超时 MUST 省略候选、保留可用 Catalog 并继续任务，不自动启动 Backend、不逐请求重试、不把未记录说成从未阅读。Catalog 自身失败 SHALL 沿用既有失败语义。更新通知、权限、shell 身份策略与子 Agent 来源合同 MUST 保持不变。
 
 #### Scenario: Large Catalog and candidates
-- **WHEN** 原生 compact 恢复的两段内容原始合计超过预算
-- **THEN** 返回文本 MUST 不超过 4000 字符，同时保留完整候选条目及既有 Catalog 截断提示
+- **WHEN** 原生 compact 恢复的 Catalog 与已读候选各自超过上限
+- **THEN** Catalog MUST 独立控制在 20000 UTF-8 字节以内并按公平配额裁剪，候选片段 MUST 独立控制在 2000 UTF-8 字节以内并保留完整候选条目，两者互不挤占预算
 
 #### Scenario: Candidate service alone fails
 - **WHEN** Catalog 可读而候选为空、失败或超时

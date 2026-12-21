@@ -400,7 +400,11 @@ describe("omp request-scoped Catalog", () => {
     ["empty context", { stdout: '{"additionalContext":" "}', code: 0 }],
     [
       "unbounded context",
-      { stdout: JSON.stringify({ additionalContext: "x".repeat(4_001) }), code: 0 },
+      { stdout: JSON.stringify({ additionalContext: "x".repeat(20_001) }), code: 0 },
+    ],
+    [
+      "unbounded UTF-8 byte context",
+      { stdout: JSON.stringify({ additionalContext: "中".repeat(6_667) }), code: 0 },
     ],
   ] as const) {
     test(`${name} clears old values, continues the request and never retries at the same boundary`, async () => {
@@ -422,6 +426,18 @@ describe("omp request-scoped Catalog", () => {
       expect(host.notify).toHaveBeenCalledTimes(1);
     });
   }
+
+  test("accepts the renderer's exact 20000-byte Catalog budget", async () => {
+    const exactCatalog = "x".repeat(20_000);
+    const host = harness(async () => ({
+      stdout: JSON.stringify({ additionalContext: exactCatalog }) + "\n",
+      code: 0,
+    }));
+    const messages = await host.context();
+    expect(messages).toHaveLength(1);
+    expect(Buffer.byteLength(text(messages[0]!), "utf8")).toBe(20_000);
+    expect(host.notify).not.toHaveBeenCalled();
+  });
 
   for (const failure of ["ENOENT", "Catalog read timed out after 10 seconds"]) {
     test(`${failure} is a metadata-only failure and reload permits recovery`, async () => {
@@ -1180,7 +1196,8 @@ describe("omp Main-session read hints", () => {
     { stdout: "{}\n{}", code: 0 },
     { stdout: '{"additionalContext":""}', code: 0 },
     { stdout: '{"additionalContext":12}', code: 0 },
-    { stdout: JSON.stringify({ additionalContext: "x".repeat(1_801) }), code: 0 },
+    { stdout: JSON.stringify({ additionalContext: "x".repeat(2_001) }), code: 0 },
+    { stdout: JSON.stringify({ additionalContext: "中".repeat(667) }), code: 0 },
     { stdout: JSON.stringify({ additionalContext: HINTS }), code: 1 },
   ]) {
     test(`empty or failed read hints ${result.stdout.slice(0, 40)} never synthesize metadata or retry each request`, async () => {
@@ -1219,10 +1236,10 @@ describe("omp Main-session read hints", () => {
     expect(child.notify).toHaveBeenCalledTimes(0);
   });
 
-  test("accepts the renderer's exact 1800-character budget without promoting trust or trimming its warning", async () => {
+  test("accepts the renderer's exact 2000-byte budget without promoting trust or trimming its warning", async () => {
     const parent = harness(async () => success);
     parent.spawn("Child");
-    const hints = `${"x".repeat(1_800 - HINTS.length)}${HINTS}`;
+    const hints = `${"x".repeat(2_000 - Buffer.byteLength(HINTS, "utf8"))}${HINTS}`;
     const child = childHarness(async ({ request }) =>
       request.event === "read-hints"
         ? { stdout: JSON.stringify({ additionalContext: hints }), code: 0 }
@@ -1232,7 +1249,7 @@ describe("omp Main-session read hints", () => {
     const messages = await child.context();
     expect(messages[1]!.role).toBe("user");
     expect(text(messages[1]!)).toBe(hints);
-    expect(text(messages[1]!)).toHaveLength(1_800);
+    expect(Buffer.byteLength(text(messages[1]!), "utf8")).toBe(2_000);
   });
 
   test("removes only its own hint identities across reentry and compact, never accumulating a transcript", async () => {

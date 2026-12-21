@@ -3,7 +3,8 @@ import type { ReadHint } from "@lorelum/backend/client";
 import type { ListPackDetailsResult } from "@lorelum/engine";
 import type { HookServiceOverrides } from "./command.js";
 import { invokeHook } from "./endpoint.test-helper.js";
-import { renderInstalledPackCatalog } from "./pack-catalog.js";
+import { DEFAULT_MAX_BYTES, renderInstalledPackCatalog } from "./pack-catalog.js";
+import { READ_HINTS_MAX_BYTES, renderReadHints } from "../practice-hints/render.js";
 
 const details: ListPackDetailsResult = {
   generation: 1,
@@ -152,7 +153,7 @@ for (const host of ["codex", "claude", "workbuddy"] as const) {
   });
 }
 
-test("recovery shares the native context budget without cutting candidate records", async () => {
+test("recovery keeps Catalog and read-hints byte budgets independent without cutting candidate records", async () => {
   const largeDetails: ListPackDetailsResult = {
     ...details,
     packs: Array.from({ length: 80 }, (_, index) => ({
@@ -181,8 +182,17 @@ test("recovery shares the native context budget without cutting candidate record
     },
   );
   const context = response.hookSpecificOutput!.additionalContext;
-  expect(context.length).toBeLessThanOrEqual(4000);
+  const expectedCatalog = renderInstalledPackCatalog(largeDetails);
+  const expectedHints = renderReadHints(hints)!;
+  expect(context).toBe(`${expectedCatalog}\n\n${expectedHints}`);
+  expect(Buffer.byteLength(expectedCatalog, "utf8")).toBeLessThanOrEqual(DEFAULT_MAX_BYTES);
+  expect(Buffer.byteLength(expectedHints, "utf8")).toBeLessThanOrEqual(READ_HINTS_MAX_BYTES);
+  expect(Buffer.byteLength(context, "utf8")).toBeGreaterThan(DEFAULT_MAX_BYTES);
+  expect(Buffer.byteLength(context, "utf8")).toBeLessThanOrEqual(
+    DEFAULT_MAX_BYTES + READ_HINTS_MAX_BYTES + 2,
+  );
   expect(context).toContain("pack-0");
+  expect(context).toContain("pack-79");
   expect(context).toContain("engineering.practice-0");
   expect(context).not.toContain("engineering.practice-39");
   expect(context).not.toContain(hint.digest);
@@ -242,7 +252,7 @@ test("hosts without a post-compact entry do not recover candidates through fabri
   expect(readRecentHints).not.toHaveBeenCalled();
 });
 
-test("agy Main PreInvocation recovers bounded Catalog and read hints within 4000 characters", async () => {
+test("agy Main PreInvocation recovers bounded Catalog and read hints within independent byte budgets", async () => {
   const readRecentHints = mock(async (_host: string, session: string) =>
     session === "current-session" ? [hint] : [],
   );
@@ -270,7 +280,9 @@ test("agy Main PreInvocation recovers bounded Catalog and read hints within 4000
     response as { injectSteps?: readonly { systemMessage?: { systemMessage?: string } }[] }
   ).injectSteps?.[0]?.systemMessage?.systemMessage;
   expect(context).toBeDefined();
-  expect(context!.length).toBeLessThanOrEqual(4000);
+  expect(Buffer.byteLength(context!, "utf8")).toBeLessThanOrEqual(
+    DEFAULT_MAX_BYTES + READ_HINTS_MAX_BYTES + 2,
+  );
   expect(context).toContain(hint.id);
   expect(context).toContain(hint.title);
   expect(context).not.toContain(hint.digest);

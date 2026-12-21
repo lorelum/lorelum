@@ -20,7 +20,7 @@ The bundled runtime integration calls `lore hook cursor`, the versioned Cursor H
 
 `sessionStart` is fire-and-forget in Cursor: the agent loop does not wait for the Hook, and the Hook cannot block session creation. The injected Catalog is therefore best-effort context. The Lorelum Skill treats it conditionally: when the Catalog is visible in the current task context the Skill reuses it, and when it is not visible the Skill runs `lore pack list --details` once for the task instead. Either way the Skill never reruns discovery before ordinary edits, commands, or replies.
 
-The integration requests Pack names, descriptions, and stack scopes, not Pack roots, Practice bodies, or resource content. It does not install or update Packs or automatically run query/get; the Skill makes task-specific decisions. Input or Store failures write stderr diagnostics and return a non-blocking response.
+The integration requests Pack names and descriptions, not stack scopes, Pack roots, Practice bodies, or resource content. It does not install or update Packs or automatically run query/get; the Skill makes task-specific decisions. Input or Store failures write stderr diagnostics and return a non-blocking response.
 
 ## Integration scope
 
