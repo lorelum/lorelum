@@ -400,7 +400,7 @@ describe("omp request-scoped Catalog", () => {
     ["empty context", { stdout: '{"additionalContext":" "}', code: 0 }],
     [
       "unbounded context",
-      { stdout: JSON.stringify({ additionalContext: "x".repeat(4_001) }), code: 0 },
+      { stdout: JSON.stringify({ additionalContext: "x".repeat(8_001) }), code: 0 },
     ],
   ] as const) {
     test(`${name} clears old values, continues the request and never retries at the same boundary`, async () => {
@@ -422,6 +422,18 @@ describe("omp request-scoped Catalog", () => {
       expect(host.notify).toHaveBeenCalledTimes(1);
     });
   }
+
+  test("accepts the renderer's exact 8000-character Catalog budget", async () => {
+    const exactCatalog = "x".repeat(8_000);
+    const host = harness(async () => ({
+      stdout: JSON.stringify({ additionalContext: exactCatalog }) + "\n",
+      code: 0,
+    }));
+    const messages = await host.context();
+    expect(messages).toHaveLength(1);
+    expect(text(messages[0]!)).toHaveLength(8_000);
+    expect(host.notify).not.toHaveBeenCalled();
+  });
 
   for (const failure of ["ENOENT", "Catalog read timed out after 10 seconds"]) {
     test(`${failure} is a metadata-only failure and reload permits recovery`, async () => {

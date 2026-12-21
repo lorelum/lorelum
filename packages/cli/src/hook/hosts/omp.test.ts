@@ -185,7 +185,7 @@ describe("lore hook omp source entry", () => {
     expect(poll).toHaveBeenCalledTimes(0);
   });
 
-  test("uses the shared 4000-character budget, ordering and deduplication", async () => {
+  test("uses the shared 8000-character budget, ordering and deduplication", async () => {
     const packs = Array.from({ length: 150 }, (_, index) => ({
       ...details.packs[0]!,
       name: `pack-${String(index).padStart(3, "0")}`,
@@ -196,7 +196,7 @@ describe("lore hook omp source entry", () => {
       storageRoot: { rootPath: "/default-store" },
     });
     const { additionalContext } = JSON.parse(result.stdout);
-    expect(additionalContext.length).toBeLessThanOrEqual(4000);
+    expect(additionalContext.length).toBeLessThanOrEqual(8000);
     expect(additionalContext).toContain("Catalog entries truncated.");
     expect(additionalContext.indexOf("- pack-000")).toBeLessThan(
       additionalContext.indexOf("- pack-001"),

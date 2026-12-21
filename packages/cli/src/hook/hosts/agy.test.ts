@@ -684,7 +684,7 @@ describe("lore hook agy", () => {
     const message = response.injectSteps[0].systemMessage.systemMessage;
     expect(message).toContain("Lorelum Installed Pack Catalog");
     expect(message).toContain("engineering.idempotency");
-    expect(message.length).toBeLessThanOrEqual(4000);
+    expect(message.length).toBeLessThanOrEqual(8000);
     expect(committed).toEqual([{ offset: 512, lastCheckpointStep: 18 }]);
     expect(callOrder).toEqual([
       "check:main-conv-1:/tmp/transcript_full.jsonl",

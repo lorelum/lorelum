@@ -15,7 +15,7 @@ The integration requests Pack names, descriptions, and stack scopes, but not Pac
 
 ## Supported features
 
-Codex provides the Skill, Main Catalog, successful-read association, and new-subagent read hints. `SessionStart(source=compact)` additionally restores Main's historical read candidates; startup/resume do not also deliver them. Catalog and candidates share a 4000-character recovery budget, with at most 1800 characters of candidate metadata. Missing candidates preserve the Catalog. No separate subagent Catalog is supplied. See the [capability comparison](https://lorelum.com/en/docs/agent-setup#host-capabilities) and [Codex guide](https://lorelum.com/en/docs/codex#supported-features).
+Codex provides the Skill, Main Catalog, successful-read association, and new-subagent read hints. `SessionStart(source=compact)` additionally restores Main's historical read candidates; startup/resume do not also deliver them. Catalog and candidates share an 8000-character recovery budget, with at most 1800 characters of candidate metadata. Missing candidates preserve the Catalog. No separate subagent Catalog is supplied. See the [capability comparison](https://lorelum.com/en/docs/agent-setup#host-capabilities) and [Codex guide](https://lorelum.com/en/docs/codex#supported-features).
 
 ## Integration scope
 

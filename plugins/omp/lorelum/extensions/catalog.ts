@@ -13,7 +13,7 @@ import {
   type BridgeRequest,
 } from "./subprocess";
 
-const MAX_CATALOG_CHARS = 4_000;
+const MAX_CATALOG_CHARS = 8_000;
 const MAX_READ_HINTS_CHARS = 1_800;
 const MAX_UPDATE_NOTICE_CHARS = 400;
 const DIAGNOSTIC =

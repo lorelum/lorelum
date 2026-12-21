@@ -3,7 +3,7 @@ import type { ReadHint } from "@lorelum/backend/client";
 import type { ListPackDetailsResult } from "@lorelum/engine";
 import type { HookServiceOverrides } from "./command.js";
 import { invokeHook } from "./endpoint.test-helper.js";
-import { renderInstalledPackCatalog } from "./pack-catalog.js";
+import { DEFAULT_MAX_CHARACTERS, renderInstalledPackCatalog } from "./pack-catalog.js";
 
 const details: ListPackDetailsResult = {
   generation: 1,
@@ -181,8 +181,9 @@ test("recovery shares the native context budget without cutting candidate record
     },
   );
   const context = response.hookSpecificOutput!.additionalContext;
-  expect(context.length).toBeLessThanOrEqual(4000);
+  expect(context.length).toBeLessThanOrEqual(DEFAULT_MAX_CHARACTERS);
   expect(context).toContain("pack-0");
+  expect(context).toContain("pack-79");
   expect(context).toContain("engineering.practice-0");
   expect(context).not.toContain("engineering.practice-39");
   expect(context).not.toContain(hint.digest);
@@ -242,7 +243,7 @@ test("hosts without a post-compact entry do not recover candidates through fabri
   expect(readRecentHints).not.toHaveBeenCalled();
 });
 
-test("agy Main PreInvocation recovers bounded Catalog and read hints within 4000 characters", async () => {
+test("agy Main PreInvocation recovers bounded Catalog and read hints within the shared budget", async () => {
   const readRecentHints = mock(async (_host: string, session: string) =>
     session === "current-session" ? [hint] : [],
   );
@@ -270,7 +271,7 @@ test("agy Main PreInvocation recovers bounded Catalog and read hints within 4000
     response as { injectSteps?: readonly { systemMessage?: { systemMessage?: string } }[] }
   ).injectSteps?.[0]?.systemMessage?.systemMessage;
   expect(context).toBeDefined();
-  expect(context!.length).toBeLessThanOrEqual(4000);
+  expect(context!.length).toBeLessThanOrEqual(DEFAULT_MAX_CHARACTERS);
   expect(context).toContain(hint.id);
   expect(context).toContain(hint.title);
   expect(context).not.toContain(hint.digest);

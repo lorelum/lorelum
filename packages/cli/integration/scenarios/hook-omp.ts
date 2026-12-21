@@ -24,7 +24,7 @@ export async function verifyOmpHookScenario(
   assert.deepEqual(Object.keys(response), ["additionalContext"]);
   assert.equal(typeof response.additionalContext, "string");
   const context = response.additionalContext as string;
-  assert(context.length <= 4000);
+  assert(context.length <= 8000);
   assert.match(context, /integration-pack/);
   assert.match(context, /minimal-pack/);
   assert.match(context, /Process integration fixture/);
