@@ -38,8 +38,8 @@ See [Automatic update notices](./installation#automatic-update-notices-in-agent-
 
 `agent.shellSessionInjection` controls which shell tool commands receive session identity on hosts that support shell session binding (see [Agent integration](./agent-setup#session-read-hints)):
 
-- `lore-only` (default): injects identity only when the outer command text contains a standalone `lore` word.
-- `all-shell`: injects identity into every supported shell tool call (useful when wrapper scripts call `lore get` indirectly).
+- `lore-only` (default): injects identity only when `lore` is invoked in an outer shell command position (including paths, command substitutions, env prefixes, and common transparent wrappers), ignoring `lore` mentioned in arguments, quotes, comments, or heredocs.
+- `all-shell`: injects identity into every supported shell tool call (useful when scripts or nested `sh -c` strings call `lore get` indirectly).
 
 ```yaml
 agent:

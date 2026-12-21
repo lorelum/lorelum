@@ -16,13 +16,29 @@ test.each([
   },
 );
 
-test.each(["pwd", "explorer", "lore-dev get sample.practice", "other_lore", "lore2"])(
-  "lore-only leaves %s unchanged",
-  async (command) => {
-    const shell = createShellAssociator(async () => DEFAULT_AGENT_HOOK_SETTINGS);
-    expect(await shell.associateShell({ session, command, syntax: "posix" })).toBeUndefined();
-  },
-);
+test.each([
+  "pwd",
+  "explorer",
+  "lore-dev get sample.practice",
+  "other_lore",
+  "lore2",
+  'git commit -m "feat(hints): add lore hint working-set management"',
+  'gh pr create --title "fix lore hook" --body "mentions lore query"',
+  "python3 - <<'PY'\nprint(\"lore\")\nPY",
+])("lore-only leaves %s unchanged", async (command) => {
+  const shell = createShellAssociator(async () => DEFAULT_AGENT_HOOK_SETTINGS);
+  expect(await shell.associateShell({ session, command, syntax: "posix" })).toBeUndefined();
+});
+
+test.each([
+  "FOO=bar lore get sample.practice",
+  "rtk lore get sample.practice",
+  "rtk proxy lore query 'hints'",
+  "env -u DEBUG lore get sample.practice",
+])("lore-only associates wrapped command %s", async (command) => {
+  const shell = createShellAssociator(async () => DEFAULT_AGENT_HOOK_SETTINGS);
+  expect(await shell.associateShell({ session, command, syntax: "posix" })).toEndWith(command);
+});
 
 test("all-shell associates ordinary commands without changing their contents", async () => {
   const shell = createShellAssociator(async () => ({ shellSessionInjection: "all-shell" }));

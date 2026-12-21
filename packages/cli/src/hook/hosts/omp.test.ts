@@ -261,34 +261,38 @@ describe("omp shell and child hint consumers", () => {
     agentHookSettings: async () => DEFAULT_AGENT_HOOK_SETTINGS,
   };
 
-  test.each(["lore get sample.read", "/usr/local/bin/lore get sample.read", "echo lore"])(
-    "default lore-only associates %s",
-    async (command) => {
-      const result = await invoke(
-        JSON.stringify({ event: "shell", sessionId: "actual-session", command }),
-        services,
-      );
-      const response = JSON.parse(result.stdout);
-      expect(result.stderr).toBe("");
-      expect(response.command).toBe(
-        "export LORELUM_HOST_KEY='omp'\nexport LORELUM_HOST_SESSION_ID='actual-session'\n" +
-          command,
-      );
-    },
-  );
+  test.each([
+    "lore get sample.read",
+    "/usr/local/bin/lore get sample.read",
+    "rtk lore get sample.read",
+  ])("default lore-only associates %s", async (command) => {
+    const result = await invoke(
+      JSON.stringify({ event: "shell", sessionId: "actual-session", command }),
+      services,
+    );
+    const response = JSON.parse(result.stdout);
+    expect(result.stderr).toBe("");
+    expect(response.command).toBe(
+      "export LORELUM_HOST_KEY='omp'\nexport LORELUM_HOST_SESSION_ID='actual-session'\n" + command,
+    );
+  });
 
-  test.each(["git status", "lore-dev get sample.read", "explore sample", ""])(
-    "empty response preserves non-lore command %s",
-    async (command) => {
-      const result = await invoke(
-        JSON.stringify({ event: "shell", sessionId: "actual-session", command }),
-        services,
-      );
-      expect(result.stdout).toBe("{}\n");
-      expect(result.stderr).toBe("");
-      expect(JSON.parse(result.stdout).command ?? command).toBe(command);
-    },
-  );
+  test.each([
+    "git status",
+    "lore-dev get sample.read",
+    "explore sample",
+    "echo lore",
+    'git commit -m "fix lore hook"',
+    "",
+  ])("empty response preserves non-lore command %s", async (command) => {
+    const result = await invoke(
+      JSON.stringify({ event: "shell", sessionId: "actual-session", command }),
+      services,
+    );
+    expect(result.stdout).toBe("{}\n");
+    expect(result.stderr).toBe("");
+    expect(JSON.parse(result.stdout).command ?? command).toBe(command);
+  });
 
   test.skipIf(process.platform === "win32")(
     "all-shell associates arbitrary commands and safely quotes the actual identity",

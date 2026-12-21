@@ -59,7 +59,7 @@ Main 的前台或后台压缩提交后，extension 捕获当前实际 session ID
 
 另有两类请求，共用上述非阻塞失败与单行 JSON 规则：
 
-- `{"event":"shell","sessionId":"<实际 omp session ID>","command":"lore get <id>"}`：按 `agent.shellSessionInjection` 返回 `{"command":"<带会话身份前缀的命令>"}`；不匹配或不适用时为 `{}`。默认只匹配外层文本中的独立 `lore`，`all-shell` 覆盖全部 Bash。保留工具其余输入与宿主审批；身份前缀仅属于该命令，不修改全局环境。
+- `{"event":"shell","sessionId":"<实际 omp session ID>","command":"lore get <id>"}`：按 `agent.shellSessionInjection` 返回 `{"command":"<带会话身份前缀的命令>"}`；不匹配或不适用时为 `{}`。默认只在外层命令位置调用 `lore` 时改写，`all-shell` 覆盖全部 Bash。保留工具其余输入与宿主审批；身份前缀仅属于该命令，不修改全局环境。
 - `{"event":"read-hints","sessionId":"<目标 omp session ID>"}`：协议不变；子 Agent 传源头 Main ID，Main compact 恢复传自己的实际 ID。读取已有 Backend 候选，返回 `{"additionalContext":"<有界候选 metadata>"}`；无候选为 `{}`。复用 renderer 的 1800 字符预算与历史候选警告，不启动 Backend 或读取正文。
 
 task/eval 的实际派发通过原生 child registry ID 交接源头 Main session；所有嵌套子 Agent 继承该 Main 身份，直接父 Agent 身份仅用于核对，不把 `parentId` 当 session ID，也不依赖共享事件总线。默认子 Agent 只有 Main 成功 get 的摘要；自身 get 仍归自身 session，不自动并入 Main。候选与 Catalog 开关独立。无可靠 Main 身份不得猜候选，但显式 true 时仍能取得 Catalog。并行、嵌套、会话切换、冲突与过期读取不得混入其他会话候选。
@@ -70,7 +70,7 @@ task/eval 的实际派发通过原生 child registry ID 交接源头 Main sessio
 
 `lore get` 成功后的候选报告由 CLI 发往已经运行的 Backend，Backend 负责把可关联的读取保存在通用会话目录；宿主 Hook 只映射事件、传递会话身份或读取有界候选提示。无法关联或 Backend 不可达时可漏记，`get` 的结果与退出码不变。Backend 的[公共会话模块](../../packages/backend/src/modules/sessions/README.md)拥有显式身份与活动窗口后备，不在某个宿主 Plugin 里另存清单。
 
-`agent.shellSessionInjection` 是 Agent 共用的会话身份注入策略，不属于 Codex 协议。支持 shell 命令改写的宿主在对应 Hook 或 extension bridge 调用时读取它：默认 `lore-only` 只匹配外层命令文本中的独立 `lore` 字样，`all-shell` 涵盖该宿主每次有效的 shell tool 调用。它不解析脚本，也不控制非 shell tool、Pack Catalog 或子 Agent 提示；无效配置在消费它的集成边界以非阻塞 no-op 降级。没有对应 adapter 的宿主不会仅凭配置字段而改变行为。
+`agent.shellSessionInjection` 是 Agent 共用的会话身份注入策略，不属于 Codex 协议。支持 shell 命令改写的宿主在对应 Hook 或 extension bridge 调用时读取它：默认 `lore-only` 通过轻量词法扫描仅在外层命令位置调用 `lore`（含路径、命令替换、环境变量前缀与常见透明包装器）时注入，不因参数、引号、注释或 heredoc 中的 `lore` 字面量误改写；`all-shell` 涵盖该宿主每次有效的 shell tool 调用。它不读取脚本文件，也不控制非 shell tool、Pack Catalog 或子 Agent 提示；无效配置在消费它的集成边界以非阻塞 no-op 降级。没有对应 adapter 的宿主不会仅凭配置字段而改变行为。
 
 ## 宿主差异
 
