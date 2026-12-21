@@ -410,6 +410,46 @@ lore context status [options]
 
 Machine contract: `lore describe context.status --json`
 
+### trigger explain
+
+Explain offline deterministic trigger matches, policy overrides, trust filtering, and budget downgrades without writing audit records.
+
+```sh
+lore trigger explain [paths...] [options]
+```
+
+**Arguments**
+
+| Argument | Details |
+| --- | --- |
+| `[paths...]` | Optional. |
+
+**Options & applicable context flags**
+
+| Option | Details |
+| --- | --- |
+| `--event <event>` | Deterministic trigger event checkpoint to evaluate. Values: before_delivery \| before_commit \| before_push. |
+| `--workspace <dir>` | Workspace directory used to resolve relative paths and ProjectContext. |
+| `--host <host-key>` | Optional host key to inspect read/trigger session state (pair with --session). Values: agy \| claude \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--session <session-id>` | Optional session ID to inspect read/trigger session state (pair with --host). |
+| `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
+| `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
+| `--no-project` | Disable ProjectContext discovery and use only the selected local Store. |
+
+**Notes**
+
+- Pass --event &lt;event&gt;, one or more file paths, or both. Never starts Backend or writes auto-triggers.jsonl.
+- Reuses LORELUM_HOST_KEY and LORELUM_HOST_SESSION_ID when set; pass --host and --session together to inspect another session.
+
+**Examples**
+
+```sh
+lore trigger explain --event before_commit migrations/001.sql
+lore trigger explain --event before_delivery --json
+```
+
+Machine contract: `lore describe trigger.explain --json`
+
 ### cache
 
 Inspect or clear derived query cache (list subcommands locally: `lore cache --help`)

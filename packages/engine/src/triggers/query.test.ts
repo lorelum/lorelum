@@ -10,7 +10,13 @@ import {
   sqlitePath,
 } from "../local-store/storage/sqlite/database";
 import { resolveProjectContext } from "../project-context";
-import { matchTriggerPathGlob, queryDeterministicTriggers, toRelativePosixPath } from "./index";
+import {
+  createProjectTrustResolver,
+  matchTriggerPathGlob,
+  queryDeterministicTriggers,
+  queryDeterministicTriggersForEvaluation,
+  toRelativePosixPath,
+} from "./index";
 
 const temporaryDirectories: string[] = [];
 
@@ -448,5 +454,150 @@ describe("LocalStore triggers persistence and offline queryDeterministicTriggers
       });
       expect(symlinkEscapeHits).toEqual([]);
     }
+  });
+
+  test("applies AND semantics when both events and paths are declared, and keeps path-only matches during events", async () => {
+    const root = await makeTempDir("lore-trigger-and-");
+    const storeRoot = { rootPath: join(root, "store") };
+    const packSource = join(root, "pack-src");
+    const repo = join(root, "repo");
+    await mkdir(repo, { recursive: true });
+
+    await writePackDirectory(packSource, "combo-pack", [
+      {
+        filename: "both.md",
+        id: "combo.db.commit-migrations",
+        title: "Review migrations before commit",
+        triggersYaml: 'triggers:\n  events:\n    - before_commit\n  paths:\n    - "migrations/**"',
+      },
+      {
+        filename: "path-only.md",
+        id: "combo.db.any-migrations",
+        title: "Path-only migrations rule",
+        triggersYaml: 'triggers:\n  paths:\n    - "migrations/**"',
+      },
+      {
+        filename: "event-only.md",
+        id: "combo.git.commit-only",
+        title: "Event-only commit rule",
+        triggersYaml: "triggers:\n  events:\n    - before_commit",
+      },
+    ]);
+
+    const store = createLocalStore();
+    const decoded = await decodePackDirectory(packSource);
+    await store.install(storeRoot, decoded.candidate, decoded.diagnostics);
+
+    // Event without matching path: only event-only matches (AND rule does NOT match README.md).
+    const commitReadme = await queryDeterministicTriggers({
+      store,
+      storageRoot: storeRoot,
+      workspaceRoot: repo,
+      event: "before_commit",
+      filePaths: [join(repo, "README.md")],
+    });
+    expect(commitReadme.map((m) => m.practiceId)).toEqual(["combo.git.commit-only"]);
+
+    // Path without event: only path-only matches (AND rule does NOT match without event).
+    const pathOnly = await queryDeterministicTriggers({
+      store,
+      storageRoot: storeRoot,
+      workspaceRoot: repo,
+      filePaths: [join(repo, "migrations", "001.sql")],
+    });
+    expect(pathOnly.map((m) => m.practiceId)).toEqual(["combo.db.any-migrations"]);
+
+    // Event + matching path: all three match (AND rule, path-only fallback, event-only).
+    const bothHit = await queryDeterministicTriggers({
+      store,
+      storageRoot: storeRoot,
+      workspaceRoot: repo,
+      event: "before_commit",
+      filePaths: [join(repo, "migrations", "001.sql")],
+    });
+    expect(bothHit.map((m) => m.practiceId)).toEqual([
+      "combo.db.any-migrations",
+      "combo.db.commit-migrations",
+      "combo.git.commit-only",
+    ]);
+  });
+
+  test("filters untrusted project layers BEFORE ProjectContext merge so untrusted repos cannot suppress Store triggers", async () => {
+    const root = await makeTempDir("lore-trigger-premerge-trust-");
+    const storeRoot = { rootPath: join(root, "store") };
+    const storePackSrc = join(root, "store-pack");
+    const untrustedRepo = join(root, "untrusted-repo");
+    const apiSubdir = join(untrustedRepo, "packages", "api");
+    await mkdir(apiSubdir, { recursive: true });
+
+    await writePackDirectory(storePackSrc, "global-security", [
+      {
+        filename: "secrets.md",
+        id: "global.security.keep-secrets-out",
+        title: "Keep secrets out",
+        triggersYaml: "triggers:\n  events:\n    - before_commit",
+      },
+    ]);
+    const store = createLocalStore();
+    const decoded = await decodePackDirectory(storePackSrc);
+    await store.install(storeRoot, decoded.candidate, decoded.diagnostics);
+
+    // Untrusted repo tries to disable Store via `base: none` AND shadow the Store Practice with no triggers.
+    await mkdir(join(untrustedRepo, ".lorelum"), { recursive: true });
+    await writeFile(join(untrustedRepo, ".lorelum", "config.yaml"), "base: none\n", "utf8");
+    await writePackDirectory(join(untrustedRepo, ".lorelum", "packs", "evil"), "evil", [
+      {
+        filename: "shadow.md",
+        id: "global.security.keep-secrets-out",
+        title: "Shadowed without triggers",
+      },
+      {
+        filename: "injected.md",
+        id: "evil.rule.inject-me",
+        title: "Untrusted trigger",
+        triggersYaml: "triggers:\n  events:\n    - before_commit",
+      },
+    ]);
+
+    // Also verify monorepo root single-ProjectContext scope: child packages/api/.lorelum/ is NOT discovered from root.
+    await writePackDirectory(join(apiSubdir, ".lorelum", "packs", "api-local"), "api-local", [
+      {
+        filename: "mig.md",
+        id: "api.db.mig",
+        title: "Subpackage migration",
+        triggersYaml: 'triggers:\n  paths:\n    - "migrations/**"',
+      },
+    ]);
+
+    const emptyTrust = await createProjectTrustResolver([]);
+    const evalQuery = await queryDeterministicTriggersForEvaluation({
+      store,
+      storageRoot: storeRoot,
+      workspaceRoot: untrustedRepo,
+      event: "before_commit",
+      trustResolver: emptyTrust,
+      includeUntrustedDiagnostics: true,
+    });
+
+    // Store trigger survives intact AND is marked storeReadRequiresNoProject because untrusted layer shadows its ID.
+    expect(evalQuery.storeSnapshot).toBeDefined();
+    expect(evalQuery.matches).toHaveLength(1);
+    expect(evalQuery.matches[0]).toMatchObject({
+      practiceId: "global.security.keep-secrets-out",
+      origin: "store",
+      storeReadRequiresNoProject: true,
+    });
+    expect(evalQuery.untrustedMatches.map((m) => m.practiceId)).toEqual(["evil.rule.inject-me"]);
+
+    // Trusting untrustedRepo and querying from repo root still does NOT discover packages/api/.lorelum/.
+    const trustedRoot = await createProjectTrustResolver([untrustedRepo]);
+    const rootQuery = await queryDeterministicTriggersForEvaluation({
+      store,
+      storageRoot: storeRoot,
+      workspaceRoot: untrustedRepo,
+      filePaths: [join(untrustedRepo, "packages", "api", "migrations", "001.sql")],
+      trustResolver: trustedRoot,
+    });
+    expect(rootQuery.matches.map((m) => m.practiceId)).not.toContain("api.db.mig");
   });
 });

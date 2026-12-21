@@ -162,3 +162,38 @@ logging:
 validate:
   warnBroadTriggerPaths: false
 ```
+
+## 确定性触发策略
+
+确定性触发策略只写在用户级 `~/.lorelum/config.yaml` 中，默认全部关闭（`off`）：
+
+```yaml
+triggers:
+  mode: off                # off（默认）| hint | inject | auto
+  events:
+    before_commit: auto    # off | hint | inject | gate | auto
+    before_push: gate
+    before_delivery:
+      scope: read-only     # read-only（默认）| all
+      mode: hint           # hint（默认）| gate
+  paths: off               # off | hint | inject | auto
+  packs:
+    some-noisy-pack: off
+  practices:
+    issue-pr-etiquette.pull-request.keep-secrets-out: gate
+  trustedProjects:
+    - /Users/alice/Projects/my-service
+  budget:
+    maxCharsPerPractice: 1800
+    maxCharsPerEvaluation: 2400
+    maxCharsPerPhase: 8000
+```
+
+- **优先级**：`practices.<id>` > `packs.<name>` > 触发类型（`events.<event>` 或 `paths`）> 全局 `mode`。`auto` 会按每条 Practice 的 `triggers.delivery` 偏好执行（缺省按 `hint`）。
+- **项目仓库信任**：仓库自带 `.lorelum/` 的触发规则只对列在 `trustedProjects` 中的仓库生效。受信任仓库下合法注册的 Git worktree 自动继承信任；嵌套独立 Git 仓库与第三方 submodule 需单独授权。
+- **预算与阶段重置**：超过字符预算的 `inject` 会整条降级为 `hint`，不会截断正文；运行 `lore hint clear` 会推进当前会话的触发阶段分界线，同时保留历史审计记录。
+- **离线自测**：无需写入审计记录，随时模拟事件或改动文件查看裁决结果：
+
+```sh
+lore trigger explain --event before_commit migrations/001.sql
+```

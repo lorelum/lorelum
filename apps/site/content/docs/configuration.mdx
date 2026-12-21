@@ -162,3 +162,38 @@ When validating a Pack or project `.lorelum/` layer whose Practices declare `tri
 validate:
   warnBroadTriggerPaths: false
 ```
+
+## Deterministic trigger policy
+
+Automatic deterministic triggers are configured exclusively in user-level `~/.lorelum/config.yaml` and default to `off`:
+
+```yaml
+triggers:
+  mode: off                # off (default) | hint | inject | auto
+  events:
+    before_commit: auto    # off | hint | inject | gate | auto
+    before_push: gate
+    before_delivery:
+      scope: read-only     # read-only (default) | all
+      mode: hint           # hint (default) | gate
+  paths: off               # off | hint | inject | auto
+  packs:
+    some-noisy-pack: off
+  practices:
+    issue-pr-etiquette.pull-request.keep-secrets-out: gate
+  trustedProjects:
+    - /Users/alice/Projects/my-service
+  budget:
+    maxCharsPerPractice: 1800
+    maxCharsPerEvaluation: 2400
+    maxCharsPerPhase: 8000
+```
+
+- **Precedence**: `practices.<id>` > `packs.<name>` > signal type (`events.<event>` or `paths`) > `mode`. `auto` follows each Practice's `triggers.delivery` preference (defaulting to `hint`).
+- **Project trust**: `.lorelum/` triggers in a repository run only when that repository is listed in `trustedProjects`. Git worktrees registered under a trusted repository inherit trust automatically; nested independent repositories and submodules require separate entries.
+- **Budget & deduplication**: Over-budget `inject` entries downgrade whole to `hint` without truncating content. Running `lore hint clear` resets the current context phase boundary for subsequent triggers while keeping audit history intact.
+- **Offline dry-run**: Preview how your policy evaluates an event or changed files without writing session records:
+
+```sh
+lore trigger explain --event before_commit migrations/001.sql
+```

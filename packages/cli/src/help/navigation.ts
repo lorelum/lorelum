@@ -40,6 +40,7 @@ export const groupSummaries: Readonly<Record<string, string>> = Object.freeze({
   feedback: "Prepare a local feedback draft",
   i18n: "Synchronize Pack translations",
   hint: "Manage active session read-Practice hints",
+  trigger: "Inspect deterministic Practice trigger policies",
   reminder: "Manage active agent lookup reminders",
 });
 
@@ -77,6 +78,11 @@ export const rootNavigationSections: readonly RootSectionSpec[] = Object.freeze(
     entries: [
       { kind: "command", id: "logs", summary: "Inspect or prune local logs" },
       { kind: "command", id: "context.status", summary: "Inspect active ProjectContext layers" },
+      {
+        kind: "command",
+        id: "trigger.explain",
+        summary: "Explain deterministic trigger decisions offline",
+      },
       { kind: "group", prefix: "cache", summary: groupSummaries.cache! },
       { kind: "command", id: "feedback.draft", summary: "Prepare a local feedback draft" },
     ],

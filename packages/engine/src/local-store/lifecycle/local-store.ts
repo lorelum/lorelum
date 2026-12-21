@@ -18,6 +18,7 @@ import {
   readInstalledPackVersions,
   readSnapshotIdentity,
   readTriggeredPractices as readTriggeredPracticesFromStore,
+  readTriggeredPracticesSnapshot as readTriggeredPracticesSnapshotFromStore,
   withSnapshotFence,
   type EffectivePracticeChangeSnapshot,
   type EffectivePracticeSnapshot,
@@ -28,6 +29,7 @@ import {
   type InstalledPackPracticesResult,
   type StoreSnapshotIdentity,
   type StoredTriggeredPractice,
+  type StoredTriggeredPracticesSnapshot,
 } from "./open";
 import { reindexStore } from "./reindex";
 import type {
@@ -108,6 +110,7 @@ export interface LocalStore {
   reindex(root: StorageRoot): Promise<ReindexResult>;
   readEffectivePractices(root: StorageRoot): Promise<readonly EffectivePractice[]>;
   readTriggeredPractices(root: StorageRoot): Promise<readonly StoredTriggeredPractice[]>;
+  readTriggeredPracticesSnapshot(root: StorageRoot): Promise<StoredTriggeredPracticesSnapshot>;
   readSnapshotIdentity(root: StorageRoot): Promise<StoreSnapshotIdentity>;
   readEffectivePracticeSnapshot(root: StorageRoot): Promise<EffectivePracticeSnapshot>;
   readEffectivePracticeChanges(
@@ -190,6 +193,9 @@ export function createLocalStore(): LocalStore {
     readTriggeredPractices(root) {
       return readTriggeredPracticesFromStore(root.rootPath);
     },
+    readTriggeredPracticesSnapshot(root) {
+      return readTriggeredPracticesSnapshotFromStore(root.rootPath);
+    },
     readSnapshotIdentity(root) {
       return readSnapshotIdentity(root.rootPath);
     },
@@ -218,4 +224,5 @@ export type {
   RevisionDelta,
   StoreSnapshotIdentity,
   StoredTriggeredPractice,
+  StoredTriggeredPracticesSnapshot,
 };
