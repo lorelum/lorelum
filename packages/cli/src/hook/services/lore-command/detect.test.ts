@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { invokesLoreCommand } from "./lore-command-detector.js";
+import { invokesLoreCommand } from "./index.js";
 
 describe("invokesLoreCommand (posix)", () => {
   test.each([

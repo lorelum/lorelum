@@ -1,7 +1,7 @@
 import type { SessionRef } from "@lorelum/backend/client";
 import type { AgentHookSettings } from "../agent-settings.js";
 import type { ShellAssociator, ShellSyntax } from "../types.js";
-import { invokesLoreCommand } from "./lore-command-detector.js";
+import { invokesLoreCommand } from "./lore-command/index.js";
 
 export function createShellAssociator(
   loadSettings: () => Promise<AgentHookSettings>,
