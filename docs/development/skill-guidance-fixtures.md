@@ -34,6 +34,22 @@ Use these scenarios to review the observable behavior of Lorelum's generated por
 
 **Expected:** reuse the Catalog without another `lore pack list --details`, then either `lore get <practice-id>` directly when an exact ID applies or run a targeted natural-language `lore query` and `lore get` any Practice before applying it. For a `resource:` link, resolve against the matching Store source's `packRoot` from `lore get`. On WorkBuddy and ZCode, `/lore` follows the same get-first/query order.
 
+## Multi-boundary tasks and post-code-read follow-up
+
+**Given:** a task has no single matching exact Practice ID and either spans multiple independent engineering decisions/risk boundaries or starts from a symptom-level prompt where reading the target source code exposes an unstated decision boundary.
+
+**When:** the Agent investigates and implements the change.
+
+**Expected:** split distinct uncovered boundaries into separate focused `lore query` calls rather than packing unrelated concerns into one broad query (parallel tool-calling hosts may dispatch independent queries concurrently now that Backend queues concurrent embeddings). For symptom-only prompts, inspect target code first and query before implementing if a material decision still lacks an exact ID. If reading code or diffs exposes a new task-relevant decision not covered by already-read Practices and without an exact ID, run a focused follow-up `lore query`, then `lore get <practice-id>` before applying.
+
+## Single-concern task restraint
+
+**Given:** a task involves only one focused decision, or the Agent is iterating through routine edits, formatting, and test runs after relevant Practices were already read.
+
+**When:** no new uncovered boundary appears.
+
+**Expected:** issue at most one focused `lore query` for the single concern (excluding recovery retries or one refinement when key context was missing); do not mechanically split a single-concern task into multiple queries and do not re-query on routine edits or test runs unless a new uncovered boundary appears.
+
 ## Cursor Skill: Asynchronous `sessionStart` Catalog
 
 **Given:** Cursor's `sessionStart` Hook is asynchronous and may not be visible before the first turn.

@@ -30,6 +30,24 @@ test("shared retrieval, resource, and recovery contracts are present for every p
       "skip `lore query` and `lore pack list --details` for that read",
     );
     expect(rendered.skill).toContain("lore query ");
+    expect(rendered.skill).toMatch(/one focused `lore query` per distinct uncovered/i);
+    expect(rendered.skill).toMatch(/Do not combine unrelated concerns into one broad query/i);
+    expect(rendered.skill).toMatch(/Do not treat an upfront query as final/i);
+    expect(rendered.skill).toMatch(/symptom-only prompts, inspect the target code first/i);
+    expect(rendered.skill).toMatch(/reading code or diffs exposes a new task-relevant decision/i);
+    expect(rendered.skill).toMatch(/focused follow-up `lore query`/i);
+    expect(rendered.skill).toMatch(/do not split single-concern tasks/i);
+    expect(rendered.skill).toMatch(
+      /do not re-query during routine edits or test runs unless a new uncovered boundary appears/i,
+    );
+    expect(rendered.skill).not.toMatch(/run separate queries sequentially/i);
+    const findStart = rendered.skill.indexOf("## Find and read guidance");
+    const findEnd = rendered.skill.indexOf("## Use linked Pack resources");
+    expect(findStart).toBeGreaterThan(-1);
+    expect(findEnd).toBeGreaterThan(findStart);
+    const findSection = rendered.skill.slice(findStart, findEnd);
+    const exampleQueries = findSection.match(/^lore query "/gm) ?? [];
+    expect(exampleQueries.length).toBeGreaterThanOrEqual(3);
     expect(rendered.skill).toContain("lore pack list <pack-name>");
     expect(rendered.skill).toContain(
       "Run documented commands (`lore query`, `lore get`, `lore pack list`) directly without checking `--help` first.",
