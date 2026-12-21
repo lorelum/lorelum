@@ -102,9 +102,9 @@ HTTP 客户端断开、CLI 停止等待不会取消共享加载任务；显式�
 }
 ```
 
-向量必须与输入数量一致、维度 384、有限且 L2 范数接近 1。模型未 ready 返回 `embedding.not-loaded`；已有编码请求时返回 `embedding.busy`。
+向量必须与输入数量一致、维度 384、有限且 L2 范数接近 1。模型未 ready 返回 `embedding.not-loaded`；模型处于 `loading`/`unloading` 或并发等待队列已满（默认上限 32）时返回 `embedding.busy`。
 
-Backend 通过二进制 framed `stdin/stdout` 管道（`lore-model --stdio`）将整组 inputs 交给一次 native 批量编码请求，而不是逐条调用。native 在同一请求内独立编码每条序列（不拼接原文、不跨输入共享 attention，也不静默截断）；返回向量数量不符或出现非法向量（维度异常、非有限值、非单位长度）时整次请求失败，不返回部分结果。外部并发准入保持单请求在途。
+Backend 通过二进制 framed `stdin/stdout` 管道（`lore-model --stdio`）将整组 inputs 交给一次 native 批量编码请求，而不是逐条调用。native 在同一请求内独立编码每条序列（不拼接原文、不跨输入共享 attention，也不静默截断）；返回向量数量不符或出现非法向量（维度异常、非有限值、非单位长度）时整次请求失败，不返回部分结果。底层 native 管道保持单请求在途执行，服务入口通过有界队列串行调度 `ready` 状态下的并发编码请求，并优先放行前台 `query`（高于后台 `document` 批次，同类内 FIFO）。排队等待计入该请求的总超时预算；在排队阶段超时或 HTTP 客户端取消时只移出队列并返回 `embedding.deadline-exceeded`，不会回收健康的 native 进程。
 
 x64 native runtime 每条输入最多支持 4096 个 token（含特殊 token），由 native tokenizer 对完整输入计数。超限返回 `embedding.input-too-long`，消息给出实际 token 数和容量，不回显输入。模型保持 ready；缩短该条输入后可以直接重试，无需重新加载。
 

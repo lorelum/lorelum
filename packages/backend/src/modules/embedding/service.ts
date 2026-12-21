@@ -25,6 +25,23 @@ import {
 const SHUTDOWN_DRAIN_RESERVE_MS = 200;
 const MAX_BATCH_TIMEOUT_MS = 120_000;
 const PER_DOCUMENT_TIMEOUT_MS = 1_500;
+export const DEFAULT_MAX_QUEUED_EMBEDDINGS = 32;
+
+export interface EmbedRequestOptions {
+  readonly signal?: AbortSignal | undefined;
+}
+
+interface QueuedEmbed {
+  readonly kind: "query" | "document";
+  readonly inputs: readonly string[];
+  readonly deadline: number;
+  readonly signal?: AbortSignal | undefined;
+  readonly resolve: (value: EmbeddingResult) => void;
+  readonly reject: (error: EmbeddingError) => void;
+  timer?: ReturnType<typeof setTimeout> | undefined;
+  onAbort?: (() => void) | undefined;
+  settled: boolean;
+}
 
 export interface PreparationDiagnosticContext {
   readonly traceId?: TraceId | undefined;
@@ -44,6 +61,7 @@ export interface EmbeddingServiceOptions {
   ) => Promise<PreparedEmbeddingResources>;
   readonly threads?: number;
   readonly settings: BackendSettings;
+  readonly maxQueuedRequests?: number;
   /** Publishes durable Backend activity before a preparation can begin. */
   readonly onPreparationActivityChange?: (active: boolean) => Promise<void>;
   /** Best-effort local lifecycle facts; never changes model state or errors. */
@@ -52,6 +70,7 @@ export interface EmbeddingServiceOptions {
 export function createEmbeddingService(options: EmbeddingServiceOptions) {
   const diagnostics = options.diagnostics ?? noopEmitter;
   const threads = options.threads ?? DEFAULT_EMBEDDING_SETTINGS.threads;
+  const maxQueuedRequests = Math.max(0, options.maxQueuedRequests ?? DEFAULT_MAX_QUEUED_EMBEDDINGS);
   const encodingId = ENCODING_ID;
   let progress: ModelProgress | undefined;
   let state: ModelState = "unloaded";
@@ -65,6 +84,33 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
   let inflight: Promise<EmbeddingResult> | undefined;
   let startup: AbortController | undefined;
   let unloadDeadline: number | undefined;
+  const queryQueue: QueuedEmbed[] = [];
+  const documentQueue: QueuedEmbed[] = [];
+  const queuedCount = () => queryQueue.length + documentQueue.length;
+  function cleanupWaiter(entry: QueuedEmbed) {
+    if (entry.timer !== undefined) {
+      clearTimeout(entry.timer);
+      entry.timer = undefined;
+    }
+    if (entry.signal !== undefined && entry.onAbort !== undefined) {
+      entry.signal.removeEventListener("abort", entry.onAbort);
+      entry.onAbort = undefined;
+    }
+  }
+  function removeFromQueue(entry: QueuedEmbed) {
+    const queue = entry.kind === "query" ? queryQueue : documentQueue;
+    const index = queue.indexOf(entry);
+    if (index !== -1) queue.splice(index, 1);
+  }
+  function drainWaiters(makeError: () => EmbeddingError) {
+    const drained = [...queryQueue.splice(0), ...documentQueue.splice(0)];
+    for (const entry of drained) {
+      if (entry.settled) continue;
+      entry.settled = true;
+      cleanupWaiter(entry);
+      entry.reject(makeError());
+    }
+  }
   const status = (): ModelStatus => ({
     state,
     encodingId,
@@ -85,6 +131,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
       state = "failed";
       failure = error.code;
       resourceFailure = error.resource;
+      drainWaiters(() => new EmbeddingError("embedding.not-loaded"));
     }
     if (handle) {
       try {
@@ -104,7 +151,8 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     if (state === "unloading") return Promise.reject(new EmbeddingError("embedding.busy"));
     if (loading) return loading;
     if (state === "ready") return Promise.resolve(status());
-    if (runtime || inflight) return Promise.reject(new EmbeddingError("embedding.busy"));
+    if (runtime || inflight || queuedCount() > 0)
+      return Promise.reject(new EmbeddingError("embedding.busy"));
     preparationId = randomUUID();
     const activePreparationId = preparationId;
     const preparationStartedAt = Date.now();
@@ -177,6 +225,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
             failure = "embedding.failed";
             resourceFailure = undefined;
             runtime = undefined;
+            drainWaiters(() => new EmbeddingError("embedding.not-loaded"));
           }
         });
         return status();
@@ -220,6 +269,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     progress = undefined;
     unloadDeadline = deadline;
     startup?.abort();
+    drainWaiters(() => new EmbeddingError("embedding.busy"));
     unloading = Promise.resolve().then(async () => {
       try {
         // A submitted native request must finish or its owned process must exit.
@@ -265,21 +315,21 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     });
     return unloading;
   }
-  async function embed(kind: "query" | "document", inputs: readonly string[]) {
-    if (state === "loading" || state === "unloading" || inflight)
-      throw new EmbeddingError("embedding.busy");
-    if (state !== "ready" || !runtime) throw new EmbeddingError("embedding.not-loaded");
+  function launchEncode(
+    kind: "query" | "document",
+    inputs: readonly string[],
+    budgetMs: number,
+    resolve: (value: EmbeddingResult) => void,
+    reject: (error: EmbeddingError) => void,
+  ) {
     const handle = runtime;
-    const budgetMs =
-      kind === "document" && inputs.length > 1
-        ? Math.max(
-            options.settings.requestTimeoutMs,
-            Math.min(MAX_BATCH_TIMEOUT_MS, inputs.length * PER_DOCUMENT_TIMEOUT_MS),
-          )
-        : options.settings.requestTimeoutMs;
+    if (state !== "ready" || !handle) {
+      reject(new EmbeddingError(state === "unloading" ? "embedding.busy" : "embedding.not-loaded"));
+      return;
+    }
     const timeout = createTimeoutSignal(budgetMs);
     const signal = timeout.signal;
-    const work = async () => {
+    const work = async (): Promise<EmbeddingResult> => {
       try {
         const vectors = await handle.encodeBatch(inputs, signal, kind);
         signal.throwIfAborted();
@@ -307,15 +357,114 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
           error,
         });
         return recover(visible, handle);
+      } finally {
+        timeout.dispose();
       }
     };
-    inflight = work();
-    try {
-      return await inflight;
-    } finally {
-      inflight = undefined;
-      timeout.dispose();
+    const run = work();
+    inflight = run;
+    void run.then(
+      (result) => {
+        if (inflight === run) inflight = undefined;
+        pumpQueue();
+        resolve(result);
+      },
+      (error: unknown) => {
+        if (inflight === run) inflight = undefined;
+        pumpQueue();
+        reject(embeddingFailure(error));
+      },
+    );
+  }
+  function pumpQueue() {
+    while (!inflight) {
+      const entry = queryQueue.shift() ?? documentQueue.shift();
+      if (!entry) return;
+      if (entry.settled) continue;
+      entry.settled = true;
+      cleanupWaiter(entry);
+      if (entry.signal?.aborted) {
+        entry.reject(
+          new EmbeddingError("embedding.deadline-exceeded", { cause: entry.signal.reason }),
+        );
+        continue;
+      }
+      const remainingMs = entry.deadline - Date.now();
+      if (remainingMs <= 0) {
+        entry.reject(new EmbeddingError("embedding.deadline-exceeded"));
+        continue;
+      }
+      if (state !== "ready" || !runtime) {
+        entry.reject(
+          new EmbeddingError(state === "unloading" ? "embedding.busy" : "embedding.not-loaded"),
+        );
+        continue;
+      }
+      launchEncode(entry.kind, entry.inputs, remainingMs, entry.resolve, entry.reject);
     }
+  }
+  function embed(
+    kind: "query" | "document",
+    inputs: readonly string[],
+    requestOptions?: EmbedRequestOptions,
+  ): Promise<EmbeddingResult> {
+    if (state === "loading" || state === "unloading") {
+      return Promise.reject(new EmbeddingError("embedding.busy"));
+    }
+    if (state !== "ready" || !runtime) {
+      return Promise.reject(new EmbeddingError("embedding.not-loaded"));
+    }
+    const callerSignal = requestOptions?.signal;
+    if (callerSignal?.aborted) {
+      return Promise.reject(
+        new EmbeddingError("embedding.deadline-exceeded", { cause: callerSignal.reason }),
+      );
+    }
+    const budgetMs =
+      kind === "document" && inputs.length > 1
+        ? Math.max(
+            options.settings.requestTimeoutMs,
+            Math.min(MAX_BATCH_TIMEOUT_MS, inputs.length * PER_DOCUMENT_TIMEOUT_MS),
+          )
+        : options.settings.requestTimeoutMs;
+    if (!inflight) {
+      return new Promise<EmbeddingResult>((resolve, reject) => {
+        launchEncode(kind, inputs, budgetMs, resolve, reject);
+      });
+    }
+    if (queuedCount() >= maxQueuedRequests) {
+      return Promise.reject(new EmbeddingError("embedding.busy"));
+    }
+    const deadline = Date.now() + budgetMs;
+    return new Promise<EmbeddingResult>((resolve, reject) => {
+      const entry: QueuedEmbed = {
+        kind,
+        inputs,
+        deadline,
+        signal: callerSignal,
+        resolve,
+        reject,
+        settled: false,
+      };
+      const abortWaiting = (cause?: unknown) => {
+        if (entry.settled) return;
+        entry.settled = true;
+        removeFromQueue(entry);
+        cleanupWaiter(entry);
+        entry.reject(
+          new EmbeddingError(
+            "embedding.deadline-exceeded",
+            cause === undefined ? undefined : { cause },
+          ),
+        );
+      };
+      entry.timer = setTimeout(() => abortWaiting(), Math.max(1, deadline - Date.now()));
+      if (callerSignal !== undefined) {
+        entry.onAbort = () => abortWaiting(callerSignal.reason);
+        callerSignal.addEventListener("abort", entry.onAbort, { once: true });
+      }
+      (kind === "query" ? queryQueue : documentQueue).push(entry);
+    });
   }
   function recordPreparationAcceptance(context?: PreparationDiagnosticContext) {
     if (context?.traceId === undefined) return;
@@ -359,9 +508,9 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     if (current.state !== "ready") throw new EmbeddingError("embedding.not-loaded");
     return current;
   }
-  function embedQuery(inputs: readonly string[]) {
+  function embedQuery(inputs: readonly string[], requestOptions?: EmbedRequestOptions) {
     if (state === "loading") return Promise.reject(new EmbeddingError("embedding.not-loaded"));
-    return embed("query", inputs);
+    return embed("query", inputs, requestOptions);
   }
   return {
     status,

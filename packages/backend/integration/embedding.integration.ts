@@ -19,10 +19,19 @@ import { verifyReferences } from "./support/reference";
 let beforeEncode:
   | ((inputs: readonly string[], signal: AbortSignal) => Promise<void> | void)
   | undefined;
+let onEmbedCall: ((kind: "query" | "document", inputs: readonly string[]) => void) | undefined;
 const fixture = createNativeFixture(modelPathFromArgs(), {
   threads: 4,
   beforeEncode: (inputs, signal) => beforeEncode?.(inputs, signal),
 });
+const observedEmbedding: typeof fixture.service = {
+  ...fixture.service,
+  embed(kind, inputs, options) {
+    const result = fixture.service.embed(kind, inputs, options);
+    onEmbedCall?.(kind, inputs);
+    return result;
+  },
+};
 const identity = {
   instanceId: "integration",
   buildIdentity: "integration",
@@ -43,7 +52,7 @@ const app = createBackendApp({
     modelState: () => fixture.service.status().state,
     onStop: () => fixture.service.unload().then(() => {}),
   }),
-  embedding: fixture.service,
+  embedding: observedEmbedding,
   port: 0,
   keywordQueryService: {
     async query() {
@@ -360,7 +369,14 @@ async function verifyBusyAdmission(client: Client) {
     (result) => ({ result }),
     (error: unknown) => ({ error }),
   );
+  let queuedEntered = false;
+  let queuedQuery:
+    | Promise<{ result: Awaited<ReturnType<Client["embed"]>> } | { error: unknown }>
+    | undefined;
   let statusMs = 0;
+  onEmbedCall = (kind, inputs) => {
+    if (kind === "query" && inputs[0] === "queued") queuedEntered = true;
+  };
   try {
     await waitUntil("batch to enter the encoding slot", async () => entered);
     const started = performance.now();
@@ -370,8 +386,15 @@ async function verifyBusyAdmission(client: Client) {
       "Control API must respond while encoding is occupied",
     );
     statusMs = performance.now() - started;
-    await assert.rejects(client.embed("query", ["busy"]), { code: "embedding.busy" });
+    queuedQuery = client.embed("query", ["queued"]).then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+    await waitUntil("queued query to enter the service queue while batch is active", async () => {
+      return queuedEntered;
+    });
   } finally {
+    onEmbedCall = undefined;
     beforeEncode = undefined;
     release();
     await settled;
@@ -379,6 +402,11 @@ async function verifyBusyAdmission(client: Client) {
   const outcome = await settled;
   if ("error" in outcome) throw outcome.error;
   assert.equal(outcome.result.vectors.length, 8, "Released batch must complete");
+  assert.ok(queuedQuery, "Queued query must have been submitted");
+  const queryOutcome = await queuedQuery;
+  if ("error" in queryOutcome) throw queryOutcome.error;
+  assert.equal(queryOutcome.result.vectors.length, 1, "Queued query must complete after batch");
+  queryOutcome.result.vectors.forEach(assertUnitVector);
   return statusMs;
 }
 
