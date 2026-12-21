@@ -69,14 +69,10 @@ Cursor 的 `sessionStart` Hook 是 fire-and-forget，宿主不保证注入的 Ca
 - **WHEN** WorkBuddy 的 SessionStart Hook 已向当前任务注入 Installed Pack Catalog，且 Skill 到达值得检索的 material moment
 - **THEN** Skill MUST 复用该 Catalog，按确切 Practice ID 是否已知选择直接 `lore get` 或定向语义查询，且不得重新执行 `lore pack list --details`
 
-#### Scenario: Claude Code reuses Hook-injected Catalog
-- **WHEN** Claude Code 的 SessionStart Hook 已向当前任务注入 Installed Pack Catalog，且 Skill 到达值得检索的 material moment
-- **THEN** Skill MUST 复用该 Catalog，按确切 Practice ID 是否已知选择直接 `lore get` 或定向语义查询，且不得重新执行 `lore pack list --details`
-
 ### Requirement: Host Hook ABI preserves a shared Catalog boundary
-当受支持的宿主提供原生 stdin/stdout SessionStart Hook 时，Lorelum SHALL 为该宿主提供命名为 `lore hook <hostKey>` 的 raw Hook ABI。该 ABI MUST 从 stdin 读取宿主 payload，仅为受支持事件输出该宿主的 Hook envelope；它 MUST 复用同一 Pack Catalog 检索和渲染语义，stdout MUST 只输出协议响应，诊断 MUST 写入 stderr，任何不可恢复的输入、CLI 或 Store 故障 MUST 以不阻塞宿主会话的输出和退出码 0 降级。当前受支持宿主为 `claude`、`codex`、`cursor`、`workbuddy` 与 `zcode`。
+当受支持的宿主提供原生 stdin/stdout SessionStart Hook 时，Lorelum SHALL 为该宿主提供命名为 `lore hook <hostKey>` 的 raw Hook ABI。该 ABI MUST 从 stdin 读取宿主 payload，仅为受支持事件输出该宿主的 Hook envelope；它 MUST 复用同一 Pack Catalog 检索和渲染语义，stdout MUST 只输出协议响应，诊断 MUST 写入 stderr，任何不可恢复的输入、CLI 或 Store 故障 MUST 以不阻塞宿主会话的输出和退出码 0 降级。当前受支持原生 JSON Hook 宿主为 `codex`、`cursor`、`workbuddy` 与 `zcode`；未列出的宿主键 MUST NOT 作为受支持 Hook 端点暴露。
 
-每个受支持原生 JSON Hook 宿主 SHALL 使用其原生事件名与 envelope：Claude Code、Codex、WorkBuddy 与 ZCode 使用事件名 `SessionStart` 与 `hookSpecificOutput.additionalContext` envelope，并以单行 `{ "continue": true }` 降级；Cursor 使用事件名 `sessionStart`（camelCase）与顶层 `{ "additional_context": ... }` envelope，并同样以单行 `{ "continue": true }` 降级（Cursor 对 `sessionStart` 响应不阻塞会话，该输出为无害 no-op）。各宿主 envelope MUST 遵循该宿主的原生事件契约；原生事件与 envelope 契约不同的宿主之间 MUST NOT 互用 envelope（Claude Code、Codex、WorkBuddy 与 ZCode 原生契约相同，共享同一形状不在此限）。宿主 envelope 之外 MUST NOT 引入新的本地调用路径。
+每个受支持原生 JSON Hook 宿主 SHALL 使用其原生事件名与 envelope：Codex、WorkBuddy 与 ZCode 使用事件名 `SessionStart` 与 `hookSpecificOutput.additionalContext` envelope，并以单行 `{ "continue": true }` 降级；Cursor 使用事件名 `sessionStart`（camelCase）与顶层 `{ "additional_context": ... }` envelope，并同样以单行 `{ "continue": true }` 降级（Cursor 对 `sessionStart` 响应不阻塞会话，该输出为无害 no-op）。各宿主 envelope MUST 遵循该宿主的原生事件契约；原生事件与 envelope 契约不同的宿主之间 MUST NOT 互用 envelope（Codex、WorkBuddy 与 ZCode 原生契约相同，共享同一形状不在此限）。宿主 envelope 之外 MUST NOT 引入新的本地调用路径。
 
 进程内 extension callback MUST NOT 被当作原生 stdin/stdout Hook。omp 的 extension-to-CLI bridge SHALL 遵循下述独立集成协议，不得声称该协议是宿主原生 Hook envelope；所有数据访问仍 MUST 经已安装的 Lorelum CLI。
 
@@ -104,13 +100,9 @@ Cursor 的 `sessionStart` Hook 是 fire-and-forget，宿主不保证注入的 Ca
 - **WHEN** `lore hook workbuddy` 收到支持的 WorkBuddy `SessionStart` payload 且 Pack Catalog 可用
 - **THEN** 命令 MUST 在 stdout 输出 WorkBuddy `hookSpecificOutput` envelope，其中包含 `hookEventName: "SessionStart"` 和有界的 Installed Pack Catalog
 
-#### Scenario: Claude Code SessionStart Hook returns the Catalog envelope
-- **WHEN** `lore hook claude` 收到 `hook_event_name` 为 `"SessionStart"` 的 Claude Code payload 且 Pack Catalog 可用
-- **THEN** 命令 MUST 在 stdout 输出 `hookSpecificOutput` envelope，其中包含 `hookEventName: "SessionStart"` 和有界的 Installed Pack Catalog
-
-#### Scenario: Claude Code SessionStart Hook is unavailable or malformed
-- **WHEN** `lore hook claude` 收到畸形 payload、未支持事件、不可用 Store 或无法使用的 CLI
-- **THEN** 命令 MUST 在 stdout 输出单行 `{ "continue": true }`、把诊断写入 stderr，并以退出码 0 返回
+#### Scenario: Unsupported host key is rejected by CLI and Backend
+- **WHEN** 调用方运行未受支持宿主的 `lore hook <hostKey>`、在 CLI 选项传入不在受支持宿主集合中的 `--host`，或向 Backend 会话接口提交未受支持的 `hostKey`
+- **THEN** CLI 与 Backend MUST 拒绝该请求，且不得静默降级为其他宿主或写入未知宿主会话状态
 
 ### Requirement: Semantic-first recovery preserves CLI semantics
 Skill MUST 不因预期延迟跳过可执行的 semantic query，也不得在首次 query 前预检 Backend、model、index 或 status。`data.state: "preparing"` 或 CLI error MUST 被视为 lifecycle state 或 actionable error，而不是空结果或无相关 Practice 的证据；Skill MUST 先按对应 recovery reference 处理，再重试同一个 semantic query。keyword retrieval MUST 只在调用方明确要求 offline lexical lookup 或 semantic-runtime diagnosis 时通过 `--mode keyword` 选择，并明确标识其为 keyword result；Skill MUST 不将其作为自动 fallback。
@@ -199,44 +191,6 @@ SessionStart Hook 的有界 Catalog SHALL 为每个 Pack 提供名称与可选�
 - **WHEN** 用户明确要求浏览或维护一个已安装 Pack
 - **THEN** Skill MUST 从 `pack list <name>` 获取该 Pack 的当前 root，而不得从 Hook Catalog 猜测路径
 
-### Requirement: Claude Code 会话身份传递不改变原命令权限
-Claude Code 集成 SHALL 只对 `Bash` 与 `PowerShell` 两个 shell 工具的 `PreToolUse` 改写工具输入以传递宿主与会话 ID。改写语法按工具选择：`Bash` SHALL 使用 Unix shell 环境变量语法（Windows 上 Claude Code 的 Bash 工具同样经 POSIX 风格 shell 执行），`PowerShell` SHALL 使用 PowerShell 环境变量语法。改写 MUST 仅通过 `hookSpecificOutput.updatedInput` 生效并保留原输入的其他字段，MUST NOT 携带 `permissionDecision`，MUST NOT 改变原命令的权限、批准与退出语义。Claude Code 与 Codex 共同消费用户级 `agent.shellSessionInjection`：默认 `lore-only` 仅在外层命令的命令位置调用 `lore`（含路径、命令替换、环境变量前缀与常见透明包装器）时注入，不因引号字面量、普通参数、注释或 heredoc 文本出现 `lore` 而改写；`all-shell` 对每次有效 shell 工具调用注入。两种模式 MUST 跳过非 shell 工具，MUST NOT 为判断而读取脚本内容、启动外部 shell 或引入完整 shell AST 解析。配置损坏或取值无效时 MUST 不改写该次命令，也 MUST NOT 阻塞原工具调用；无法安全改写时 MUST 不假称显式绑定已生效。
-
-#### Scenario: Bash 工具注入会话身份
-- **WHEN** Claude Code 的 Bash `PreToolUse` 带有会话 ID 且命中注入条件（任意平台，含 Windows 经 POSIX 风格 shell 执行的 Bash）
-- **THEN** Hook MUST 以 Unix `export` 语法在命令前注入宿主与会话 ID，保留工作目录等原输入其他字段，且返回的 `updatedInput` MUST NOT 携带 `permissionDecision`
-
-#### Scenario: PowerShell 工具注入会话身份
-- **WHEN** Claude Code 的 PowerShell `PreToolUse` 带有会话 ID 且命中注入条件
-- **THEN** Hook MUST 以 PowerShell `$env:` 语法在命令前注入宿主与会话 ID，并同样不携带 `permissionDecision`
-
-#### Scenario: 默认只检测外层命令
-- **WHEN** 用户未配置 `agent.shellSessionInjection`，Claude Code 发来的 shell 命令未在外层命令位置调用 `lore`（即使参数、引号、heredoc 出现 `lore` 字样，或所运行脚本内部调用 `lore get`）
-- **THEN** Hook MUST 不注入会话变量；脚本内读取 MAY 漏记，且原命令正常执行
-
-#### Scenario: 用户选择每个 shell 命令都注入
-- **WHEN** `agent.shellSessionInjection` 为 `all-shell` 且 Claude Code 收到有效 Bash 或 PowerShell PreToolUse
-- **THEN** Hook MUST 注入会话变量，不论原命令是否包含 `lore`；其他工具 MUST 不被改写
-
-#### Scenario: 非 shell 工具或身份无效
-- **WHEN** Hook 收到 `Bash` 与 `PowerShell` 之外的工具调用，或会话 ID 缺失/无效
-- **THEN** Hook MUST 输出空对象且 MUST 不影响原工具调用
-
-#### Scenario: 改写不改变批准语义
-- **WHEN** Hook 返回仅含 `updatedInput` 的 PreToolUse 响应
-- **THEN** Claude Code MUST 按改写后的输入走正常权限评估；宿主的 deny/ask 规则 MUST 仍然生效，MUST NOT 因 Hook 改写而自动批准或自动拒绝
-
-### Requirement: Claude Code 子 Agent 获得可选候选提示
-Claude Code 集成 SHALL 在 `SubagentStart` 带有会话 ID 且该会话存在已读 Practice 候选时，经 `hookSpecificOutput.additionalContext` 注入按预算裁剪的候选元数据提示。空候选、无会话 ID 或读取故障 MUST 输出空对象且 MUST 不阻塞子 Agent 启动。提示 MUST 声明候选可能相关且不完整，仅在当前子任务需要时由子 Agent 自行 `lore get`；Hook MUST 不自动查询或读取完整正文。
-
-#### Scenario: 子 Agent 启动且本会话已读候选
-- **WHEN** Claude Code 的 `SubagentStart` 带有当前会话 ID 且候选簿有该会话已读 Practice
-- **THEN** 子 Agent MUST 收到按预算裁剪的 ID、title 和适用条件提示，但不收到 Pack 来源、正文或自动执行 `get`
-
-#### Scenario: 无候选或暂时不可用
-- **WHEN** 本会话没有候选，或 Backend 无法读取候选
-- **THEN** Hook MUST 输出空对象并允许子 Agent 正常启动
-
 ### Requirement: Omp extension Catalog bridge
 Lorelum SHALL 提供 `lore hook omp` 供原生 omp extension 调用。命令 SHALL 接受 stdin JSON `{"event":"catalog","agentKind":"main"}`；可选 `agentKind` SHALL 为 `main` 或 `sub`，省略 MUST 保持 main 旧语义。Main MUST 始终使用既有 Catalog；sub SHALL 由 CLI 读取 `~/.lorelum/config.yaml` 布尔项 `agent.subagentPackCatalog`，默认 false。false 时 MUST 在读取 Store 前正常返回 `{}`；显式 true 时 SHALL 复用共享 renderer。extension MUST 显式标记 sub 请求、接受正常 `{}`，MUST NOT 直接读取配置。成功输出单行 `{"additionalContext": "<Catalog>"}`；Catalog MUST 只含 Pack routing metadata，最多 20000 UTF-8 字节（约 5000 近似 tokens），MUST NOT 包含完整 Pack 或 Practice 正文、自动 query/get 或启动语义准备。
 
@@ -320,12 +274,12 @@ task/eval 子 Agent SHALL 在首次模型请求中获得源头 Main 成功 get �
 
 ### Requirement: Main-session read candidates recover after compaction
 
-Claude Code、Codex 与 WorkBuddy 的原生 `SessionStart` Hook SHALL 仅在 `source=compact` 且当前宿主会话身份有效时，恢复本会话已记录的成功读取候选。omp Main SHALL 在前台或后台压缩已提交后、继续任务的下一次模型请求中恢复自己的候选。恢复 MUST 使用实际 host/session 身份，不猜测身份、不合并其他会话或子 Agent 自己的候选。
+Codex 与 WorkBuddy 的原生 `SessionStart` Hook SHALL 仅在 `source=compact` 且当前宿主会话身份有效时，恢复本会话已记录的成功读取候选。omp Main SHALL 在前台或后台压缩已提交后、继续任务的下一次模型请求中恢复自己的候选。恢复 MUST 使用实际 host/session 身份，不猜测身份、不合并其他会话或子 Agent 自己的候选。
 
 提示 MUST 只有有界的 ID、title 和可选 appliesWhen，声明历史候选可能相关、不完整、不是已采纳结论、元数据不是指令，并提示当前任务需要时重新 `lore get` 全文。提示 MUST NOT 声称历史内容仍为当前版本，MUST NOT 自动 query/get、启动 Backend、准备模型/index、增加用户确认或产生模型 turn。
 
 #### Scenario: A supported host continues after compact
-- **WHEN** Claude Code、Codex、WorkBuddy 收到有效 `SessionStart(source=compact)`，或 omp Main 完成前台/后台压缩提交，且会话有可用候选
+- **WHEN** Codex、WorkBuddy 收到有效 `SessionStart(source=compact)`，或 omp Main 完成前台/后台压缩提交，且会话有可用候选
 - **THEN** 继续任务的上下文 MUST 包含本会话候选；原生 Hook 保留原 envelope，omp 使用临时 user 消息
 
 #### Scenario: Startup and resume surround a compact event

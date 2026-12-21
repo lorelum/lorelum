@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { HOST_KEYS } from "../runtime/session-ref.js";
 import { run } from "../main.js";
 import { parseHookInvocation } from "./command.js";
 import { extractHookPayloadMeta } from "./parse-invocation.js";
@@ -11,7 +12,11 @@ class MemoryWriter {
 }
 
 describe("Hook command selection", () => {
-  test.each(["agy", "codex", "claude", "cursor", "workbuddy", "zcode", "omp"] as const)(
+  test("exposes exactly the six supported host keys", () => {
+    expect([...HOST_KEYS]).toEqual(["agy", "codex", "cursor", "workbuddy", "zcode", "omp"]);
+  });
+
+  test.each(["agy", "codex", "cursor", "workbuddy", "zcode", "omp"] as const)(
     "%s accepts Store overrides in either position and preserves its host identity",
     (host) => {
       expect(parseHookInvocation(["hook", host, "--store-root", "isolated-store"])).toEqual({

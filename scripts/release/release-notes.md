@@ -10,7 +10,7 @@
 > 4. When finished, summarize what you changed, the release highlights that actually affect my setup, and any manual step I still need to take (such as starting a new session or approving host hooks).
 > ```
 
-This release makes multi-view + BM25 hybrid retrieval the default, introduces the official **Antigravity** plugin, adds source-aware Pack browsing and batch updates, streamlines Skills across all seven hosts, and reclaims idle embedding model memory automatically.
+This release makes multi-view + BM25 hybrid retrieval the default, introduces the official **Antigravity** plugin, adds source-aware Pack browsing and batch updates, streamlines Skills across all supported hosts, and reclaims idle embedding model memory automatically.
 
 ## Highlights
 
@@ -49,9 +49,9 @@ Single-Pack commands (including `--path`) keep their existing `data.pack.version
 
 → [Managing Packs](https://lorelum.com/en/docs/packs) · [Pack command reference](https://lorelum.com/en/docs/reference/packs)
 
-### Leaner Skills across all 7 hosts & Oh-My-Pi todo reminders
+### Leaner Skills across supported hosts & Oh-My-Pi todo reminders
 
-- **Direct known-ID reads & leaner Skills:** The generated `lorelum` Skill and host `/lore` commands (**Cursor**, **WorkBuddy**, **ZCode**) were trimmed across all seven hosts. When the Pack Catalog, a read hint, or the user already provides an exact Practice ID, Agents now call `lore get <practice-id>` directly instead of running an unnecessary `lore query` first. Activation also covers everyday engineering tasks (review, design, implementation, debugging, writing) rather than only planning, while detailed recovery and lease steps stay in the on-demand reference. ([#318](https://github.com/lorelum/lorelum/pull/318))
+- **Direct known-ID reads & leaner Skills:** The generated `lorelum` Skill and host `/lore` commands (**Cursor**, **WorkBuddy**, **ZCode**) were trimmed across supported hosts. When the Pack Catalog, a read hint, or the user already provides an exact Practice ID, Agents now call `lore get <practice-id>` directly instead of running an unnecessary `lore query` first. Activation also covers everyday engineering tasks (review, design, implementation, debugging, writing) rather than only planning, while detailed recovery and lease steps stay in the on-demand reference. ([#318](https://github.com/lorelum/lorelum/pull/318))
 - **Oh-My-Pi Practice todo reminders:** In **Oh-My-Pi**, todo items marked with `[query: ...]` or `[get: ...]` are tracked on the active session branch and preserved across todo rebuilds. Agents can settle a reminder in one foreground Bash call (`lore query "..." --todo P1` / `lore get <id> --todo P2`) or dismiss it explicitly with `lore reminder dismiss <id>` under native approval. Update both the CLI and the Oh-My-Pi plugin to use bound lookups and dismissal. ([#309](https://github.com/lorelum/lorelum/pull/309), refs [#307](https://github.com/lorelum/lorelum/issues/307))
 
 → [Oh-My-Pi setup guide](https://lorelum.com/en/docs/omp) · [Oh-My-Pi todo reminders CLI note](https://lorelum.com/en/docs/agent-setup#cli-for-oh-my-pi-todo-reminders)
@@ -65,7 +65,7 @@ Single-Pack commands (including `--path`) keep their existing `data.pack.version
 
 ## Upgrading
 
-1. **Update the CLI and host Plugins:** If you installed `alpha.5` or later with the official installer, run `lore update` to inspect the release and `lore update --apply` to upgrade. All seven host Plugins (**Antigravity**, **Claude Code**, **Codex**, **Cursor**, **Oh-My-Pi**, **WorkBuddy**, **ZCode**) were updated to `0.1.0-alpha.8`—update your host Plugin through its native mechanism and start a new session.
+1. **Update the CLI and host Plugins:** If you installed `alpha.5` or later with the official installer, run `lore update` to inspect the release and `lore update --apply` to upgrade. All supported host Plugins (**Antigravity**, **Codex**, **Cursor**, **Oh-My-Pi**, **WorkBuddy**, **ZCode**) were updated to `0.1.0-alpha.8`—update your host Plugin through its native mechanism and start a new session.
 2. **Restart an older Backend (protocol 5):** Backend internal protocol bumped from **4** to **5** (CLI JSON envelope stays **2**). If an older daemon is running, hand off cleanly:
 
    ```sh

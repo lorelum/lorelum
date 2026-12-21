@@ -19,7 +19,7 @@ const hint: ReadHint = {
 };
 
 async function invoke(
-  host: "agy" | "codex" | "claude" | "workbuddy" | "zcode" | "cursor",
+  host: "agy" | "codex" | "workbuddy" | "zcode" | "cursor",
   payload: Record<string, unknown>,
   overrides: Partial<HookServiceOverrides> = {},
 ) {
@@ -51,7 +51,7 @@ async function invoke(
   return { response, stderr };
 }
 
-for (const host of ["codex", "claude", "workbuddy"] as const) {
+for (const host of ["codex", "workbuddy"] as const) {
   describe(`${host} Main compact recovery`, () => {
     test("recovers only the compact session, not startup/resume or another conversation", async () => {
       const readRecentHints = mock(async (_host: string, session: string) =>

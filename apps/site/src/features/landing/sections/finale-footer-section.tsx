@@ -166,16 +166,16 @@ export function FinaleFooterSection() {
   const currentYear = new Date().getFullYear();
 
   const proofPillars = isZh
-    ? ["本地优先 · 知识留在你的设备", "Apache-2.0 永久开源", "2 分钟原生接入 7 大编码 Agent"]
+    ? ["本地优先 · 知识留在你的设备", "Apache-2.0 永久开源", "2 分钟原生接入 6 大编码 Agent"]
     : [
         "Local-first · Your rules stay yours",
         "Apache-2.0 Open Source",
-        "2-min native setup across 7 agents",
+        "2-min native setup across 6 agents",
       ];
 
   const agentHelperText = isZh
-    ? "直接粘贴给 Codex、Oh-My-Pi、Antigravity、Claude Code 等任意 Agent 即可自动完成接入"
-    : "Paste into Codex, Oh-My-Pi, Antigravity, Claude Code, or any agent to configure automatically";
+    ? "直接粘贴给 Codex、Oh-My-Pi、Antigravity、Cursor 等任意 Agent 即可自动完成接入"
+    : "Paste into Codex, Oh-My-Pi, Antigravity, Cursor, or any agent to configure automatically";
 
   const cliPlatformNote =
     cliPlatform === "unix"

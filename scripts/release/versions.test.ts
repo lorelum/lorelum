@@ -21,21 +21,18 @@ const manifests: Readonly<Record<Artifact, string>> = {
   zcode: "plugins/zcode/lorelum/.zcode-plugin/plugin.json",
   cursor: "plugins/cursor/lorelum/.cursor-plugin/plugin.json",
   workbuddy: "plugins/workbuddy/lorelum/.codebuddy-plugin/plugin.json",
-  claude: "plugins/claude/lorelum/.claude-plugin/plugin.json",
   omp: "plugins/omp/lorelum/package.json",
 };
 const marketplaces: Partial<Readonly<Record<Artifact, string>>> = {
   zcode: "marketplace.json",
   cursor: ".cursor-plugin/marketplace.json",
   workbuddy: ".codebuddy-plugin/marketplace.json",
-  claude: ".claude-plugin/marketplace.json",
   omp: ".omp-plugin/marketplace.json",
 };
 const sources: Partial<Readonly<Record<Artifact, string>>> = {
   zcode: "./plugins/zcode/lorelum",
   cursor: "./plugins/cursor/lorelum",
   workbuddy: "./plugins/workbuddy/lorelum",
-  claude: "./plugins/claude/lorelum",
   omp: "./plugins/omp/lorelum",
 };
 
@@ -348,8 +345,12 @@ describe("release version planning", () => {
     expect(testFiles.get("bun.lock")).toBe(lock);
   });
 
+  test("rejects unknown host options under prepare", () => {
+    expect(() => parseArguments(["prepare", "--unknown-host", "0.2.0"])).toThrow();
+  });
+
   test("updates each host's own native manifest and marketplace entry only", async () => {
-    const hosts: Artifact[] = ["agy", "codex", "zcode", "cursor", "workbuddy", "claude", "omp"];
+    const hosts: Artifact[] = ["agy", "codex", "zcode", "cursor", "workbuddy", "omp"];
     await Promise.all(
       hosts.map(async (artifact) => {
         const testFiles = fixture();

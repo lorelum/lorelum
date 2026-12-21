@@ -109,7 +109,6 @@ test("profiles match each host's real Catalog, command, and todo capabilities", 
   const byTarget = new Map(renderedTargets(await readSources()));
   const generic = byTarget.get("generic")!;
   const agy = byTarget.get("agy")!;
-  const claude = byTarget.get("claude")!;
   const codex = byTarget.get("codex")!;
   const cursor = byTarget.get("cursor")!;
   const workbuddy = byTarget.get("workbuddy")!;
@@ -117,14 +116,14 @@ test("profiles match each host's real Catalog, command, and todo capabilities", 
   const omp = byTarget.get("omp")!;
 
   // Ordinary hosts and generic share one body and visible-Catalog rule
-  const ordinaryBodies = [generic, claude, codex, cursor, workbuddy, zcode].map((rendered) =>
+  const ordinaryBodies = [generic, codex, cursor, workbuddy, zcode].map((rendered) =>
     rendered.skill.replace(/^description: .*$/m, "description: <metadata>"),
   );
   expect(new Set(ordinaryBodies).size).toBe(1);
 
   // Catalog description advertised only where the host injects a Pack Catalog
   expect(generic.skill).not.toContain("Lorelum Pack Catalog");
-  for (const host of [agy, claude, codex, cursor, workbuddy, zcode, omp]) {
+  for (const host of [agy, codex, cursor, workbuddy, zcode, omp]) {
     expect(host.skill).toContain("Lorelum Pack Catalog");
   }
 
@@ -132,7 +131,7 @@ test("profiles match each host's real Catalog, command, and todo capabilities", 
   for (const host of [cursor, workbuddy, zcode]) {
     expect(host.skill).toContain("via /lore.");
   }
-  for (const host of [generic, agy, claude, codex, omp]) {
+  for (const host of [generic, agy, codex, omp]) {
     expect(host.skill).not.toContain("/lore");
   }
 
@@ -140,14 +139,14 @@ test("profiles match each host's real Catalog, command, and todo capabilities", 
   for (const host of [agy, omp]) {
     expect(host.skill).toContain("In subagents, do not list Packs just because no Catalog");
   }
-  for (const host of [generic, claude, codex, cursor, workbuddy, zcode]) {
+  for (const host of [generic, codex, cursor, workbuddy, zcode]) {
     expect(host.skill).not.toContain("In subagents");
   }
 
   // omp-only todo reminder protocol
   expect(omp.skill).toContain("lore reminder dismiss P2");
   expect(omp.skill).toContain("--todo P1");
-  for (const host of [generic, agy, claude, codex, cursor, workbuddy, zcode]) {
+  for (const host of [generic, agy, codex, cursor, workbuddy, zcode]) {
     expect(host.skill).not.toContain("--todo");
     expect(host.skill).not.toContain("lore reminder dismiss");
   }

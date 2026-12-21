@@ -28,7 +28,7 @@
 
 Lorelum is a local knowledge retrieval layer for AI agents. It stores reusable guidance as self-contained **Practices** (with `applies_when` conditions, concrete actions, and anti-patterns) and packages them into versioned **Knowledge Packs**.
 
-Instead of stuffing hundreds of rules into `AGENTS.md` / `CLAUDE.md` or juggling dozens of overlapping knowledge Skills, install one thin Lorelum entry point so your agent shares the same Practices across design, implementation, and code review—loading only what fits the current decision (see [Why Lorelum](https://lorelum.com/en/docs/why-lorelum)).
+Instead of stuffing hundreds of rules into `AGENTS.md` or juggling dozens of overlapping knowledge Skills, install one thin Lorelum entry point so your agent shares the same Practices across design, implementation, and code review—loading only what fits the current decision (see [Why Lorelum](https://lorelum.com/en/docs/why-lorelum)).
 
 ## How it works
 
@@ -52,7 +52,7 @@ Retrieval runs locally against the Packs you install (built-in local embedding m
 - **Local semantic & hybrid retrieval:** `lore query` ranks installed Practices locally; a lightweight local Backend reuses the embedding model across calls.
 - **Direct exact-ID reads:** `lore get <practice-id>` returns the full Practice body and linked Pack resource roots.
 - **Versioned Knowledge Packs:** install, update, and isolate Packs from the [official catalog](https://github.com/lorelum/lorelum-packs), team Git registries, or local directories.
-- **Native Agent integrations:** portable Skill plus official Plugins for Codex, Oh-My-Pi, Antigravity, Claude Code, Cursor, WorkBuddy, and ZCode.
+- **Native Agent integrations:** portable Skill plus official Plugins for Codex, Oh-My-Pi, Antigravity, Cursor, WorkBuddy, and ZCode.
 - **Pack authoring tools:** `lore validate`, `format`, and `i18n sync` for creating and maintaining your own Packs.
 
 ## Quickstart
@@ -79,7 +79,6 @@ If the first query returns `state: preparing` while the local model downloads, r
 | [Codex](https://lorelum.com/en/docs/codex) | Skill, Main Pack Catalog, session read hints, subagent hints, post-compact refresh |
 | [Oh-My-Pi](https://lorelum.com/en/docs/omp) | Skill, Main Pack Catalog, subagent hints (opt-in Catalog), post-compact refresh, todo reminders |
 | [Antigravity](https://lorelum.com/en/docs/agy) | Skill (`/lorelum`), Main Pack Catalog, `run_command` session hints, subagent hints (opt-in Catalog) |
-| [Claude Code](https://lorelum.com/en/docs/claude) | Skill (`/lorelum:lorelum`), Main Pack Catalog, session & subagent hints, post-compact refresh |
 | [Cursor](https://lorelum.com/en/docs/cursor) | Skill, `/lore`, asynchronous Main Pack Catalog, Shell session recording |
 | [WorkBuddy](https://lorelum.com/en/docs/workbuddy) | Skill, `/lore`, Main Pack Catalog, Bash session recording, post-compact refresh |
 | [ZCode](https://lorelum.com/en/docs/zcode) | Skill, `/lore`, Main Pack Catalog, Bash session recording |

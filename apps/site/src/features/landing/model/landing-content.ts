@@ -3,7 +3,7 @@ import publicRelease from "../../../../content/public-release.json";
 const CLI_INSTALL_UNIX = `curl -fsSL https://raw.githubusercontent.com/lorelum/lorelum/main/install.sh | sh -s -- --version ${publicRelease.cli}`;
 const CLI_INSTALL_WINDOWS = `& ([scriptblock]::Create((irm https://raw.githubusercontent.com/lorelum/lorelum/main/install.ps1))) -Version ${publicRelease.cli}`;
 
-export type AgentHostId = "codex" | "omp" | "agy" | "claude" | "cursor" | "workbuddy" | "zcode";
+export type AgentHostId = "codex" | "omp" | "agy" | "cursor" | "workbuddy" | "zcode";
 
 export type CinemaChapterId = "aperture" | "skills" | "review" | "team";
 
@@ -617,14 +617,13 @@ const zhContent: LandingContent = {
         badge: "Compact & Todo",
       },
     ],
-    hostsHeading: "原生插件支持 7 大主流编码 Agent",
+    hostsHeading: "原生插件支持 6 大主流编码 Agent",
     genericNote: "另有通用 Skill，可适配任意支持命令行的编码 Agent",
     docsLinkLabel: "查看完整宿主接入指南",
     hosts: [
       { id: "codex", name: "Codex", docSlug: "codex", tier: "primary" },
       { id: "omp", name: "Oh-My-Pi", docSlug: "omp", tier: "primary" },
       { id: "agy", name: "Antigravity", docSlug: "agy", tier: "primary" },
-      { id: "claude", name: "Claude Code", docSlug: "claude", tier: "primary" },
       { id: "cursor", name: "Cursor", docSlug: "cursor", tier: "standard" },
       { id: "workbuddy", name: "WorkBuddy", docSlug: "workbuddy", tier: "standard" },
       { id: "zcode", name: "ZCode", docSlug: "zcode", tier: "standard" },
@@ -1151,14 +1150,13 @@ const enContent: LandingContent = {
         badge: "Compact & Todo",
       },
     ],
-    hostsHeading: "Native plugins for 7 leading coding agents",
+    hostsHeading: "Native plugins for 6 leading coding agents",
     genericNote: "Plus a portable Skill for any CLI-capable coding agent",
     docsLinkLabel: "View host setup guides",
     hosts: [
       { id: "codex", name: "Codex", docSlug: "codex", tier: "primary" },
       { id: "omp", name: "Oh-My-Pi", docSlug: "omp", tier: "primary" },
       { id: "agy", name: "Antigravity", docSlug: "agy", tier: "primary" },
-      { id: "claude", name: "Claude Code", docSlug: "claude", tier: "primary" },
       { id: "cursor", name: "Cursor", docSlug: "cursor", tier: "standard" },
       { id: "workbuddy", name: "WorkBuddy", docSlug: "workbuddy", tier: "standard" },
       { id: "zcode", name: "ZCode", docSlug: "zcode", tier: "standard" },
