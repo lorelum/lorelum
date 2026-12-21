@@ -12,6 +12,7 @@ export {
   type StorageRoot,
   type StoreSnapshotIdentity,
   type StoredTriggeredPractice,
+  type StoredTriggeredPracticesSnapshot,
   type EffectivePracticeSnapshot,
   type EffectivePracticeChangeSnapshot,
   type EffectivePracticeSourceLocator,

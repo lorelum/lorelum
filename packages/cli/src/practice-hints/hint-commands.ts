@@ -8,6 +8,7 @@ import {
   pinHintInWorkingSet,
   unpinHintInWorkingSet,
 } from "@lorelum/backend/client";
+import { appendTriggerResetIfExists } from "@lorelum/engine";
 import { ID_REGEX } from "@lorelum/format/primitives";
 
 import type { JsonSchema, JsonValue } from "../output/protocol.js";
@@ -370,19 +371,31 @@ export function createHintCommands(
       },
       async handler(invocation) {
         const session = resolveSessionScope(invocation.options, readEnvironment());
+        const sessionService = sessions();
+        let result: { readonly clearedCount: number; readonly clearedBeforeLine: number };
         try {
-          const result = await clearHintWorkingSet(sessions(), session);
-          return {
-            data: {
-              hostKey: session.hostKey,
-              sessionId: session.sessionId,
-              state: "cleared",
-              clearedCount: result.clearedCount,
-            },
-          };
+          result = await clearHintWorkingSet(sessionService, session);
         } catch (error) {
           mapWriteError(error);
         }
+        try {
+          await appendTriggerResetIfExists(sessionService.sessionsDirectory, session, "hint-clear");
+        } catch (error) {
+          throw new CliError(
+            hintErrorCodes.writeFailed,
+            "Cleared session read hints, but failed to reset the auto-trigger phase boundary. Check ~/.lorelum/sessions permissions and re-run `lore hint clear`.",
+            undefined,
+            { cause: error },
+          );
+        }
+        return {
+          data: {
+            hostKey: session.hostKey,
+            sessionId: session.sessionId,
+            state: "cleared",
+            clearedCount: result.clearedCount,
+          },
+        };
       },
     },
     {

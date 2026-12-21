@@ -65,7 +65,7 @@ triggers:
 ```
 
 - **`events`**：支持 `before_delivery`、`before_commit`、`before_push`（多用于通用 Pack）。
-- **`paths`**：相对 POSIX glob 路径（主要用于仓库内的 `.lorelum/` 项目级 Pack）。项目层里写的路径相对该 `.lorelum/` 所在目录匹配；全局 Store 中的 Pack 相对当前工作区根目录匹配。
+- **`paths`**：相对 POSIX glob 路径（主要用于仓库内的 `.lorelum/` 项目级 Pack）。项目层里写的路径相对该 `.lorelum/` 所在目录匹配；全局 Store 中的 Pack 相对当前工作区根目录匹配。同一条 Practice 同时声明 `events` 和 `paths` 时按“且（AND）”匹配——例如仅当改动文件命中 `paths` 时才在 `before_commit` 触发。
 - **`delivery`**：可选的作者送达偏好——`hint`（省略时的默认语义，仅提醒 Agent 这条 Practice 可能相关，由其自行决定是否通过 `lore get` 读取）或 `inject`（倾向直接注入正文）。Pack 不能声明阻断/拦截，实际是否启用与如何送达始终以用户配置为准。
 - **校验规则**：`paths` 不能使用绝对路径、Windows 盘符、反斜杠或 `..`。过宽通配（如 `**`、`**/*.ts` 或 `!` 取反模式）默认输出非阻断警告，如需关闭请配置 [`validate.warnBroadTriggerPaths`](../configuration#pack-校验提醒)。
 

@@ -337,6 +337,7 @@ test("describes registered commands from a single registry", () => {
               "hint.drop",
               "hint.pin",
               "hint.unpin",
+              "trigger.explain",
               "pack.remove",
               "get",
               "init",
@@ -397,6 +398,7 @@ test("describes registered commands from a single registry", () => {
       { name: "hint.drop", positionals: [{ name: "practice-id", required: true }] },
       { name: "hint.pin", positionals: [{ name: "practice-id", required: true }] },
       { name: "hint.unpin", positionals: [{ name: "practice-id", required: true }] },
+      { name: "trigger.explain", positionals: [{ name: "paths", required: false, variadic: true }] },
       { name: "pack.remove", positionals: [{ name: "pack", required: true }] },
       { name: "get", positionals: [{ name: "practice-id", required: true }] },
       { name: "init", positionals: [] },
@@ -501,6 +503,7 @@ test("derives parser options and describe metadata from registered commands", as
           "hint.drop",
           "hint.pin",
           "hint.unpin",
+          "trigger.explain",
           "pack.remove",
           "get",
           "init",
@@ -814,6 +817,7 @@ test("keeps Help metadata out of describe JSON and declares Store-root Help targ
       "index.build",
       "index.rebuild",
       "context.status",
+      "trigger.explain",
     ]),
   );
 });

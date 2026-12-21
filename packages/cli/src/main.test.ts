@@ -244,6 +244,7 @@ test("returns machine-readable root capability discovery when explicitly request
         { name: "hint.drop" },
         { name: "hint.pin" },
         { name: "hint.unpin" },
+        { name: "trigger.explain" },
         { name: "pack.remove" },
         { name: "get" },
         { name: "init" },
