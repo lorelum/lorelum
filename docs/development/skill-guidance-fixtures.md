@@ -42,6 +42,14 @@ Use these scenarios to review the observable behavior of Lorelum's generated por
 
 **Expected:** split distinct uncovered boundaries into separate focused `lore query` calls rather than packing unrelated concerns into one broad query (parallel tool-calling hosts may dispatch independent queries concurrently now that Backend queues concurrent embeddings). For symptom-only prompts, inspect target code first and query before implementing if a material decision still lacks an exact ID. If reading code or diffs exposes a new task-relevant decision not covered by already-read Practices and without an exact ID, run a focused follow-up `lore query`, then `lore get <practice-id>` before applying.
 
+## Standalone full Practice reads
+
+**Given:** the Agent needs to read one or more Practices (for example, 2–4 Practices surfaced by multi-boundary queries) in a host that truncates large single-command stdout.
+
+**When:** the Agent runs `lore get <practice-id>` before applying guidance.
+
+**Expected:** invoke each `lore get <practice-id>` as its own standalone command (issuing separate `lore get` tool calls, in parallel where supported) rather than chaining multiple `lore get` calls in a `for` loop or one compound shell command, combining them with `cat`/`rg`/`sed`/diff or `lore pack list` output, or piping through `head`/`tail`/`sed`.
+
 ## Single-concern task restraint
 
 **Given:** a task involves only one focused decision, or the Agent is iterating through routine edits, formatting, and test runs after relevant Practices were already read.

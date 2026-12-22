@@ -26,6 +26,18 @@ test("shared retrieval, resource, and recovery contracts are present for every p
     expect(rendered.skill.startsWith("---\nname: lorelum\n")).toBe(true);
     expect(rendered.skill).toContain("lore pack list --details");
     expect(rendered.skill).toContain("lore get <practice-id>");
+    expect(rendered.skill).toMatch(
+      /each `lore get <practice-id>` as its own standalone command and read the full Practice before applying it/i,
+    );
+    expect(rendered.skill).toMatch(
+      /separate `lore get` tool calls \(in parallel where supported\)/i,
+    );
+    expect(rendered.skill).toMatch(
+      /rather than chaining them in one shell command or combining with file dumps, diffs, or `lore pack list`/i,
+    );
+    expect(rendered.skill).toMatch(
+      /never truncate `lore get` output with `head`, `tail`, or `sed`/i,
+    );
     expect(rendered.skill).toContain(
       "skip `lore query` and `lore pack list --details` for that read",
     );
