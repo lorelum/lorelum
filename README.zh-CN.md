@@ -100,6 +100,6 @@ lore get <practice-id>
 
 ## License
 
-本仓库采用 [Apache 2.0-NC](./LICENSE)（源码可用）；[官方 Knowledge Pack](https://github.com/lorelum/lorelum-packs) 采用 CC-BY-4.0。
+Lorelum 采用 [Apache 2.0-NC](./LICENSE) 开源。与标准 Apache 2.0 不同，该许可不向第 10 条列明的主体授予权利。[官方 Knowledge Pack](https://github.com/lorelum/lorelum-packs) 采用 CC-BY-4.0。
 
 **Lorelum** 取自 **Lore**（在实践中传承的知识）与 **Lum**（光）：在 Agent 需要判断的那一刻，把沉淀下来的经验照进上下文。

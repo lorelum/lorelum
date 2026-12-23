@@ -67,7 +67,7 @@ Before we can merge your first pull request, you need to sign our CLA. It's quic
 
 That signature covers **all** Lorelum repositories. You only sign once, ever.
 
-**Why we require a CLA.** Lorelum is open-core: the core engine is source-available (Apache 2.0-NC), and we also ship closed-source SaaS and enterprise tiers. The CLA grants us the right to sublicense your contribution into both public and commercial releases. You **keep your copyright** — this is the standard license-style model used by Apache, Google, and HashiCorp.
+**Why we require a CLA.** Lorelum is open-core: the core engine is open source under [Apache 2.0-NC](./LICENSE), and we also ship closed-source SaaS and enterprise tiers. The CLA grants us the right to sublicense your contribution into both public and commercial releases. You **keep your copyright** — this is the standard license-style model used by Apache, Google, and HashiCorp.
 
 - Read the full text: [CLA (Gist)](https://gist.github.com/TatsukiMeng/407a0f07f61da9b71557d7fd0754a0ec)
 - We use [cla-assistant.io](https://cla-assistant.io/) — a free, open-source GitHub App.

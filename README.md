@@ -100,6 +100,6 @@ Each Practice is a standalone Markdown file with structured frontmatter (`id`, `
 
 ## License
 
-Apache 2.0-NC ([LICENSE](./LICENSE), source-available). Official Knowledge Packs in [`lorelum-packs`](https://github.com/lorelum/lorelum-packs) use CC-BY-4.0.
+Lorelum is open source under [Apache 2.0-NC](./LICENSE). Unlike standard Apache 2.0, this license excludes the parties listed in Section 10. Official Knowledge Packs in [`lorelum-packs`](https://github.com/lorelum/lorelum-packs) use CC-BY-4.0.
 
 **Lorelum** combines **Lore** (knowledge passed through practice) and **Lum** (light): bringing hard-won experience into focus right when an agent needs it.

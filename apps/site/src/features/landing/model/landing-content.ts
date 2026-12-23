@@ -679,7 +679,7 @@ const zhContent: LandingContent = {
   finale: {
     headlineLine1: "让好经验，",
     headlineLine2: "在需要时发光。",
-    subtitle: "源码可用、全本地运行，2 分钟接入你正在用的编码 Agent。",
+    subtitle: "开源、全本地运行，2 分钟接入你正在用的编码 Agent。",
     tabAgent: "让 Agent 自动配置",
     tabCli: "手动 CLI",
     agentPromptDisplay: "按 https://lorelum.com/zh/docs/agents.md 配置 Lorelum 并验证生效",
@@ -688,7 +688,7 @@ const zhContent: LandingContent = {
     cliInstallWindows: CLI_INSTALL_WINDOWS,
     primaryCta: "阅读快速开始",
     secondaryCta: "查看 GitHub 仓库",
-    footerTagline: "Apache 2.0-NC 源码可用 · Public Alpha",
+    footerTagline: "Apache 2.0-NC 开源 · Public Alpha",
     columns: [
       {
         title: "文档",
@@ -1215,7 +1215,7 @@ const enContent: LandingContent = {
   finale: {
     headlineLine1: "Turn hard-won experience",
     headlineLine2: "into light.",
-    subtitle: "Source-available, local-first, connected to your coding agent in two minutes.",
+    subtitle: "Open source, local-first, connected to your coding agent in two minutes.",
     tabAgent: "Agent Setup",
     tabCli: "Manual CLI",
     agentPromptDisplay: "Set up Lorelum via https://lorelum.com/en/docs/agents.md",
@@ -1224,7 +1224,7 @@ const enContent: LandingContent = {
     cliInstallWindows: CLI_INSTALL_WINDOWS,
     primaryCta: "Read Quickstart",
     secondaryCta: "View on GitHub",
-    footerTagline: "Apache 2.0-NC Source-Available · Public Alpha",
+    footerTagline: "Apache 2.0-NC Open Source · Public Alpha",
     columns: [
       {
         title: "Docs",
