@@ -31,7 +31,7 @@ lore pack remove <pack-name>          # 从当前 Store 移除 Pack
 
 - 每个已安装的 Pack 会记住自己的 Registry 来源，之后直接 `lore pack update` 就会去原来源检查。早期未记录来源元数据的旧安装会回退到当前默认 Registry；而 `lore pack list --details` 显示 `updateSource: unavailable` 的 Pack 不会静默回退，需在单包更新时显式指定可用来源：`lore pack update <name> --registry <source>`（或 `--path <dir>`）。
 - 通过 `--path` 安装的本地目录快照需要手动更新，批量更新会自动跳过它们。
-- 完整选项与 JSON 字段见 [Pack 命令参考](./reference/packs)（`lore pack outdated`、`lore registry packs` 与 `lore pack migrate` 需要高于 `0.1.0-alpha.7` 的 CLI 版本）。
+- 完整选项与 JSON 字段见 [Pack 命令参考](./reference/packs)（`lore pack outdated` 与 `lore registry packs` 需要 `0.1.0-alpha.8` 及以上 CLI 版本）。
 
 ---
 
@@ -111,16 +111,16 @@ lore pack update --path ./my-pack
 
 ## 将已有 Store 切换到新布局
 
-> **仅 `0.1.0-alpha.7` 及之前版本**创建的旧版 **v1 Store**（`packs/p-<name>/current`）需要迁移，并需使用包含 `lore pack migrate` 的过渡版 CLI（高于 `0.1.0-alpha.7`）。使用高于 `0.1.0-alpha.7` 的版本新建的 Store 已默认采用 v2 布局（`packs/<name>/current`），普通 Pack 更新**不需要**迁移。
+> **仅 `0.1.0-alpha.7` 及之前版本**创建的旧版 **v1 Store**（`packs/p-<name>/current`）需要迁移。自 `0.1.0-beta.1` 起，旧版 v1 Store 支持与 `lore pack migrate` 已移除；在 `0.1.0-alpha.8` 及以上版本新建的 Store 已默认采用 v2 布局（`packs/<name>/current`），普通 Pack 更新**不需要**迁移。
 
-在没有旧版 CLI 或脚本占用该 Store 时离线执行：
+如果仍有尚未迁移的 v1 Store，先使用最后一个过渡版本（[`v0.1.0-alpha.8`](https://github.com/lorelum/lorelum/releases/tag/v0.1.0-alpha.8)）离线迁移，再升级到 `0.1.0-beta.1` 及以上版本：
 
 ```sh
 lore pack migrate
 lore pack list <pack-name>   # 迁移后刷新 packRoot
 ```
 
-迁移自定义 Store 时，两条命令传入相同的 `--store-root <path>`。若提示 `con` 等旧保留名，先拷出需要的文件再 `lore pack remove con`；若中途中断，直接对同一 Store 重跑 `lore pack migrate` 即可，不要手动删 Store 文件。
+迁移自定义 Store 时，两条命令传入相同的 `--store-root <path>`。若提示 `con` 等旧保留名，先拷出需要的文件再 `lore pack remove con`；若中途中断，直接用 `v0.1.0-alpha.8` 对同一 Store 重跑 `lore pack migrate` 即可，不要手动删 Store 文件。
 
 ## 创建或分享 Pack
 

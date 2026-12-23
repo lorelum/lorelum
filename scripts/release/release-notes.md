@@ -8,7 +8,7 @@
 > Read the Lorelum __RELEASE_TAG__ release notes (https://github.com/lorelum/lorelum/releases/tag/__RELEASE_TAG__) and https://lorelum.com/en/docs/agents.md, then upgrade my local Lorelum setup on macOS Apple Silicon to __RELEASE_TAG__ following the Upgrading steps:
 > 1. Before upgrading the CLI, check whether my Store still uses the legacy v1 layout (`packs/p-<name>/current`); if so, stop and ask me before migrating via `v0.1.0-alpha.8`.
 > 2. Update the `lore` CLI and safely restart the Backend with `--if-idle` if required (protocol bumped to 6).
-> 3. Refresh my current host's Lorelum integration from `main`: update its official plugin, migrate from the generic `lorelum` skill if my host has an official plugin, or update the generic skill otherwise.
+> 3. Update my current host's Lorelum integration: update its official plugin to `__RELEASE_VERSION__`, migrate from the generic `lorelum` skill if my host has an official plugin, or update the generic skill otherwise.
 > 4. Ask me before running optional migrations, removing custom setups, or changing my config.
 > 5. When finished, summarize what you changed, the release highlights that actually affect my setup, and any manual step I still need to take (such as starting a new session or approving host hooks).
 > ```
@@ -57,9 +57,9 @@ Long conversations now retain earlier key Practices instead of letting recent bu
    - Legacy v1 Pack Store support (`packs/p-<name>/current`, created on `0.1.0-alpha.7` or earlier) and the `lore pack migrate` command have been removed in this release ([#339](https://github.com/lorelum/lorelum/pull/339)).
    - If you already created your Store on `0.1.0-alpha.8` or ran `lore pack migrate`, your v2 Store upgrades automatically in place.
    - If you still have an unmigrated v1 Store, first install the last transition alpha ([`v0.1.0-alpha.8`](https://github.com/lorelum/lorelum/releases/tag/v0.1.0-alpha.8)), run `lore pack migrate` (pass `--store-root <path>` for non-default Stores), reacquire any saved `packRoot` paths, and then upgrade to `__RELEASE_TAG__`.
-2. **Update the CLI (macOS Apple Silicon):**
+2. **Update the CLI (macOS Apple Silicon) and host Plugins:**
    - If installed via the official installer (`0.1.0-alpha.5` or later), run `lore update` and `lore update --apply`, or use the `install.sh` command below.
-   - Refresh your host Plugin from `main` to get the updated Skills (`#366`, `#369`), **Codex** `SessionStart` limit bump (`#364`), and **Oh-My-Pi** budget/diagnostics updates (`#329`, `#364`). Note that host Plugin manifest versions remain at `0.1.0-alpha.8` during this preview.
+   - All seven host Plugins (**Antigravity**, **Claude Code**, **Codex**, **Cursor**, **Oh-My-Pi**, **WorkBuddy**, **ZCode**) were updated to `__RELEASE_VERSION__` (picking up the updated Skills from `#366` and `#369`, the **Codex** `SessionStart` limit bump from `#364`, and the **Oh-My-Pi** budget/diagnostics updates from `#329` and `#364`)—update your host Plugin through its native mechanism and start a new session.
 3. **Restart the local Backend (protocol 5 → 6):**
    - Backend internal protocol bumped from **5** to **6** (CLI JSON envelope remains **2**). Hand off cleanly if an older daemon is running:
 

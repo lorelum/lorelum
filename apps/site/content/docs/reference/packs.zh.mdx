@@ -1,6 +1,6 @@
 ---
 title: Pack 命令
-description: 安装、列出、检查更新、升级、移除、迁移与校验 Pack 的命令参考。
+description: 安装、列出、检查更新、升级、移除与校验 Pack 的命令参考。
 ---
 
 所有 `pack` 命令均作用于所选 Store（`--store-root <path>` 或默认 Store）。日常流程与 Registry 配置见[安装与管理 Pack](../packs)。
@@ -20,7 +20,6 @@ description: 安装、列出、检查更新、升级、移除、迁移与校验 
 | `lore pack update --path <dir>` | 从本地目录快照更新同名已安装 Pack。 |
 | `lore pack update -i` | 终端交互选择更新（输入编号如 `1,3`、`all` 或直接回车取消；不可与包名、`--registry`、`--path`、`--json` 混用）。 |
 | `lore pack remove <name>` | 从所选 Store 移除指定 Pack。 |
-| `lore pack migrate --json` | 离线将 v1 Store（`packs/p-<name>/current`）迁移到 v2（`packs/<name>/current`），返回 `{ layoutVersion: 2, migrated: N }`。 |
 | `lore validate <dir>` | 校验 Pack schema、本地化与 `resource:` 链接（不执行脚本）。 |
 
 ## 输出与脚本注意事项
@@ -28,6 +27,7 @@ description: 安装、列出、检查更新、升级、移除、迁移与校验 
 - **来源元数据**：Registry 安装记录 `registry` 与 `source: { type: "git" | "local-git", ref, commit }`；目录安装仅记录 `source: { type: "directory" }`，不暴露本地路径。
 - **可变 `packRoot`**：`packRoot` 指向当前视图，更新或移除后可能变动或失效；变更后请重新通过 `lore get` 或 `lore pack list <name>` 获取，不要自行拼路径。
 - **批次结构与退出码**：单包或 `--path` 更新返回 `data.pack.version`；`outdated` 返回 `data.items`（逐项状态：`available`、`current`、`manual`、`failed`）；全量或多包更新返回 `data.items`（逐项状态：`updated`、`unchanged`、`skipped`、`failed`、`not-attempted`）。全部成功/正常跳过退出 `0`，存在失败或未尝试项退出 `1`，调用或起始 Store 失败退出 `2`。
+- **旧版 v1 Store 迁移**：`lore pack migrate` 已于 `0.1.0-beta.1` 移除；尚未迁移的 `0.1.0-alpha.7` 及更早版本 Store 请先使用 [`v0.1.0-alpha.8`](https://github.com/lorelum/lorelum/releases/tag/v0.1.0-alpha.8) 完成离线迁移（见[将已有 Store 切换到新布局](../packs#将已有-store-切换到新布局)）。
 - **常见错误**：`pack.update-required`（同名已装不同内容，请改用 `pack update`）、`source.unavailable`（目录不可读）、`pack.invalid`（校验未通过）、`registry.unavailable`（所选 Registry 不可达，不会静默切回其他源）。
 
 运行 `lore pack --help` 或 `lore pack <subcommand> --help` 查看本机参数，完整自动同步速查见[全部命令与参数速查](./commands)，精确机读 schema 请运行 `lore describe pack.install --json`（或对应子命令）。
