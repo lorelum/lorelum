@@ -1,6 +1,6 @@
 {
   "name": "lorelum",
-  "version": "0.1.0-alpha.8",
+  "version": "0.1.0-beta.1",
   "description": "Lorelum Pack Catalog and retrieval Skill for omp",
   "license": "Apache-2.0",
   "files": [

@@ -31,7 +31,7 @@ lore pack remove <pack-name>          # remove from the selected Store
 
 - Each installed Pack remembers the Registry source it came from, so `lore pack update` checks the right source automatically. Legacy installs with no saved source metadata fall back to the current default Registry; a Pack whose saved source shows `updateSource: unavailable` fails without silent fallback—pass an explicit source on a single update: `lore pack update <name> --registry <source>` (or `--path <dir>`).
 - Packs installed from a local directory (`--path`) are manual snapshots and are skipped by batch updates.
-- For full option and JSON response details, see [Pack commands](./reference/packs). (`lore pack outdated`, `lore registry packs`, and `lore pack migrate` require a CLI build newer than `0.1.0-alpha.7`.)
+- For full option and JSON response details, see [Pack commands](./reference/packs). (`lore pack outdated` and `lore registry packs` require `0.1.0-alpha.8` or newer.)
 
 ---
 
@@ -111,16 +111,16 @@ Unlike a local Git Registry (`lore registry add --path`), `--path` copies a one-
 
 ## Migrate an existing Store to the new layout
 
-> **Only Stores created with `0.1.0-alpha.7` or earlier** (legacy **v1 Store** layout, `packs/p-<name>/current`) need migration, using a transition CLI release newer than `0.1.0-alpha.7` that implements `lore pack migrate`. Fresh Stores created on releases newer than `0.1.0-alpha.7` already use the v2 layout (`packs/<name>/current`), and ordinary Pack updates do not require migration.
+> **Only Stores created with `0.1.0-alpha.7` or earlier** (legacy **v1 Store** layout, `packs/p-<name>/current`) need migration. Starting in `0.1.0-beta.1`, legacy v1 Store support and `lore pack migrate` have been removed. Fresh Stores created on `0.1.0-alpha.8` or later already use the v2 layout (`packs/<name>/current`), and ordinary Pack updates do not require migration.
 
-Run offline when no older CLI or script is using the Store:
+If you still have an unmigrated v1 Store, install the last transition release ([`v0.1.0-alpha.8`](https://github.com/lorelum/lorelum/releases/tag/v0.1.0-alpha.8)) and migrate offline before upgrading to `0.1.0-beta.1` or later:
 
 ```sh
 lore pack migrate
 lore pack list <pack-name>   # refresh packRoot after migration
 ```
 
-Pass the same `--store-root <path>` on both commands if migrating a custom Store. If migration reports a legacy reserved name (such as `con`), copy needed files out and remove it with `lore pack remove con`. If interrupted, rerun `lore pack migrate` on the same Store without deleting Store files.
+Pass the same `--store-root <path>` on both commands if migrating a custom Store. If migration reports a legacy reserved name (such as `con`), copy needed files out and remove it with `lore pack remove con`. If interrupted, rerun `lore pack migrate` on the same Store with `v0.1.0-alpha.8` without deleting Store files.
 
 ## Share or build your own Pack
 

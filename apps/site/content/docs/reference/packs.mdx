@@ -1,6 +1,6 @@
 ---
 title: Pack commands
-description: Command reference for installing, listing, updating, removing, migrating, and validating Packs.
+description: Command reference for installing, listing, updating, removing, and validating Packs.
 ---
 
 All `pack` commands operate on the selected Store (`--store-root <path>` or the default Store). For workflows and Registry configuration, see [Install & manage Packs](../packs).
@@ -20,7 +20,6 @@ All `pack` commands operate on the selected Store (`--store-root <path>` or the 
 | `lore pack update --path <dir>` | Update the matching installed Pack from a local directory snapshot. |
 | `lore pack update -i` | Interactive terminal picker (`1,3`, `all`, or Enter to cancel; cannot combine with names, `--registry`, `--path`, or `--json`). |
 | `lore pack remove <name>` | Remove an installed Pack from the selected Store. |
-| `lore pack migrate --json` | Offline one-time layout migration from v1 (`packs/p-<name>/current`) to v2 (`packs/<name>/current`). Returns `{ layoutVersion: 2, migrated: N }`. |
 | `lore validate <dir>` | Validate Pack schema, localization, and `resource:` targets without executing scripts. |
 
 ## Output & scripting notes
@@ -28,6 +27,7 @@ All `pack` commands operate on the selected Store (`--store-root <path>` or the 
 - **Source metadata:** Registry installs record `registry` and `source: { type: "git" | "local-git", ref, commit }`; directory installs record `source: { type: "directory" }` without exposing local paths.
 - **Mutable `packRoot`:** `packRoot` points to the Pack's current view and may change or disappear after updates or removals. Refresh via `lore get` or `lore pack list <name>` after mutations instead of deriving Store paths.
 - **Batch results & exit codes:** Single-specifier or `--path` updates return `data.pack.version`. All `outdated` runs return `data.items` with per-item status (`available`, `current`, `manual`, `failed`); zero- or multi-specifier updates return `data.items` with per-item status (`updated`, `unchanged`, `skipped`, `failed`, `not-attempted`). Exit `0` when all items succeed/skip, `1` if any item failed or was not attempted, `2` for invocation or Store-open errors.
+- **Legacy v1 Store migration:** `lore pack migrate` was removed in `0.1.0-beta.1`; users with unmigrated `0.1.0-alpha.7` (or earlier) Stores must migrate with [`v0.1.0-alpha.8`](https://github.com/lorelum/lorelum/releases/tag/v0.1.0-alpha.8) first (see [Migrate an existing Store to the new layout](../packs#migrate-an-existing-store-to-the-new-layout)).
 - **Common errors:** `pack.update-required` (same name with different content on `install`—use `pack update`), `source.unavailable` (unreadable directory), `pack.invalid` (validation failed), `registry.unavailable` (selected Registry unreachable; never silently falls back to another source).
 
 Run `lore pack --help` or `lore pack <subcommand> --help` for flags on your installed CLI, see [All commands & options](./commands) for the full auto-synced flag sheet, or run `lore describe pack.install --json` (or any subcommand) for the exact machine schema.
