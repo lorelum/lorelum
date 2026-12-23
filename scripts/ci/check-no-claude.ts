@@ -11,7 +11,7 @@ const ATTRIBUTION_LINE =
 const PR_DECLARATION_HINT =
   /\b(?:harness|model|co-authored|generated\s+(?:by|with)|(?:ai-)?assisted|authored\s+by|written\s+by|used\s+(?:claude|anthropic)|with\s+(?:claude|anthropic))\b/i;
 const GOVERNANCE_ACTION_LINE =
-  /\b(?:remove|removed|removing|drop|dropped|delete|deleted|block|blocked|blocking|reject|rejected|forbid|ban|disallow|exclude|excluding|no-claude|check-no-claude)\b/i;
+  /\b(?:remove[sd]?|removing|drop(?:s|ped)?|delete[sd]?|block(?:s|ed|ing)?|reject(?:s|ed|ing)?|forbid(?:s)?|ban(?:s|ned)?|disallow(?:s|ed)?|exclud(?:e[sd]?|ing)|prevent(?:s|ed|ing)?|scans?|catch(?:es|ing)?|no-claude|check-no-claude)\b/i;
 
 const PR_TEMPLATE_POLICY_SENTENCE =
   "Contributions authored or assisted by Anthropic / Claude models are not accepted under this repository's Apache 2.0-NC policy.";

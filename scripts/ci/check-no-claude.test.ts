@@ -77,9 +77,20 @@ describe("No-Claude CI gate", () => {
 
     const allowedGovernance = checkPullRequestMetadata({
       title: "chore(hosts)!: remove Claude Code host integration and block Anthropic crawlers",
-      body: "<!-- Contributions authored or assisted by Anthropic / Claude models are not accepted under this repository's Apache 2.0-NC policy. -->\nUpdated scripts/ci/check-no-claude.ts with Codex.",
+      body: [
+        "<!-- Contributions authored or assisted by Anthropic / Claude models are not accepted under this repository's Apache 2.0-NC policy. -->",
+        "- **Forbidden paths:** Rejects tracked paths matching `claude|anthropic` outside `openspec/changes/`.",
+        "- **Controlled content guard:** Scans non-binary tracked files against `claude|anthropic` (catching identifiers such as `ANTHROPIC_API_KEY` and `ClaudeProvider`).",
+        "Updated scripts/ci/check-no-claude.ts with Codex.",
+      ].join("\n"),
     });
     expect(allowedGovernance).toEqual([]);
+
+    const blockedDisguisedDeclaration = checkPullRequestMetadata({
+      body: "Rejects invalid paths; generated with Claude Code",
+    });
+    expect(blockedDisguisedDeclaration).toHaveLength(1);
+    expect(blockedDisguisedDeclaration[0]?.category).toBe("pr-metadata");
   });
 
   test("blocks forbidden paths while allowing governance scripts and openspec/changes history", () => {
