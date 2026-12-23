@@ -37,7 +37,7 @@ test("WorkBuddy marketplace exposes the lorelum Plugin from the lorelum-plugins 
   expect(manifest.name).toBe("lorelum");
   expect(manifest.name).toMatch(/^[a-z0-9][a-z0-9._-]{0,127}$/);
   expect(manifest.description).toContain("WorkBuddy");
-  expect(manifest.license).toBe("Apache-2.0");
+  expect(manifest.license).toBe("LicenseRef-Apache-2.0-NC");
   expect(manifest.mcpServers).toBeUndefined();
   // WorkBuddy discovers a Plugin's hooks/hooks.json automatically. A manifest
   // `hooks` entry means an inline Hook object or an exact Hook-file path, so a

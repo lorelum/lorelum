@@ -16,6 +16,6 @@
   },
   "homepage": "https://lorelum.com",
   "repository": "https://github.com/lorelum/lorelum",
-  "license": "Apache-2.0",
+  "license": "LicenseRef-Apache-2.0-NC",
   "keywords": ["lorelum", "antigravity", "practices", "engineering-guidance"]
 }

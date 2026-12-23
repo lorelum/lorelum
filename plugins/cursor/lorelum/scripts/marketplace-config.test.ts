@@ -18,6 +18,7 @@ interface MarketplaceEntry {
   readonly name: string;
   readonly source: string;
   readonly version: string;
+  readonly license?: string;
 }
 
 interface MarketplaceConfig {
@@ -39,7 +40,8 @@ test("Cursor marketplace exposes the lorelum Plugin from the lorelum-plugins nam
   expect(manifest.name).toBe("lorelum");
   expect(manifest.name).toMatch(/^[a-z0-9][a-z0-9._-]{0,127}$/);
   expect(manifest.description).toContain("Cursor");
-  expect(manifest.license).toBe("Apache-2.0");
+  expect(manifest.license).toBe("LicenseRef-Apache-2.0-NC");
+  expect(marketplace.plugins[0]?.license).toBe("LicenseRef-Apache-2.0-NC");
   expect(manifest.mcpServers).toBeUndefined();
   // Cursor discovers a Plugin's hooks/hooks.json automatically. A manifest
   // `hooks` entry means an inline hook config or an exact Hook-file path, so a

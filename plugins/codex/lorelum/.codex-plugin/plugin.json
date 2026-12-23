@@ -6,7 +6,7 @@
     "name": "Lorelum"
   },
   "homepage": "https://lorelum.com",
-  "license": "Apache-2.0",
+  "license": "LicenseRef-Apache-2.0-NC",
   "repository": "https://github.com/lorelum/lorelum",
   "keywords": ["lorelum", "codex", "practices", "engineering-guidance"],
   "skills": "./skills/",

@@ -2,7 +2,7 @@
   <h1 align="center">Lorelum</h1>
   <p align="center">Retrieve the right Practice for your AI agent at the moment a task needs it.</p>
   <p align="center">
-    <a href="./LICENSE"><img alt="License: Apache 2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+    <a href="./LICENSE"><img alt="License: Apache 2.0-NC" src="https://img.shields.io/badge/license-Apache_2.0--NC-blue"></a>
     <a href="https://github.com/lorelum/lorelum/releases"><img alt="Status: public alpha" src="https://img.shields.io/badge/status-public%20alpha-orange"></a>
     <a href="./CONTRIBUTING.md"><img alt="Contributions welcome" src="https://img.shields.io/badge/contributions-welcome-brightgreen"></a>
   </p>
@@ -100,6 +100,6 @@ Each Practice is a standalone Markdown file with structured frontmatter (`id`, `
 
 ## License
 
-Apache 2.0 ([LICENSE](./LICENSE)). Official Knowledge Packs in [`lorelum-packs`](https://github.com/lorelum/lorelum-packs) use CC-BY-4.0.
+Apache 2.0-NC ([LICENSE](./LICENSE), source-available). Official Knowledge Packs in [`lorelum-packs`](https://github.com/lorelum/lorelum-packs) use CC-BY-4.0.
 
 **Lorelum** combines **Lore** (knowledge passed through practice) and **Lum** (light): bringing hard-won experience into focus right when an agent needs it.

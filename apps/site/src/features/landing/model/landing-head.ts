@@ -153,7 +153,7 @@ export function landingHead(lang: string): {
             description: meta.description,
             url: canonical,
             inLanguage: resolvedLang,
-            license: "https://www.apache.org/licenses/LICENSE-2.0",
+            license: `${repoUrl}/blob/main/LICENSE`,
             isAccessibleForFree: true,
             downloadUrl: `${repoUrl}/releases`,
             sameAs: [repoUrl],
