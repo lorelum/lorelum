@@ -67,7 +67,7 @@
     },
     "packages/cli": {
       "name": "@lorelum/cli",
-      "version": "0.1.0-alpha.8",
+      "version": "0.1.0-beta.1",
       "bin": {
         "lore": "./src/main.ts",
       },
