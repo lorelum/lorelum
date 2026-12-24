@@ -50,7 +50,7 @@ test("agy plugin manifest declares valid native identity and Marketplace metadat
   expect(manifest.description?.length).toBeGreaterThan(20);
   expect(manifest.logo).toBe("assets/lorelum-icon.svg");
   expect(manifest.suggestedPrompts?.length).toBe(3);
-  expect(manifest.license).toBe("Apache-2.0");
+  expect(manifest.license).toBe("LicenseRef-Apache-2.0-NC");
   await expect(access(join(pluginRoot, manifest.logo!))).resolves.toBeNull();
   await expect(access(join(pluginRoot, "README.md"))).resolves.toBeNull();
   await expect(access(join(pluginRoot, "mcp_config.json"))).rejects.toThrow();

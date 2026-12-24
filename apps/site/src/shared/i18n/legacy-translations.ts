@@ -190,7 +190,7 @@ const en: LandingStrings = {
     "Read the guidance before applying it.",
     "Match completion claims to evidence.",
   ],
-  heroTrust: "Public alpha · Local retrieval · Apache-2.0",
+  heroTrust: "Public alpha · Local retrieval · Apache 2.0-NC",
   ctaDocs: "Read the docs",
   ctaGithub: "View on GitHub",
   terminalSectionTitle: "Describe the task. Read the guidance.",
@@ -240,7 +240,7 @@ const en: LandingStrings = {
   statsEyebrow: "Public alpha",
   statsHeading: "A local foundation for shared knowledge",
   stats1Label: "local retrieval engine",
-  stats3Label: "open-source Core · Apache-2.0",
+  stats3Label: "Open-Source Core · Apache 2.0-NC",
   ecosystemEyebrow: "Agent integrations",
   ecosystemHeading: "Bring the knowledge to your workflow.",
   ecosystemSub:
@@ -249,7 +249,7 @@ const en: LandingStrings = {
   faqHeading: "Using Lorelum",
   faq1q: "What is available in the alpha?",
   faq1a:
-    "Local semantic query, full Practice reads, Pack management, and CLI-based agent integration. Prebuilt releases support macOS on Apple Silicon, Linux x64, and Windows x64; macOS is the priority platform, while Linux and Windows are best-effort. Lorelum Core is Apache-2.0 open source.",
+    "Local semantic query, full Practice reads, Pack management, and CLI-based agent integration. Prebuilt releases support macOS on Apple Silicon, Linux x64, and Windows x64; macOS is the priority platform, while Linux and Windows are best-effort. Lorelum Core is open source under Apache 2.0-NC.",
   faq2q: "How does Lorelum work with Skills and AGENTS.md?",
   faq2a:
     "Keep project instructions for repository rules and use Skills to guide agent behavior. Lorelum supplies versioned engineering knowledge they can retrieve for the current decision. Reinjection makes instructions available; it does not guarantee that a growing context receives equal attention.",
@@ -264,7 +264,7 @@ const en: LandingStrings = {
   footerDocs: "Docs",
   footerGithub: "GitHub",
   footerDiscussions: "Discussions",
-  footerLicense: "Apache-2.0",
+  footerLicense: "Apache 2.0-NC",
   notFoundTitle: "Page not found",
   notFoundDescription:
     "This page is unavailable. Return to the homepage or use the documentation to find what you need.",
@@ -320,7 +320,7 @@ const zh: LandingStrings = {
   heroSub:
     "将工程经验整理为可检索的 Practice，让 Agent 围绕当前任务获取指导。让团队标准与共享知识参与规划、实现和验证。",
   heroTypewriter: ["规划前，明确需求范围。", "应用前，读完相关指导。", "交付前，让结论对应证据。"],
-  heroTrust: "Public alpha · 本地检索 · Apache-2.0",
+  heroTrust: "Public alpha · 本地检索 · Apache 2.0-NC",
   ctaDocs: "阅读文档",
   ctaGithub: "在 GitHub 查看",
   terminalSectionTitle: "描述任务，读取相关指导。",
@@ -368,7 +368,7 @@ const zh: LandingStrings = {
   statsEyebrow: "Public alpha",
   statsHeading: "在本地使用可共享的工程知识",
   stats1Label: "个本地检索引擎",
-  stats3Label: "Core 开源 · Apache-2.0",
+  stats3Label: "Core 开源 · Apache 2.0-NC",
   ecosystemEyebrow: "Agent 集成",
   ecosystemHeading: "让知识参与现有工作流。",
   ecosystemSub:
@@ -377,7 +377,7 @@ const zh: LandingStrings = {
   faqHeading: "了解 Lorelum 的使用方式",
   faq1q: "Alpha 提供哪些能力？",
   faq1a:
-    "本地 semantic query、Practice 全文读取、Pack 管理，以及通过 CLI 接入 Agent。预编译发行包支持 macOS Apple Silicon、Linux x64 和 Windows x64；macOS 为优先适配平台，Linux 和 Windows 为尽力支持。Lorelum Core 采用 Apache-2.0 开源。",
+    "本地 semantic query、Practice 全文读取、Pack 管理，以及通过 CLI 接入 Agent。预编译发行包支持 macOS Apple Silicon、Linux x64 和 Windows x64；macOS 为优先适配平台，Linux 和 Windows 为尽力支持。Lorelum Core 采用 Apache 2.0-NC 开源。",
   faq2q: "如何与 Skill、AGENTS.md 一起使用？",
   faq2a:
     "项目指令继续承载仓库规则，Skill 指导 Agent 行为。Lorelum 提供可版本化的工程知识，供它们围绕当前判断检索。重新注入让指令可用，但不保证变长的上下文中每条指令都获得同样的关注。",
@@ -392,7 +392,7 @@ const zh: LandingStrings = {
   footerDocs: "文档",
   footerGithub: "GitHub",
   footerDiscussions: "讨论",
-  footerLicense: "Apache-2.0",
+  footerLicense: "Apache 2.0-NC",
   notFoundTitle: "页面未找到",
   notFoundDescription: "此页面暂不可用。可以返回首页，或通过文档查找所需内容。",
   backHome: "返回首页",

@@ -9,7 +9,6 @@ export type Artifact =
   | "zcode"
   | "cursor"
   | "workbuddy"
-  | "claude"
   | "omp";
 
 export type ChangeRequest =
@@ -82,14 +81,6 @@ const ARTIFACTS: Record<Artifact, ArtifactDefinition> = {
       source: "./plugins/workbuddy/lorelum",
     },
   },
-  claude: {
-    manifestPath: "plugins/claude/lorelum/.claude-plugin/plugin.json",
-    mirror: {
-      kind: "marketplace",
-      path: ".claude-plugin/marketplace.json",
-      source: "./plugins/claude/lorelum",
-    },
-  },
   omp: {
     manifestPath: "plugins/omp/lorelum/package.json",
     mirror: {
@@ -108,7 +99,6 @@ const OPTION_TO_ARTIFACT: Readonly<Record<string, Artifact>> = {
   "--zcode": "zcode",
   "--cursor": "cursor",
   "--workbuddy": "workbuddy",
-  "--claude": "claude",
   "--omp": "omp",
 };
 

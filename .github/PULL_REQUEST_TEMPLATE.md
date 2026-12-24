@@ -49,4 +49,4 @@
 
 Harness and model (optional; used only for aggregate statistics, not for review or merge decisions):
 
-<!-- Leave the first two items unchecked for a human-only PR. If AI-assisted, link the AI CR or summarize its material findings below. "Reviewed every line" is not an acceptance criterion. Name the Harness and model(s) you used, e.g. "Claude Code / <model>"; list each if you mixed several. -->
+<!-- Leave the first two items unchecked for a human-only PR. If AI-assisted, link the AI CR or summarize its material findings below. "Reviewed every line" is not an acceptance criterion. Name the Harness and model(s) you used, e.g. "Codex / <model>" or "Oh-My-Pi / <model>"; list each if you mixed several. Contributions authored or assisted by Anthropic / Claude models are not accepted under this repository's Apache 2.0-NC policy. -->

@@ -21,7 +21,7 @@ export type DocsHeadPage = Pick<
   "locale" | "url" | "slugs" | "alternateLocale" | "title" | "description"
 >;
 
-const HOST_GUIDE_SLUGS = new Set(["codex", "claude", "cursor", "omp", "agy", "workbuddy", "zcode"]);
+const HOST_GUIDE_SLUGS = new Set(["codex", "cursor", "omp", "agy", "workbuddy", "zcode"]);
 const BARE_CLI_SUBCOMMAND = /^[a-z][a-z0-9-]*$/;
 
 function docsPath(locale: string, slugs: readonly string[]): string {

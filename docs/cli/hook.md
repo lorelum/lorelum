@@ -1,6 +1,6 @@
 # Host Hooks
 
-`lore hook agy`、`lore hook claude`、`lore hook codex`、`lore hook cursor`、`lore hook workbuddy` 与 `lore hook zcode` 是 Lorelum CLI 与各宿主 Plugin 之间的版本化集成 ABI。它们从 stdin 读取宿主 Hook payload，并在 stdout 输出一行宿主 Hook envelope；它们不输出普通 Lorelum CLI JSON envelope。这些命令共享同一 Pack Catalog 读取与渲染实现（`packages/cli/src/hook/services/catalog.ts` 与 `pack-catalog.ts`），仅命令名、宿主 envelope 形状、stderr 诊断前缀和宿主边界不同。
+`lore hook agy`、`lore hook codex`、`lore hook cursor`、`lore hook workbuddy` 与 `lore hook zcode` 是 Lorelum CLI 与各宿主 Plugin 之间的版本化集成 ABI。它们从 stdin 读取宿主 Hook payload，并在 stdout 输出一行宿主 Hook envelope；它们不输出普通 Lorelum CLI JSON envelope。这些命令共享同一 Pack Catalog 读取与渲染实现（`packages/cli/src/hook/services/catalog.ts` 与 `pack-catalog.ts`），仅命令名、宿主 envelope 形状、stderr 诊断前缀和宿主边界不同。
 
 ```sh
 printf '%s\n' '{"hookEventName":"SessionStart","conversationId":"demo","rootConversationId":"demo"}' | lore hook agy
@@ -10,11 +10,11 @@ printf '%s\n' '{"hook_event_name":"SessionStart"}' | lore hook workbuddy
 printf '%s\n' '{"hook_event_name":"SessionStart"}' | lore hook zcode
 ```
 
-成功时，Claude Code、Codex、WorkBuddy 与 ZCode 的 stdout 是包含 `hookSpecificOutput.hookEventName` 和受限 `additionalContext` 的对象；Cursor 的 stdout 是单行 JSON 对象，顶层直接含字符串字段 `additional_context`，不使用 `hookSpecificOutput` 包装；Antigravity（`agy`）的 `SessionStart` 与 `PreInvocation` stdout 是 `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` 或 `{}`，`PreToolUse` stdout 含 `"decision":"allow"` 及可选 `overwrite.CommandLine`。Catalog 仅包含已安装 Pack 的名称与可选 description（`- <name>: <description>`），不再输出 `Stack scope`（`appliesTo`），也不注入版本或 `packRoot`；它只是 Pack-level 的检索路由提示，不是完整 Practice 内容，也不包含 resource 文件清单或内容。需要按当前 Practice source 读取资源时，从 `lore get` 对应 Store source 获取可读 root；明确浏览一个 Pack 时用 `lore pack list <name>`。Store root 是可变的 `current` view，后续 mutation 后可能解析到新 bytes 或消失；ProjectContext 的 `project-layer-N` 是逻辑来源而非文件路径。不要推导 Store 内部路径。
+成功时，Codex、WorkBuddy 与 ZCode 的 stdout 是包含 `hookSpecificOutput.hookEventName` 和受限 `additionalContext` 的对象；Cursor 的 stdout 是单行 JSON 对象，顶层直接含字符串字段 `additional_context`，不使用 `hookSpecificOutput` 包装；Antigravity（`agy`）的 `SessionStart` 与 `PreInvocation` stdout 是 `{"injectSteps":[{"systemMessage":{"systemMessage":"..."}}]}` 或 `{}`，`PreToolUse` stdout 含 `"decision":"allow"` 及可选 `overwrite.CommandLine`。Catalog 仅包含已安装 Pack 的名称与可选 description（`- <name>: <description>`），不再输出 `Stack scope`（`appliesTo`），也不注入版本或 `packRoot`；它只是 Pack-level 的检索路由提示，不是完整 Practice 内容，也不包含 resource 文件清单或内容。需要按当前 Practice source 读取资源时，从 `lore get` 对应 Store source 获取可读 root；明确浏览一个 Pack 时用 `lore pack list <name>`。Store root 是可变的 `current` view，后续 mutation 后可能解析到新 bytes 或消失；ProjectContext 的 `project-layer-N` 是逻辑来源而非文件路径。不要推导 Store 内部路径。
 
-每个命令通过宿主原生事件提供 Pack Catalog；具体触发时机由宿主决定，matcher 只过滤已经发生的事件，不会创造启动、恢复或 compact 事件。Claude Code、Codex、WorkBuddy 的 compact SessionStart 还会恢复本会话已读候选，见下节。ZCode 只在 startup/resume 执行 SessionStart；Cursor 不在 compact 后重跑 sessionStart。CLI 不自动 query/get Practice、启动 Backend、下载模型、构建 index 或修改 Store。
+每个命令通过宿主原生事件提供 Pack Catalog；具体触发时机由宿主决定，matcher 只过滤已经发生的事件，不会创造启动、恢复或 compact 事件。Codex、WorkBuddy 的 compact SessionStart 还会恢复本会话已读候选，见下节。ZCode 只在 startup/resume 执行 SessionStart；Cursor 不在 compact 后重跑 sessionStart。CLI 不自动 query/get Practice、启动 Backend、下载模型、构建 index 或修改 Store。
 
-Hook payload 无效、事件不支持或 Store 读取失败时，命令会向 stderr 写诊断（前缀统一为 `lore hook <hostKey> degraded: `），并以退出码 `0` 输出宿主安全的非阻塞降级 JSON：Claude Code、Codex、Cursor、WorkBuddy 与 ZCode 的 `SessionStart` 输出 `{"continue":true}`（其可选工具/子 Agent 事件输出 `{}`）；Antigravity（`agy`）的 `SessionStart` 与 `PreInvocation` 输出 `{}`，其 `PreToolUse`、未支持事件或畸形 JSON 输出 `{"decision":"allow"}`（避免 Antigravity 拒绝工具调用）。无效的 CLI 参数仍按普通 CLI 用法错误处理。
+Hook payload 无效、事件不支持或 Store 读取失败时，命令会向 stderr 写诊断（前缀统一为 `lore hook <hostKey> degraded: `），并以退出码 `0` 输出宿主安全的非阻塞降级 JSON：Codex、Cursor、WorkBuddy 与 ZCode 的 `SessionStart` 输出 `{"continue":true}`（其可选工具/子 Agent 事件输出 `{}`）；Antigravity（`agy`）的 `SessionStart` 与 `PreInvocation` 输出 `{}`，其 `PreToolUse`、未支持事件或畸形 JSON 输出 `{"decision":"allow"}`（避免 Antigravity 拒绝工具调用）。无效的 CLI 参数仍按普通 CLI 用法错误处理。
 
 需要隔离 Store 时，使用全局选项：
 
@@ -25,13 +25,13 @@ printf '%s\n' '{"hook_event_name":"SessionStart"}' \
 
 ## Main compact 候选恢复
 
-Claude Code、Codex、WorkBuddy 的 `SessionStart` 在 `source=compact` 且会话身份有效时，复用公共候选 reader/renderer 并在原 `hookSpecificOutput.additionalContext` 返回 Catalog 与候选。Catalog 与候选使用各自独立的 UTF-8 字节预算（Catalog 最多 20000 UTF-8 字节 / 约 5000 近似 tokens，按公平配额裁剪且超长条目仅截断自身；候选最多 2000 UTF-8 字节 / 约 500 近似 tokens，不切断候选 JSON 条目），两者互不扣减。无候选或候选读取故障保留完整预算的 Catalog，不启动 Backend。startup/resume/clear/fork 不新增 Main 候选，更新通知资格与时机不变。
+Codex、WorkBuddy 的 `SessionStart` 在 `source=compact` 且会话身份有效时，复用公共候选 reader/renderer 并在原 `hookSpecificOutput.additionalContext` 返回 Catalog 与候选。Catalog 与候选使用各自独立的 UTF-8 字节预算（Catalog 最多 20000 UTF-8 字节 / 约 5000 近似 tokens，按公平配额裁剪且超长条目仅截断自身；候选最多 2000 UTF-8 字节 / 约 500 近似 tokens，不切断候选 JSON 条目），两者互不扣减。无候选或候选读取故障保留完整预算的 Catalog，不启动 Backend。startup/resume/clear/fork 不新增 Main 候选，更新通知资格与时机不变。
 
 Antigravity（`agy`）主会话通过 `PreInvocation` 增量扫描 `transcriptPath` 检测新增 `type: "CHECKPOINT"` 步骤记录，复用同一 `readCatalogWithReadHints` 20000/2000 字节独立预算返回 `injectSteps`，并仅在恢复后将 `{ offset, lastCheckpointStep }` 懒落盘至 `~/.lorelum/sessions/agy/<conversationId>/compact-cursor.json`（不启 Backend；普通未压缩会话不写盘；子 Agent 直接返回 `{}`；位点写盘失败时降级返回 `{}` 防止每轮重复注入）。直接 `/compact` 在下一轮首调立即可见，`/compact <后续指令>` 在下一步模型调用生效，能力表标为 `✓`。ZCode 与 Cursor 没有 compact 后的上下文入口，不注册额外 Hook、不用其他事件伪装恢复；记录阅读仍可工作。各宿主功能边界见[用户功能对比](https://lorelum.com/zh/docs/agent-setup#宿主功能对比)。
 
 ## 自动版本提醒
 
-原生 Codex、Claude Code、WorkBuddy、ZCode 的 `SessionStart` 若含有效 `session_id` 且 `source` 为 `startup` 或 `resume`，可在成功读取 Catalog 后调用本地 update sidecar。Cursor 的原生 `sessionStart` 沿用字符串 `session_id` 优先、否则 `conversation_id` 的身份规则。Antigravity（`agy`）的主会话 `SessionStart`（`rootConversationId` 缺失或等于 `conversationId`）在 `conversationId` 有效时同样在成功读取 Catalog 后轮询 sidecar；子会话 `SessionStart` 与 `PreToolUse` 不轮询。缺失身份、其他来源、compact 和所有工具/子 Agent Hook 保持原路径。sidecar 只读用户级状态并按需启动独立 worker，不能在 Hook 中等待发行网络。
+原生 Codex、WorkBuddy、ZCode 的 `SessionStart` 若含有效 `session_id` 且 `source` 为 `startup` 或 `resume`，可在成功读取 Catalog 后调用本地 update sidecar。Cursor 的原生 `sessionStart` 沿用字符串 `session_id` 优先、否则 `conversation_id` 的身份规则。Antigravity（`agy`）的主会话 `SessionStart`（`rootConversationId` 缺失或等于 `conversationId`）在 `conversationId` 有效时同样在成功读取 Catalog 后轮询 sidecar；子会话 `SessionStart` 与 `PreToolUse` 不轮询。缺失身份、其他来源、compact 和所有工具/子 Agent Hook 保持原路径。sidecar 只读用户级状态并按需启动独立 worker，不能在 Hook 中等待发行网络。
 
 已就绪的提醒作为 Catalog 之外的独立段落附到原宿主 context 字符串，不增加宿主未知 JSON 字段。Catalog 保留 20000 UTF-8 字节预算，提醒最多 400 字符，独立拼接。更新配置/状态失败只略过提醒，不丢成功 Catalog，不增加 stderr 更新警告；Catalog 自身失败仍按原降级。该 ABI 不提供送达确认，不能据此声称人类已阅读。
 

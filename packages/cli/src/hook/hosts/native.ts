@@ -164,21 +164,6 @@ function standardSessionStart(hostKey: Exclude<HostKey, "agy" | "omp">) {
 }
 
 const HOST_SPECS: Readonly<Record<NativeHostSpec["hostKey"], NativeHostSpec>> = {
-  claude: {
-    hostKey: "claude",
-    label: "Claude Code",
-    sessionStartEvent: "SessionStart",
-    preToolEvents: PRE_TOOL_BOTH,
-    noopEvents: POST_TOOL_BOTH,
-    subagentEvents: SUBAGENT_BOTH,
-    compactHints: true,
-    fallback: optionalEventFallback,
-    resolveSessionStart: standardSessionStart("claude"),
-    resolvePreToolSession: (input) => parseSessionRef("claude", input.session_id),
-    // Claude's tool selects syntax even when Bash runs on Windows.
-    resolveSyntax: (toolName) =>
-      toolName === "Bash" ? "posix" : toolName === "PowerShell" ? "powershell" : undefined,
-  },
   codex: {
     hostKey: "codex",
     label: "Codex",

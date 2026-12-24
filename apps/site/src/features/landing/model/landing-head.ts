@@ -54,7 +54,7 @@ const landingMeta: Record<string, LandingMeta> = {
   zh: {
     title: "Lorelum —— 一套工程知识层，让每个 Agent 在决策瞬间做对",
     description:
-      "在做出决定的那一刻按需检索对的工程 Practice。告别膨胀的静态规则、冲突难查的知识型 Skill 与割裂的评审工具，原生支持 7 大编码 Agent。",
+      "在做出决定的那一刻按需检索对的工程 Practice。告别膨胀的静态规则、冲突难查的知识型 Skill 与割裂的评审工具，原生支持 6 大编码 Agent。",
     ogLocale: "zh_CN",
   },
 };
@@ -153,7 +153,7 @@ export function landingHead(lang: string): {
             description: meta.description,
             url: canonical,
             inLanguage: resolvedLang,
-            license: "https://www.apache.org/licenses/LICENSE-2.0",
+            license: `${repoUrl}/blob/main/LICENSE`,
             isAccessibleForFree: true,
             downloadUrl: `${repoUrl}/releases`,
             sameAs: [repoUrl],

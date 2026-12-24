@@ -149,24 +149,6 @@
     inset 0 1px 0 rgba(191, 219, 254, 0.16);
 }
 
-.landing-hero .lh-rotator-slot--claude {
-  background: linear-gradient(180deg, #fff8f4 0%, #fdefe8 100%);
-  border-color: rgba(217, 119, 87, 0.26);
-  box-shadow:
-    0 1px 2px rgba(64, 26, 12, 0.04),
-    0 8px 22px -12px rgba(217, 119, 87, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.96);
-}
-
-.dark .landing-hero .lh-rotator-slot--claude {
-  background: linear-gradient(180deg, rgba(48, 28, 22, 0.9) 0%, rgba(30, 18, 14, 0.92) 100%);
-  border-color: rgba(234, 142, 110, 0.3);
-  box-shadow:
-    0 2px 6px rgba(0, 0, 0, 0.42),
-    0 10px 26px -12px rgba(217, 119, 87, 0.34),
-    inset 0 1px 0 rgba(254, 215, 170, 0.16);
-}
-
 /* Delicate diagonal glass glint sweep triggered on every Agent rotation */
 @keyframes lhRotatorGlint {
   0% {
@@ -246,17 +228,6 @@
 
 .dark .landing-hero .lh-rotator-agy {
   background-image: linear-gradient(100deg, #60a5fa 0%, #34d399 52%, #fb923c 100%);
-}
-
-.landing-hero .lh-rotator-claude {
-  background-image: linear-gradient(105deg, #c2512c 0%, #e07b53 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-
-.dark .landing-hero .lh-rotator-claude {
-  background-image: linear-gradient(105deg, #f09574 0%, #fbc4ab 100%);
 }
 
 .landing-hero .lh-rotator-cursor {

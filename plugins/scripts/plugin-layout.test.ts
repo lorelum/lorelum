@@ -44,15 +44,6 @@ interface WorkbuddyMarketplace {
   }[];
 }
 
-interface ClaudeMarketplace {
-  readonly name: string;
-  readonly plugins: readonly {
-    readonly name: string;
-    readonly source: string;
-    readonly version?: string;
-  }[];
-}
-
 interface OmpMarketplace {
   readonly name: string;
   readonly owner: { readonly name: string };
@@ -131,12 +122,10 @@ test("host adapters use a stable product ID and host-specific source roots", asy
     zcodeManifest,
     cursorManifest,
     workbuddyManifest,
-    claudeManifest,
     codexMarketplace,
     zcodeMarketplace,
     cursorMarketplace,
     workbuddyMarketplace,
-    claudeMarketplace,
   ] = await Promise.all([
     readFile(join(root, "plugins/codex/lorelum/.codex-plugin/plugin.json"), "utf8").then(
       (content) => JSON.parse(content) as NativeManifest,
@@ -148,9 +137,6 @@ test("host adapters use a stable product ID and host-specific source roots", asy
       (content) => JSON.parse(content) as NativeManifest,
     ),
     readFile(join(root, "plugins/workbuddy/lorelum/.codebuddy-plugin/plugin.json"), "utf8").then(
-      (content) => JSON.parse(content) as NativeManifest,
-    ),
-    readFile(join(root, "plugins/claude/lorelum/.claude-plugin/plugin.json"), "utf8").then(
       (content) => JSON.parse(content) as NativeManifest,
     ),
     readFile(join(root, ".agents/plugins/marketplace.json"), "utf8").then(
@@ -165,16 +151,12 @@ test("host adapters use a stable product ID and host-specific source roots", asy
     readFile(join(root, ".codebuddy-plugin/marketplace.json"), "utf8").then(
       (content) => JSON.parse(content) as WorkbuddyMarketplace,
     ),
-    readFile(join(root, ".claude-plugin/marketplace.json"), "utf8").then(
-      (content) => JSON.parse(content) as ClaudeMarketplace,
-    ),
   ]);
 
   expect(codexMarketplace.name).toBe("lorelum-plugins");
   expect(workbuddyMarketplace.name).toBe("lorelum-plugins");
   expect(zcodeMarketplace.name).toBe("lorelum-plugins");
   expect(cursorMarketplace.name).toBe("lorelum-plugins");
-  expect(claudeMarketplace.name).toBe("lorelum-plugins");
   assertHostPluginIdentity({
     hostKey: "codex",
     manifestName: codexManifest.name,
@@ -195,15 +177,9 @@ test("host adapters use a stable product ID and host-specific source roots", asy
     manifestName: cursorManifest.name,
     source: cursorMarketplace.plugins[0]?.source ?? "",
   });
-  assertHostPluginIdentity({
-    hostKey: "claude",
-    manifestName: claudeManifest.name,
-    source: claudeMarketplace.plugins[0]?.source ?? "",
-  });
   assertMarketplaceVersion(zcodeMarketplace.plugins[0]?.version, zcodeManifest.version);
   assertMarketplaceVersion(cursorMarketplace.plugins[0]?.version, cursorManifest.version);
   assertMarketplaceVersion(workbuddyMarketplace.plugins[0]?.version, workbuddyManifest.version);
-  assertMarketplaceVersion(claudeMarketplace.plugins[0]?.version, claudeManifest.version);
 });
 
 test("each host registration declares only its own host artifact", async () => {
@@ -213,7 +189,6 @@ test("each host registration declares only its own host artifact", async () => {
     zcodeMarketplace,
     cursorMarketplace,
     workbuddyMarketplace,
-    claudeMarketplace,
     ompMarketplace,
   ] = await Promise.all([
     readFile(join(root, ".agents/plugins/marketplace.json"), "utf8").then(
@@ -228,9 +203,6 @@ test("each host registration declares only its own host artifact", async () => {
     readFile(join(root, ".codebuddy-plugin/marketplace.json"), "utf8").then(
       (content) => JSON.parse(content) as WorkbuddyMarketplace,
     ),
-    readFile(join(root, ".claude-plugin/marketplace.json"), "utf8").then(
-      (content) => JSON.parse(content) as ClaudeMarketplace,
-    ),
     readFile(join(root, ".omp-plugin/marketplace.json"), "utf8").then(
       (content) => JSON.parse(content) as OmpMarketplace,
     ),
@@ -241,7 +213,6 @@ test("each host registration declares only its own host artifact", async () => {
     ...zcodeMarketplace.plugins.map((plugin) => plugin.source),
     ...cursorMarketplace.plugins.map((plugin) => plugin.source),
     ...workbuddyMarketplace.plugins.map((plugin) => plugin.source),
-    ...claudeMarketplace.plugins.map((plugin) => plugin.source),
     ...ompMarketplace.plugins.map((plugin) => plugin.source),
   ];
 
@@ -257,13 +228,10 @@ test("each host registration declares only its own host artifact", async () => {
   expect(workbuddyMarketplace.plugins.map((plugin) => plugin.source)).toEqual([
     "./plugins/workbuddy/lorelum",
   ]);
-  expect(claudeMarketplace.plugins.map((plugin) => plugin.source)).toEqual([
-    "./plugins/claude/lorelum",
-  ]);
   expect(ompMarketplace.plugins.map((plugin) => plugin.source)).toEqual(["./plugins/omp/lorelum"]);
   for (const source of declaredSources) {
     expect(source).toMatch(
-      new RegExp(`^\\./plugins/(codex|zcode|cursor|workbuddy|claude|omp)/${productId}$`),
+      new RegExp(`^\\./plugins/(codex|zcode|cursor|workbuddy|omp)/${productId}$`),
     );
   }
 });

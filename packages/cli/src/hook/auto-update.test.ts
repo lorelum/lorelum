@@ -54,7 +54,7 @@ async function invoke(
 }
 
 describe("asynchronous update polling in native SessionStart hooks", () => {
-  for (const host of ["codex", "claude", "workbuddy", "zcode"] as const) {
+  for (const host of ["codex", "workbuddy", "zcode"] as const) {
     for (const source of ["startup", "resume"] as const) {
       test(`${host} polls after a successful Catalog for ${source}`, async () => {
         const poll = mock(async (_deliver: boolean) => "A Lorelum update is available.");
@@ -150,7 +150,7 @@ describe("asynchronous update polling in native SessionStart hooks", () => {
       throw new Error("auto-check unavailable");
     });
     const result = await invoke(
-      "claude",
+      "workbuddy",
       { hook_event_name: "SessionStart", source: "resume", session_id: "parent" },
       { autoUpdate: { poll } },
     );
@@ -163,7 +163,7 @@ describe("asynchronous update polling in native SessionStart hooks", () => {
   test("tool and subagent events never poll for updates", async () => {
     const poll = mock(async () => "must not appear");
     const practiceHints = { readRecentHints: async () => [] };
-    for (const host of ["codex", "claude", "cursor", "workbuddy", "zcode"] as const) {
+    for (const host of ["codex", "cursor", "workbuddy", "zcode"] as const) {
       for (const event of ["PreToolUse", "PostToolUse", "SubagentStart"] as const) {
         const payload = {
           hook_event_name: event,

@@ -12,8 +12,8 @@ describe("landing-content bilingual parity and react-i18next contracts", () => {
     expect(zhI18n).not.toBe(enI18n);
     expect(zhI18n.t("hero.headlineLine1")).toBe("一套工程知识层，");
     expect(enI18n.t("hero.headlineLine1")).toBe("One Knowledge Layer.");
-    expect(zhI18n.t("agentSection.hosts", { returnObjects: true })).toHaveLength(7);
-    expect(enI18n.t("agentSection.hosts", { returnObjects: true })).toHaveLength(7);
+    expect(zhI18n.t("agentSection.hosts", { returnObjects: true })).toHaveLength(6);
+    expect(enI18n.t("agentSection.hosts", { returnObjects: true })).toHaveLength(6);
   });
 
   test("keeps hero scenarios, cinema chapters, capabilities, hosts, and packs in lockstep", () => {
@@ -30,12 +30,11 @@ describe("landing-content bilingual parity and react-i18next contracts", () => {
     expect(en.packs.items.map((p) => p.id)).toEqual(zh.packs.items.map((p) => p.id));
   });
 
-  test("uses official full product names in canonical support priority order for all 7 native coding agents", () => {
+  test("uses official full product names in canonical support priority order for all 6 native coding agents", () => {
     const expectedNames = [
       "Codex",
       "Oh-My-Pi",
       "Antigravity",
-      "Claude Code",
       "Cursor",
       "WorkBuddy",
       "ZCode",
