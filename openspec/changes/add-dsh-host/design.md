@@ -51,13 +51,13 @@ dsh 插件需要的正是 omp bridge 已有的 `catalog`（main/sub、`sessionId
 Catalog 来自 Pack 元数据，不应提升到 system 角色（omp 也刻意使用 user 消息），因此选 `context`（user 角色持久快照）而不是 `section`。`text` 回调是同步的，所以 CLI 调用放在宿主会等待的 `system-prompt/assemble` waterfall 中，做法与官方 `dsh-working-directory-context` 在同一 waterfall 里 `await ensure()` 相同，也与 omp 在 `context` 回调中懒加载对应。`agent/created` 只有 startup/resume 两种实际来源（agent-loop 不为 compaction 发出它），而第一次 assembly 天然覆盖这两种情况，因此不监听它。
 
 - 每个会话第一次 assembly：主会话请求 main Catalog（带 `sessionId`、`checkUpdates: true`）；`updateNotice` 拼在同一快照前，后续刷新时去掉。
-- 主会话 `compaction/end`（无 error）后的下一次 assembly：并行请求 Catalog 与本会话 `read-hints`；刷新失败时保留已有 Catalog。子 Agent 的快照由 dsh 原样恢复，不刷新。
+- 主会话 `compaction/end`（无 error）后的下一次 assembly 或同一步 `agent/request`（覆盖 `agent/pre-step` 自动压缩与 `agent/request-error` 溢出重试压缩，在宿主同步 `systemPrompt.refreshContext()` 之前完成刷新）：并行请求 Catalog 与本会话 `read-hints`；刷新失败时保留已有 Catalog。子 Agent 的快照由 dsh 原样恢复，不刷新。
 - 子 Agent（`header.origin === 'subagent'`）：用 `ctx.get('subagents')?.rootOf(agent)` 取子 Agent 树的根作为源头主会话（与官方 `dsh-agent-team` 判断树根的方式相同），请求其 `read-hints` 与 sub Catalog；取不到根时只请求 sub Catalog。
-- 状态按会话 ID 缓存，`agent/disposed` 时删除；compaction 与 disposal 通过 generation 检查丢弃晚到结果。CLI 调用期限 10 秒（与 omp 一致），所有异常在插件内收敛为“无上下文 + 一次诊断”。
+- 状态按会话 ID 缓存，`agent/disposed` 时删除；compaction 与 disposal 通过 generation 检查丢弃晚到结果，并发加载状态（promise/controller/waiters）挂在单次 in-flight 对象上以避免跨代取消串扰与取消后立即重试命中旧中止请求。CLI 调用期限 10 秒（与 omp 一致），所有异常在插件内收敛为“无上下文 + 一次诊断”（Catalog 与 read-hints 各自独立诊断）。
 
 ### 5. 子进程启动
 
-插件进程的 `process.execPath` 是 Electron 可执行文件，不能当作 Node 使用，也不需要。子进程沿用 omp 插件已验证的执行器：Windows 上经 `cmd.exe /d /s /c "lore.cmd hook dsh"`，其他平台直接执行 `lore hook dsh`，请求 JSON 只经 stdin，argv 固定，超时或取消时 Windows 用 `taskkill /T` 结束整棵进程树，stdout/stderr 有字节上限。PATH 继承宿主环境；安装 CLI 后未重启桌面版导致找不到命令，属于产品文档中的恢复路径。
+插件进程的 `process.execPath` 是 Electron 可执行文件，不能当作 Node 使用，也不需要。所有平台均仅从 `PATH` 中的绝对路径目录解析可执行文件（拒绝空段与相对目录，避免不受信任工作区里的同名文件在宿主进程中劫持执行）：Windows 优先直接执行解析出的 `lore.exe`，仅在只有 `lore.cmd` 时经 `cmd.exe /d /s /c` 加引号执行；POSIX（macOS / Linux）直接执行解析出的绝对路径 `lore`（校验普通文件且具 `X_OK` 权限，支持符号链接）。请求 JSON 只经 stdin，argv 固定，超时或取消时 Windows 用 `taskkill /T` 结束整棵进程树，stdout 有字节上限、stderr 保留头部有界字节并在脱敏后取首行。PATH 继承宿主环境（macOS 桌面版启动时通过登录交互 shell `-ilc` 读取用户 PATH）；安装 CLI 后未重启桌面版导致找不到命令，属于产品文档中的恢复路径。
 
 ### 6. Skill 随包生成并经 provider 注册
 

@@ -1,7 +1,7 @@
 // @ts-check
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
-import { win32 } from "node:path";
+import { accessSync, constants, statSync } from "node:fs";
+import { posix, win32 } from "node:path";
 
 export const BRIDGE_TIMEOUT_MS = 10_000;
 const MAX_STDOUT_BYTES = 65_536;
@@ -24,6 +24,38 @@ function defaultIsFile(path) {
   } catch {
     return false;
   }
+}
+
+/** @param {string} path */
+function defaultIsExecutableFile(path) {
+  try {
+    if (!statSync(path).isFile()) return false;
+    accessSync(path, constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolve `lore` strictly from absolute PATH directories on POSIX platforms.
+ * Rejects empty segments (which POSIX `execvp` treats as cwd) and relative entries so an
+ * untrusted workspace cannot supply `./lore` to the unsandboxed host plugin process.
+ *
+ * @param {string | undefined} pathEnv
+ * @param {IsFile} [isExecutable]
+ * @returns {string | undefined}
+ */
+export function resolvePosixLoreBinary(pathEnv, isExecutable = defaultIsExecutableFile) {
+  if (!pathEnv) return undefined;
+  for (const rawEntry of pathEnv.split(":")) {
+    // Reject empty entries and relative entries (e.g. `.`) so cwd can never shadow PATH.
+    if (!rawEntry || !posix.isAbsolute(rawEntry)) continue;
+    // Concatenate without `posix.join` so `..` components keep kernel symlink semantics (e.g. `/tmp/..`).
+    const candidate = rawEntry.endsWith("/") ? `${rawEntry}lore` : `${rawEntry}/lore`;
+    if (isExecutable(candidate)) return candidate;
+  }
+  return undefined;
 }
 
 /**
@@ -56,14 +88,16 @@ export function resolveWindowsLoreBinary(pathEnv, isFile = defaultIsFile) {
 
 /**
  * Resolve the CLI invocation for this platform.
- * On Windows, returns `undefined` when no trusted `lore.exe`/`lore.cmd` exists on PATH.
+ * Returns `undefined` when no trusted `lore` binary exists on absolute PATH directories.
  * @param {NodeJS.Platform} platform
  * @param {{ systemRoot?: string; pathEnv?: string | undefined; isFile?: IsFile }} [options]
  */
 export function bridgeCommand(platform, options = {}) {
   if (platform !== "win32") {
+    const resolved = resolvePosixLoreBinary(options.pathEnv, options.isFile);
+    if (!resolved) return undefined;
     return {
-      command: "lore",
+      command: resolved,
       args: ["hook", "dsh"],
       windowsVerbatimArguments: false,
       usesCmd: false,
@@ -138,7 +172,9 @@ export function createBridgeExecutor(options = {}) {
       }
       let stdout = "";
       let stdoutBytes = 0;
-      let stderr = "";
+      /** @type {Buffer[]} */
+      const stderrChunks = [];
+      let stderrBytes = 0;
       let settled = false;
       const terminate = () => {
         if (platform === "win32" && command.usesCmd && child.pid !== undefined) {
@@ -182,7 +218,6 @@ export function createBridgeExecutor(options = {}) {
         signal.removeEventListener("abort", cancel);
       };
       child.stdout.setEncoding("utf8");
-      child.stderr.setEncoding("utf8");
       child.stdout.on("data", (/** @type {string} */ chunk) => {
         if (settled) return;
         stdoutBytes += Buffer.byteLength(chunk, "utf8");
@@ -192,8 +227,15 @@ export function createBridgeExecutor(options = {}) {
         }
         stdout += chunk;
       });
-      child.stderr.on("data", (/** @type {string} */ chunk) => {
-        if (!settled) stderr = (stderr + chunk).slice(-MAX_STDERR_BYTES);
+      child.stderr.on("data", (/** @type {Buffer | string} */ chunk) => {
+        // Keep the head of stderr within the UTF-8 byte budget so firstStderrLine sees the
+        // original diagnostic prefix and credential keys are never truncated away before redaction.
+        if (settled || stderrBytes >= MAX_STDERR_BYTES) return;
+        const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk, "utf8");
+        const remaining = MAX_STDERR_BYTES - stderrBytes;
+        const slice = buf.length <= remaining ? buf : buf.subarray(0, remaining);
+        stderrChunks.push(slice);
+        stderrBytes += slice.length;
       });
       child.on("error", fail);
       child.stdin.on("error", fail);
@@ -203,9 +245,10 @@ export function createBridgeExecutor(options = {}) {
         if (settled) return;
         settled = true;
         cleanup();
+        const stderr = Buffer.concat(stderrChunks).toString("utf8").trim();
         resolve({
           stdout,
-          ...(stderr.trim().length > 0 ? { stderr: stderr.trim() } : {}),
+          ...(stderr.length > 0 ? { stderr } : {}),
           code,
           ...(closeSignal ? { signal: closeSignal } : {}),
         });
@@ -251,11 +294,12 @@ export function parseBridgeResponse(result) {
  */
 export function redactDiagnosticText(text) {
   return text
-    .replace(/\bBearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/\bauthorization\s*:\s*[^\r\n]+/gi, "Authorization: [redacted]")
+    .replace(/\b(Bearer|Basic)\s+\S+/gi, "$1 [redacted]")
     .replace(/(https?:\/\/)[^/\s@]+@/gi, "$1[redacted]@")
     .replace(
-      /\b([a-z0-9_.-]*(?:api[_-]?key|token|secret|password|authorization))\s*([:=])\s*\S+/gi,
-      "$1$2[redacted]",
+      /("?[a-z0-9_.-]*(?:api[_-]?key|token|secret|password|authorization)"?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*(?:"|$)|'(?:\\.|[^'\\])*(?:'|$)|\S+)/gi,
+      "$1[redacted]",
     );
 }
 

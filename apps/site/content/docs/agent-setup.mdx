@@ -41,7 +41,7 @@ Every official Plugin uses the same Lorelum Skill alongside your installed `lore
 
 - **Cursor Catalog (`△`):** Cursor runs `sessionStart` asynchronously, so the first turn may not see the Catalog yet; when absent and guidance discovery is needed, the Skill lists installed Packs once (skipped for known exact-ID reads).
 - **Subagent Pack Catalog (`△`):** In Oh-My-Pi, Antigravity, and DeepSeek Harness, subagents receive originating-Main read hints by default and no Pack Catalog. Set `agent.subagentPackCatalog: true` in [Configuration](./configuration#subagent-pack-catalog) to also inject Pack routing metadata.
-- **DeepSeek Harness:** session recording covers every `lore` command in a dsh shell (dsh supplies the session ID; nothing is prepended), but on Windows the default `workspace-write` preset blocks `lore` in the shell until you widen the session's permission. Compact refresh (`△`) works in long-running desktop and `dsh web` sessions; a standalone `/compact` headless task does not recover read hints. See the [DeepSeek Harness guide](./dsh).
+- **DeepSeek Harness:** Session recording covers every `lore` command in the shell tool automatically (DeepSeek Harness supplies the session ID, so nothing is prepended). Compact refresh (`△`) works in long-running desktop and `dsh web` sessions; a standalone `/compact` headless task does not carry read hints into a later process. See the [DeepSeek Harness guide](./dsh) for install and sandbox permission details.
 - **Oh-My-Pi todo reminders:** In Oh-My-Pi, mark deferred lookups on a todo step as `[query: specific question]` or `[get: exact.practice.id]`, run them as a standalone Bash command with `--todo P1`, or cancel with `lore reminder dismiss P2`.
 
 ## Session read hints

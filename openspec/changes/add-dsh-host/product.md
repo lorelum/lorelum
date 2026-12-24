@@ -28,9 +28,15 @@ github:lorelum/lorelum#main&path:/plugins/dsh/lorelum
 
 桌面版会显示插件名称、版本与兼容范围，确认安装后按提示重新加载或重启。之后新建会话即可生效。
 
-桌面版也自带 CLI（`<安装目录>\resources\runtime\cli\bin\dsh.cmd`，默认不在 PATH）。在完全退出桌面版后，可以用它完成同样的安装：
+桌面版也自带 CLI（默认不在 PATH）：macOS 位于 `/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`，Windows 位于 `<安装目录>\resources\runtime\cli\bin\dsh.cmd`。在完全退出桌面版后，可以用它完成同样的安装：
+
+```sh
+# macOS
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" plugin --profile desktop add "github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"
+```
 
 ```powershell
+# Windows（PowerShell）
 & "<安装目录>\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add '"github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"'
 ```
 
@@ -93,6 +99,7 @@ dsh 在每次 shell 工具调用中提供当前会话 ID（`DSH_SESSION_ID`）�
 | 有效 Store 没有 Pack | Catalog 明确说明没有已安装 Pack | 用户按 Pack 安装指南添加需要的 Pack |
 | Backend 未运行 | `lore get` 正常返回内容，只是这次读取可能不被记录；子 Agent/压缩后可能没有候选 | 下一次语义查询会按需启动 Backend；不影响任务 |
 | Windows 默认 `workspace-write` 沙箱中，shell 工具无法启动 `lore.cmd`（实测报 `Access to the path '\\.\pipe\LOCAL\dotnet_…' is denied`） | Catalog 与 Skill 正常；Agent 在 shell 里的 `lore query`/`lore get` 报拒绝访问 | 用 dsh 自己的 `/permission` 或新建会话时的权限预设放宽当前会话；Lorelum 不修改 dsh 权限 |
+| macOS 默认 `workspace-write` Seatbelt 沙箱中，阻止向工作区与临时目录以外写文件 | `lore pack list`、`lore get` 与外部已运行 Backend 时的 `lore query` 可正常退出（带非致命日志写入 `EPERM` 警告）；沙箱内自动拉起 Backend 或写 `~/.lorelum` 状态受阻 | 先在沙箱外运行 `lore backend start`，或用 dsh 权限控制放宽当前会话 |
 | 插件与当前 dsh 版本不兼容 | dsh 安装前提示版本不匹配，或启动时停用该插件 | 升级到受支持的 dsh 版本，或安装与之兼容的插件版本 |
 | 同时存在 `~/.agents/skills/lorelum` 便携 Skill | dsh 优先使用用户目录中的便携版；两者由同一来源生成，指导一致 | 不需要处理；想只用插件版时删除便携副本 |
 

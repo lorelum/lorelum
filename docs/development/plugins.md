@@ -112,7 +112,7 @@ Re-running `agy plugin install ./plugins/agy/lorelum` replaces the existing inst
 
 ## DeepSeek Harness (`dsh`) checkout install
 
-dsh installs a plugin into one profile from an absolute path. Use a dedicated development profile instead of `desktop`, which only the desktop app manages. The bundled CLI (`<install directory>/resources/runtime/cli/bin/dsh.cmd` on Windows) carries its own pnpm, so no global pnpm is needed:
+dsh installs a plugin into one profile from an absolute path. Use a dedicated development profile instead of `desktop`, which only the desktop app manages. The bundled CLI (`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` on macOS, `<install directory>/resources/runtime/cli/bin/dsh.cmd` on Windows) carries its own pnpm, so no global pnpm is needed:
 
 ```sh
 bun run build:cli
@@ -124,9 +124,9 @@ PATH="$PWD/dist/release/<target>:$PATH" dsh --profile lorelum-dev --json --permi
 The shipped `headless` template disables dsh's credential store. To reuse a model key saved in the desktop app, add `- id: credentials` / `disabled: false` and the desktop profile's model rows to the development profile's `cordis.patch.yml`; otherwise export the key the default route expects. Start the source-matched Backend with `backend start --current-build` in the same shell session that runs dsh. Verify that:
 
 1. A new main session's context contains the Installed Pack Catalog and the `lorelum` Skill.
-2. A shell `echo "$env:DSH_SHELL|$env:DSH_SESSION_ID"` prints `1|session-<uuid>`, and a successful `lore get` records a candidate under `~/.lorelum/sessions/dsh/session-<uuid>/`.
+2. A shell check (`echo "$DSH_SHELL|$DSH_SESSION_ID"` in bash on macOS/Linux, or `echo "$env:DSH_SHELL|$env:DSH_SESSION_ID"` in PowerShell on Windows) prints `1|session-<uuid>`, and a successful `lore get` records a candidate under `~/.lorelum/sessions/dsh/session-<uuid>/`.
 3. A `subagent` child receives the main session's candidates and no Catalog by default.
-4. Under the default `workspace-write` preset on Windows, the shell cannot start `lore.cmd`; the Catalog and Skill still load.
+4. Under the default `workspace-write` preset, Windows PowerShell cannot start `lore.cmd` (Catalog and Skill still load), while macOS Seatbelt allows `lore pack list`/`lore get` and `lore query` against an externally started Backend (with a non-fatal diagnostic log write warning).
 5. `dsh plugin --profile lorelum-dev remove lorelum` removes the plugin and leaves CLI and Backend data intact.
 
 ## Codex checkout install

@@ -76,7 +76,7 @@ printf '%s\n' '{"event":"catalog","agentKind":"main"}' | lore hook dsh
 
 dsh 禁止插件改写工具参数，所以该 bridge 不接受 `shell`（也不接受 omp 的 reminder 请求），未支持事件按降级处理。会话关联改由 CLI 自身完成：未设置有效的 `LORELUM_HOST_KEY`/`LORELUM_HOST_SESSION_ID` 时，若环境含 dsh shell 工具注入的 `DSH_SHELL=1` 与有效 `DSH_SESSION_ID`，`sessionRefFromEnvironment` 推导 `{ hostKey: "dsh", sessionId }`。因此 dsh 中所有 shell `lore` 命令都带会话身份，`agent.shellSessionInjection` 对 dsh 无作用。
 
-插件在每个会话第一次 `system-prompt/assemble` 时读取一次（主会话带 `checkUpdates`），主会话 `compaction/end` 成功后的下一次 assembly 同时读取本会话 read-hints；子 Agent 用 `ctx.subagents.rootOf()` 的根会话读取 read-hints。结果经 `ctx.systemPrompt.context` 作为宿主管理的会话快照提供。安装与用户操作见[dsh 用户指南](https://lorelum.com/zh/docs/dsh)，源码验收见[Plugin 开发指南](../development/plugins.md#deepseek-harness-dsh-checkout-install)。
+插件在每个会话第一次 `system-prompt/assemble` 时读取一次（主会话带 `checkUpdates`），主会话 `compaction/end` 成功后的下一次 assembly 或同一步 `agent/request`（覆盖 `agent/pre-step` 自动压缩与 `agent/request-error` 溢出重试压缩，在宿主同步 `refreshContext()` 前执行）同时读取本会话 read-hints；子 Agent 用 `ctx.subagents.rootOf()` 的根会话读取 read-hints。结果经 `ctx.systemPrompt.context` 作为宿主管理的会话快照提供。安装与用户操作见[dsh 用户指南](https://lorelum.com/zh/docs/dsh)，源码验收见[Plugin 开发指南](../development/plugins.md#deepseek-harness-dsh-checkout-install)。
 
 ## 共用的会话关联
 

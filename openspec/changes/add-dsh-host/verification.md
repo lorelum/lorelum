@@ -37,7 +37,17 @@
 - `bun test plugins/dsh packages/cli/src/hook packages/cli/src/runtime plugins/scripts scripts/release/versions.test.ts scripts/skill-guidance`：562 pass，6 fail。6 个失败在未改动的 `main`（`git stash -u` 后）同样失败：omp “Windows default Bash commands …” 依赖 POSIX shell；release 的两条 lockfile 用例与 skill-guidance 的两条读写用例在本 Windows checkout 失败；“generated-guidance drift” 仅因 `core.autocrlf=true` 的 CRLF 工作副本，`bun run skills:generate` 后 `skills:check` 通过。
 - `bun run typecheck` 通过；`oxlint` 0 warning；改动文件 `oxfmt --check` 通过；`openspec validate add-dsh-host --strict` 通过；`bun run release:version check` 通过。
 
+## macOS 验证记录（2026-12-24）
+
+环境：macOS 15.7.1（arm64），已安装 DeepSeek Harness 桌面版 `0.3.0-rc.5`（`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh`，内置 pnpm 11.28.5），Bun 1.4.2，`bun run build:cli` 生成的 `dist/release/darwin-arm64/lore`。
+
+1. 独立临时 `DSH_HOME` 下 `dsh --profile lorelum-dev --from-default-profile headless --dump-default-config`、`dsh plugin --profile lorelum-dev add "$PWD/plugins/dsh/lorelum"` 与 `remove lorelum`：零构建审批 213ms 安装成功，`engines.dsh: ">=0.3.0-rc.4 <0.4.0"` 在 `0.3.0-rc.5` 下被接受，`--dump-config` 含 `# == lorelum` / `- id: lorelum` / `name: lorelum`，卸载后干净移除。
+2. 编译产物进程集成场景 `verifyDshHookScenario`（隔离临时 `HOME`）通过。
+3. POSIX 可信 `PATH` 防劫持回归：在临时工作区放置可执行诱饵 `./lore` 并传 `PATH=":.:$PWD/dist/release/darwin-arm64"`，调用 `createBridgeExecutor()` 执行 `catalog`：`hijacked=false`，返回真实 Installed Pack Catalog。
+4. macOS `workspace-write` Seatbelt 沙箱实测：使用与上游 `dsh-sandbox-local` `seatbeltProfileArgs` 相同的 `sandbox-exec` 策略运行 `lore pack list`、`lore get` 与（外部 Backend 运行时的）`lore query`，均以退出码 0 完成（stderr 输出一条非致命的日志写入 `EPERM` 提示）。
+5. 仓库内检查（macOS）：`bun test plugins/dsh plugins/scripts packages/cli/src/hook packages/cli/src/runtime packages/backend/src/modules/sessions packages/config/src/sessions scripts/release/versions.test.ts scripts/skill-guidance` 全绿；`bun run lint` 0 error（`plugins/dsh` 0 warning）；`bun run fmt:check`、`bun run typecheck`、`bun run release:version check`、`openspec validate add-dsh-host --strict` 均通过。
+
 ## 未验证
 
 - 桌面版 `desktop` profile 中的真实安装（Plugins 页面 UI 操作）与 UI 会话：桌面继承的全局 CLI 尚不支持 `lore hook dsh`。
-- macOS / Linux 平台。
+- macOS / Linux 完整模型会话（含主/子 Agent 与进程内自动压缩端到端 LLM 轮次，当前以 macOS 宿主源码核对、独立插件安装/卸载与真实时序单元测试覆盖）。

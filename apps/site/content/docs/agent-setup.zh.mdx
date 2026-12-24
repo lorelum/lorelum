@@ -41,7 +41,7 @@ icon: Bot
 
 - **Cursor Catalog（`△`）**：Cursor 的启动 Hook 异步执行，首轮可能尚不可见；看不到 Catalog 且需要发现 Pack 时，Skill 会自动列一次本地 Pack（已知精确 ID 直读时会跳过）。
 - **子 Agent Pack Catalog（`△`）**：在 Oh-My-Pi、Antigravity 和 DeepSeek Harness 中，子 Agent 默认只收主会话的已读候选、不收 Pack Catalog。如需同时注入目录元数据，在[配置](./configuration#子-agent-pack-目录)中设 `agent.subagentPackCatalog: true`。
-- **DeepSeek Harness**：会话记录覆盖 dsh shell 中的所有 `lore` 命令（会话 ID 由 dsh 提供，命令前不加任何内容）；但在 Windows 上，默认的 `workspace-write` 预设会阻止 shell 启动 `lore`，需要先放宽会话权限。compact 后刷新（`△`）在长期运行的桌面版和 `dsh web` 会话中有效，单独作为 headless 任务执行的 `/compact` 不会恢复已读提示。详见 [DeepSeek Harness 指南](./dsh)。
+- **DeepSeek Harness**：shell 工具中的每条 `lore` 命令都会自动关联当前会话（由 DeepSeek Harness 提供会话 ID，命令前不额外插入变量）。compact 后刷新（`△`）在长期运行的桌面版与 `dsh web` 会话中生效，把 `/compact` 作为独立 headless 任务执行不会把已读候选带入后续进程。安装与沙箱权限详见 [DeepSeek Harness 指南](./dsh)。
 - **Oh-My-Pi todo 提醒**：在 Oh-My-Pi 中可在 todo 步骤写 `[query: 具体问题]` 或 `[get: 精确.practice.id]`，用独立的 Bash 命令 `lore query "..." --todo P1` / `lore get <id> --todo P2` 执行，不再适用时运行 `lore reminder dismiss P2`。
 
 ## 会话中的已读候选

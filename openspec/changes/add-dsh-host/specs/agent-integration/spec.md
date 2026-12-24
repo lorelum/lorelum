@@ -2,7 +2,7 @@
 
 ### Requirement: Dsh extension bridge
 
-Lorelum SHALL 提供 `lore hook dsh` 供原生 dsh 插件调用。它 MUST 接受与 omp extension bridge 相同的 stdin 请求形状：`{"event":"catalog","agentKind":"main"|"sub","sessionId":"<dsh session ID>","checkUpdates":true}`（`agentKind` 省略按 main，`sessionId` 与 `checkUpdates` 可选）和 `{"event":"read-hints","sessionId":"<dsh session ID>"}`，并 MUST 以 hostKey `dsh` 读取候选与更新资格。Catalog 与候选 MUST 复用共享 renderer 与独立 UTF-8 字节预算；sub Catalog MUST 由 CLI 读取 `agent.subagentPackCatalog`（默认 false），false 时在读取 Store 前正常返回 `{}`。`updateNotice` MUST 只在 main、有效 `sessionId` 与 `checkUpdates: true` 同时满足时返回。
+Lorelum SHALL 提供 `lore hook dsh` 供原生 dsh 插件调用。它 MUST 接受与 omp extension bridge 相同的 stdin 请求形状：`{"event":"catalog","agentKind":"main"|"sub","sessionId":"<dsh session ID>","checkUpdates":true}`（`agentKind` 省略按 main 读取 Catalog，`sessionId` 与 `checkUpdates` 可选）和 `{"event":"read-hints","sessionId":"<dsh session ID>"}`，并 MUST 以 hostKey `dsh` 读取候选与更新资格。Catalog 与候选 MUST 复用共享 renderer 与独立 UTF-8 字节预算；sub Catalog MUST 由 CLI 读取 `agent.subagentPackCatalog`（默认 false），false 时在读取 Store 前正常返回 `{}`。`updateNotice` MUST 只在显式 `agentKind: "main"`、有效 `sessionId` 与 `checkUpdates: true` 同时满足时返回（与 omp bridge 一致）。
 
 该 bridge MUST NOT 接受 `shell` 事件或返回命令改写。畸形输入、未支持事件、Store 或候选读取失败 MUST 输出单行 `{}`（或仅省略失败部分），诊断以 `lore hook dsh degraded: ` 前缀写入 stderr，并以退出码 0 返回；非法 argv SHALL 保持普通 CLI 用法错误。bridge MUST NOT 自动 query/get、启动 Backend 或准备模型/index。
 
@@ -23,7 +23,7 @@ Lorelum SHALL 提供 `lore hook dsh` 供原生 dsh 插件调用。它 MUST 接�
 
 ### Requirement: Dsh session-scoped context lifecycle
 
-dsh 插件 SHALL 在每个会话第一次 prompt assembly（dsh 的 `system-prompt/assemble` waterfall，宿主会等待它完成）时为该会话调用 `lore hook dsh`，按会话缓存结果，并通过 `ctx.systemPrompt.context` 的同步回调只读取缓存提供 Lorelum 上下文；主会话的 compaction 成功提交（`compaction/end` 无 error）后，下一次 assembly SHALL 刷新一次。上下文 MUST 作为宿主管理的会话快照提供：内容不变时 MUST NOT 每个 step 重复记录，compact 移除后 MUST 由宿主重新记录，MUST NOT 写成用户消息或产生模型 turn。插件 MUST 为每次 CLI 调用设置有限期限，失败、超时或 CLI 缺失 MUST 省略 Lorelum 上下文、记录一条可操作诊断并让会话正常继续，MUST NOT 逐 step 重试或沿用其他会话的结果；compaction 后刷新失败时 SHALL 保留该会话已有的 Catalog。
+dsh 插件 SHALL 在每个会话第一次 prompt assembly（dsh 的 `system-prompt/assemble` waterfall，宿主会等待它完成）时为该会话调用 `lore hook dsh`，按会话缓存结果，并通过 `ctx.systemPrompt.context` 的同步回调只读取缓存提供 Lorelum 上下文；主会话的 compaction 成功提交（`compaction/end` 无 error）后，下一次 assembly 或紧随其后的 `agent/request`（覆盖在 `system-prompt/assemble` 之后发生的自动压缩与溢出重试压缩，在宿主同步 `refreshContext()` 之前）SHALL 刷新一次。上下文 MUST 作为宿主管理的会话快照提供：内容不变时 MUST NOT 每个 step 重复记录，compact 移除后 MUST 由宿主重新记录，MUST NOT 写成用户消息或产生模型 turn。插件 MUST 为每次 CLI 调用设置有限期限，失败、超时或 CLI 缺失 MUST 省略 Lorelum 上下文、记录一条可操作诊断并让会话正常继续，MUST NOT 逐 step 重试或沿用其他会话的结果；compaction 后刷新失败时 SHALL 保留该会话已有的 Catalog。
 
 主会话（会话 header 的 `origin` 不是 `subagent`）SHALL 始终请求 main Catalog；会话第一次 assembly SHALL 携带实际会话 ID 与 `checkUpdates: true`；compact 后刷新 SHALL 同时请求本会话 `read-hints`。子 Agent 会话 SHALL 使用宿主子 Agent 树的根 Agent（`ctx.subagents.rootOf`）作为源头主会话，请求该主会话的 `read-hints` 与 sub Catalog；无法可靠解析源头时 MUST NOT 猜测候选。子 Agent 自己 `lore get` 的记录 MUST 属于子会话，MUST NOT 并入主会话候选。
 
