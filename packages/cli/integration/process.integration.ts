@@ -10,6 +10,7 @@ import { verifyConfigDiagnosticsScenario } from "./scenarios/config-diagnostics.
 import { verifyAgyHookScenario } from "./scenarios/hook-agy.js";
 import { verifyClaudeHookScenario } from "./scenarios/hook-claude.js";
 import { verifyCodexHookScenario } from "./scenarios/hook-codex.js";
+import { verifyDshHookScenario } from "./scenarios/hook-dsh.js";
 import { verifyOmpHookScenario } from "./scenarios/hook-omp.js";
 import { verifyWorkbuddyHookScenario } from "./scenarios/hook-workbuddy.js";
 import { verifyZcodeHookScenario } from "./scenarios/hook-zcode.js";
@@ -45,6 +46,7 @@ async function main(): Promise<void> {
     await verifyWorkbuddyHookScenario(executable, fixture, directory);
     await verifyZcodeHookScenario(executable, fixture, directory);
     await verifyOmpHookScenario(executable, fixture, directory);
+    await verifyDshHookScenario(executable, fixture, directory);
     await verifyGetAndQueryScenario(executable, fixture, directory);
   } finally {
     await rm(directory, { force: true, recursive: true });

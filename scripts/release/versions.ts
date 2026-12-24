@@ -10,7 +10,8 @@ export type Artifact =
   | "cursor"
   | "workbuddy"
   | "claude"
-  | "omp";
+  | "omp"
+  | "dsh";
 
 export type ChangeRequest =
   | { readonly action: "prepare"; readonly targets: ReadonlyMap<Artifact, string> }
@@ -98,6 +99,7 @@ const ARTIFACTS: Record<Artifact, ArtifactDefinition> = {
       source: "./plugins/omp/lorelum",
     },
   },
+  dsh: { manifestPath: "plugins/dsh/lorelum/package.json" },
 };
 
 const ARTIFACT_ORDER = Object.keys(ARTIFACTS) as Artifact[];
@@ -110,6 +112,7 @@ const OPTION_TO_ARTIFACT: Readonly<Record<string, Artifact>> = {
   "--workbuddy": "workbuddy",
   "--claude": "claude",
   "--omp": "omp",
+  "--dsh": "dsh",
 };
 
 export class VersionToolError extends Error {

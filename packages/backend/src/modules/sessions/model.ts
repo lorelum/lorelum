@@ -5,6 +5,7 @@ export const hostKeySchema = z.enum([
   "claude",
   "codex",
   "cursor",
+  "dsh",
   "workbuddy",
   "zcode",
   "omp",

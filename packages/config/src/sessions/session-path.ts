@@ -9,6 +9,7 @@ export const SESSION_HOST_KEYS = [
   "claude",
   "codex",
   "cursor",
+  "dsh",
   "workbuddy",
   "zcode",
   "omp",

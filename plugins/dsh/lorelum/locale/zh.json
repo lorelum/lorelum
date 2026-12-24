@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Lorelum",
+    "description": "让 Agent 使用已安装的 Lorelum 知识包：会话开始时提供 Pack Catalog，内置 lorelum 检索 Skill，并为子 Agent 和压缩后的会话提供已读 Practice 提示。"
+  }
+}

@@ -1,0 +1,81 @@
+---
+title: DeepSeek Harness
+description: 在 DeepSeek Harness（桌面版、dsh web、dsh headless）中安装和使用 Lorelum 官方插件。
+icon: Plug
+---
+
+DeepSeek Harness（下文按命令行简称 `dsh`）按 profile 安装插件：桌面版使用自己的 `desktop` profile，`dsh web` 和 `dsh headless` 各有自己的 profile。在你实际使用的每个 profile 中各安装一次 Lorelum。
+
+## 开始之前
+
+先完成[快速开始](./quickstart)：CLI 版本需要支持 `lore hook dsh`，并至少安装一个 Pack。插件支持 DeepSeek Harness `0.3.0-rc.4` 至 `0.4.0`（不含）。安装或更新 CLI 后，完全退出并重新打开桌面版，让它读到新的 `PATH`。
+
+## 安装
+
+桌面版：打开 **Plugins → Add plugin**，输入下面的 spec 并确认：
+
+```text
+github:lorelum/lorelum#main&path:/plugins/dsh/lorelum
+```
+
+桌面版也自带 CLI，位于 `<安装目录>\resources\runtime\cli\bin\dsh.cmd`（默认不在 `PATH`）。完全关闭桌面版后，可以用它安装同一个 spec：
+
+```powershell
+& "<安装目录>\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add '"github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"'
+```
+
+CLI profile：
+
+```sh
+dsh plugin --profile web add "github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"
+dsh plugin --profile headless add "github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"
+```
+
+在 Windows 上，`dsh` 是 `.cmd` 启动器，`cmd` 会把 `&` 当作命令分隔符；在 PowerShell 中请像上面的桌面版示例一样用两层引号包住 spec：`'"github:…&path:…"'`。
+
+安装后新建会话即可生效。
+
+## 使用 Lorelum
+
+正常工作即可，也可以明确要求：
+
+```text
+用 Lorelum 检查这次设计或评审相关的 Practice。
+```
+
+- 每个主会话在第一次模型请求前收到 Pack Catalog。对话被压缩后，下一次请求会重新带上 Catalog，以及本会话已经读过的 Practice。
+- 通过 `subagent` 或 `subagent_fork` 启动的子 Agent 会收到源头主会话已读的 Practice；如需同时给子 Agent Pack Catalog，在[配置](./configuration#子-agent-pack-目录)中设 `agent.subagentPackCatalog: true`。
+- 在 dsh shell 工具里运行的每个 `lore` 命令都会自动关联到当前会话，因为 dsh 会把会话 ID 传给 shell 命令。[`agent.shellSessionInjection`](./configuration#agent-shell-会话身份) 对 dsh 不起作用，你的命令前也不会被加上环境变量。
+
+## 权限
+
+在 Windows 上，dsh 默认的 `workspace-write` 权限预设会在沙箱里运行 PowerShell 命令，沙箱内无法启动 `lore`。Pack Catalog 和 Skill 仍然正常，但 Agent 在 shell 里执行 `lore query`、`lore get` 会报拒绝访问。请用 dsh 自己的权限控制放宽当前会话，例如 `/permission danger-full-access`，或在新建会话时选择权限预设。Lorelum 不会修改 dsh 的权限。
+
+## 支持的功能
+
+- **包含：** Lorelum Skill、CLI `get`/`query`、主会话 Pack Catalog（含可选的 CLI 更新提醒）、shell 中所有 `lore` 命令的自动会话记录、子 Agent 收到源头主会话的已读提示、可选的子 Agent Pack Catalog，以及主会话压缩后刷新。
+- **限制：** `dsh headless` 每个任务是一个独立进程。把手动 `/compact` 作为单独的 headless 任务执行后，再恢复该会话只会拿到 Catalog，不会恢复已读提示；任务运行中发生的压缩会正常恢复。桌面版和 `dsh web` 的会话长期运行，不受影响。
+- 各宿主对比见[功能对比表](./agent-setup#宿主功能对比)。
+
+## 更新
+
+使用 Plugins 页面的更新操作，或再次执行同一条 `dsh plugin … add` 命令。之后新建会话。
+
+## 卸载
+
+在 Plugins 页面移除 Lorelum，或执行：
+
+```sh
+dsh plugin --profile <name> remove lorelum
+```
+
+`lore` CLI、Pack 与 Backend 数据保持不变。
+
+## 故障排查
+
+1. 确认当前使用的 profile 在 Plugins 页面（或该 profile 的 `package.json`）中列出了 `lorelum`。
+2. 新会话没有 Catalog：确认 dsh 启动时的环境里 `lore --version` 可用且支持 `lore hook dsh`，然后完全重启桌面版。插件只会在 dsh 宿主日志里记录一条 `Lorelum Catalog was not injected` 警告，桌面版和 `dsh headless` 都不会显示；最快的检查方法是让 Agent 在 shell 里运行 `lore --version`。
+3. Agent 的 shell 中 `lore` 报拒绝访问：见[权限](#权限)。
+4. 子 Agent 没有已读提示：确认主会话执行 `lore get` 时本地 Backend 正在运行。
+
+查询或模型问题见[故障排查](./troubleshooting)。

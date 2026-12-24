@@ -1,22 +1,17 @@
 import type { Logger } from "@lorelum/log";
-import { isValidSessionId, parseSessionRef } from "../../runtime/session-ref.js";
+import { isValidSessionId } from "../../runtime/session-ref.js";
 import { ompReminderDirectory } from "../../reminder/store.js";
-import type {
-  AutoUpdatePoller,
-  CatalogReader,
-  HookEndpoint,
-  ReadHintReader,
-  ShellAssociator,
-  ShellSyntax,
-} from "../types.js";
+import type { HookEndpoint, ShellAssociator, ShellSyntax } from "../types.js";
+import {
+  extensionCatalogResponse,
+  extensionReadHintsResponse,
+  isExtensionCatalogRequest,
+  type ExtensionCatalogRequest,
+  type ExtensionContextServices,
+} from "./extension-bridge.js";
 
 type OmpBridgeRequest =
-  | {
-      readonly event: "catalog";
-      readonly agentKind?: "main" | "sub";
-      readonly sessionId?: unknown;
-      readonly checkUpdates?: unknown;
-    }
+  | ExtensionCatalogRequest
   | {
       readonly event: "shell";
       readonly sessionId: string;
@@ -39,17 +34,7 @@ function isOmpBridgeRequest(value: unknown): value is OmpBridgeRequest {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const input = value as Record<string, unknown>;
   const keys = Object.keys(input);
-  if (input.event === "catalog") {
-    return (
-      keys.every(
-        (key) =>
-          key === "event" || key === "agentKind" || key === "sessionId" || key === "checkUpdates",
-      ) &&
-      (!Object.hasOwn(input, "agentKind") ||
-        input.agentKind === "main" ||
-        input.agentKind === "sub")
-    );
-  }
+  if (isExtensionCatalogRequest(input)) return true;
   if (
     input.event !== "shell" &&
     input.event !== "read-hints" &&
@@ -79,10 +64,7 @@ function isOmpBridgeRequest(value: unknown): value is OmpBridgeRequest {
 
 /** The extension bridge retains its own request contract, not a native Hook payload. */
 export function createOmpEndpoint(
-  services: CatalogReader & { readonly autoUpdate: AutoUpdatePoller } & ShellAssociator &
-    ReadHintReader & {
-      isSubagentCatalogEnabled(): Promise<boolean>;
-    },
+  services: ExtensionContextServices & ShellAssociator,
   _platform: NodeJS.Platform,
   log?: Logger,
 ): HookEndpoint {
@@ -106,15 +88,7 @@ export function createOmpEndpoint(
             ),
           };
         case "catalog":
-          if (payload.agentKind !== "sub" || (await services.isSubagentCatalogEnabled())) {
-            const additionalContext = await services.readCatalog();
-            const session = parseSessionRef("omp", payload.sessionId);
-            const updateNotice =
-              payload.agentKind === "main" && payload.checkUpdates === true && session !== undefined
-                ? await services.autoUpdate.poll(true).catch(() => undefined)
-                : undefined;
-            response = updateNotice ? { additionalContext, updateNotice } : { additionalContext };
-          }
+          response = await extensionCatalogResponse(services, "omp", payload);
           break;
         case "shell": {
           const command = await services.associateShell({
@@ -125,14 +99,9 @@ export function createOmpEndpoint(
           if (command !== undefined) response = { command };
           break;
         }
-        case "read-hints": {
-          const additionalContext = await services.readHintContext({
-            hostKey: "omp",
-            sessionId: payload.sessionId,
-          });
-          if (additionalContext !== undefined) response = { additionalContext };
+        case "read-hints":
+          response = await extensionReadHintsResponse(services, "omp", payload.sessionId);
           break;
-        }
       }
       log?.debug("hook.response.rendered", { event: payload.event });
       return response;

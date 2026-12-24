@@ -54,7 +54,8 @@ export async function createHookEndpoint(
         ({ createOptionalPracticeHints }) =>
           createOptionalPracticeHints(
             undefined,
-            host === "omp"
+            // Extension bridges degrade visibly when the candidate service fails.
+            host === "omp" || host === "dsh"
               ? {
                   onReadHintsError(error) {
                     throw error;
@@ -128,5 +129,7 @@ export async function createHookEndpoint(
       );
     case "omp":
       return (await import("./hosts/omp.js")).createOmpEndpoint(services, platform, log);
+    case "dsh":
+      return (await import("./hosts/dsh.js")).createDshEndpoint(services, log);
   }
 }

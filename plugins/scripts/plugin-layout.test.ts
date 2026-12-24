@@ -292,6 +292,46 @@ test("agy keeps its native root manifest, root hooks.json, and complete generate
   expect(await Bun.file(join(root, "plugins/agy/lorelum/mcp_config.json")).exists()).toBe(false);
 });
 
+test("dsh ships a dependency-free native bundle and complete generated Skill without a marketplace mirror", async () => {
+  const root = join(import.meta.dir, "../..");
+  const directory = join(root, "plugins/dsh/lorelum");
+  const manifest = JSON.parse(await readFile(join(directory, "package.json"), "utf8")) as {
+    readonly name: string;
+    readonly version: string;
+    readonly type: string;
+    readonly main: string;
+    readonly engines: { readonly dsh: string };
+    readonly dsh: { readonly bundle: { readonly patch: string } };
+    readonly dependencies?: unknown;
+    readonly peerDependencies?: unknown;
+    readonly scripts?: unknown;
+  };
+  assertHostPluginIdentity({
+    hostKey: "dsh",
+    manifestName: manifest.name,
+    source: "./plugins/dsh/lorelum",
+  });
+  expect(manifest.version).toMatch(/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/);
+  expect(manifest.type).toBe("module");
+  expect(manifest.engines.dsh).toBeString();
+  // Git-subdirectory installs need no dsh build approval and share no host package instance.
+  expect(manifest.dependencies).toBeUndefined();
+  expect(manifest.peerDependencies).toBeUndefined();
+  expect(manifest.scripts).toBeUndefined();
+  const patch = await readFile(join(directory, manifest.dsh.bundle.patch), "utf8");
+  expect(patch).toContain(`id: ${productId}`);
+  expect(patch).toContain(`name: ${manifest.name}`);
+  const installedFiles = await Promise.all(
+    [
+      manifest.main,
+      "skills/lorelum/SKILL.md",
+      "skills/lorelum/references/semantic-query-recovery.md",
+    ].map((path) => Bun.file(join(directory, path)).exists()),
+  );
+  expect(installedFiles).toEqual([true, true, true]);
+  expect(await Bun.file(join(root, ".dsh-plugin/marketplace.json")).exists()).toBe(false);
+});
+
 test("omp registration keeps its package identity, version and complete native Skill", async () => {
   const root = join(import.meta.dir, "../..");
   const [marketplace, manifest] = await Promise.all([

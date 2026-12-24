@@ -1,4 +1,13 @@
-export const HOST_KEYS = ["agy", "claude", "codex", "cursor", "workbuddy", "zcode", "omp"] as const;
+export const HOST_KEYS = [
+  "agy",
+  "claude",
+  "codex",
+  "cursor",
+  "dsh",
+  "workbuddy",
+  "zcode",
+  "omp",
+] as const;
 
 export type HostKey = (typeof HOST_KEYS)[number];
 
@@ -35,8 +44,15 @@ export function parseSessionRef(hostKey: unknown, sessionId: unknown): SessionRe
   return isHostKey(hostKey) && isValidSessionId(sessionId) ? { hostKey, sessionId } : undefined;
 }
 
+/**
+ * Explicit Lorelum identity wins. DeepSeek Harness forbids tool-input rewriting but exports the
+ * calling session into every shell tool process, so its own variables are the dsh association path.
+ */
 export function sessionRefFromEnvironment(
   environment: Readonly<Record<string, string | undefined>> = process.env,
 ): SessionRef | undefined {
-  return parseSessionRef(environment.LORELUM_HOST_KEY, environment.LORELUM_HOST_SESSION_ID);
+  return (
+    parseSessionRef(environment.LORELUM_HOST_KEY, environment.LORELUM_HOST_SESSION_ID) ??
+    (environment.DSH_SHELL === "1" ? parseSessionRef("dsh", environment.DSH_SESSION_ID) : undefined)
+  );
 }

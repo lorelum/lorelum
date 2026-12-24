@@ -7,6 +7,7 @@ Each supported host artifact lives at `plugins/<hostKey>/lorelum/`. The director
 | Codex | [`codex/lorelum`](./codex/lorelum) | [`.agents/plugins/marketplace.json`](../.agents/plugins/marketplace.json) |
 | omp | [`omp/lorelum`](./omp/lorelum) | [`.omp-plugin/marketplace.json`](../.omp-plugin/marketplace.json) |
 | Antigravity (`agy`) | [`agy/lorelum`](./agy/lorelum) | Direct plugin directory (`plugin.json` + root `hooks.json`) |
+| DeepSeek Harness (`dsh`) | [`dsh/lorelum`](./dsh/lorelum) | Native bundle package (`package.json` `dsh.bundle` + `cordis.patch.yml`), installed per dsh profile |
 | WorkBuddy | [`workbuddy/lorelum`](./workbuddy/lorelum) | [`.codebuddy-plugin/marketplace.json`](../.codebuddy-plugin/marketplace.json) |
 | ZCode | [`zcode/lorelum`](./zcode/lorelum) | [`marketplace.json`](../marketplace.json) |
 | Cursor | [`cursor/lorelum`](./cursor/lorelum) | [`.cursor-plugin/marketplace.json`](../.cursor-plugin/marketplace.json) |

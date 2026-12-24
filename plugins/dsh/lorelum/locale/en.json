@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Lorelum",
+    "description": "Give agents your installed Lorelum Knowledge Packs: a Pack Catalog at session start, the lorelum retrieval Skill, and read-Practice hints for subagents and after compaction."
+  }
+}
