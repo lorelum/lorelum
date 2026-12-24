@@ -17,7 +17,7 @@
         "url": "https://lorelum.com"
       },
       "homepage": "https://lorelum.com",
-      "license": "Apache-2.0",
+      "license": "LicenseRef-Apache-2.0-NC",
       "keywords": ["lorelum", "cursor", "practices", "engineering-guidance"],
       "category": "productivity"
     }

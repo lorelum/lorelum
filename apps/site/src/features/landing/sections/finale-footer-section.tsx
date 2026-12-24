@@ -166,16 +166,16 @@ export function FinaleFooterSection() {
   const currentYear = new Date().getFullYear();
 
   const proofPillars = isZh
-    ? ["本地优先 · 知识留在你的设备", "Apache-2.0 永久开源", "2 分钟原生接入 7 大编码 Agent"]
+    ? ["本地优先 · 知识留在你的设备", "Apache 2.0-NC 开源", "2 分钟原生接入 6 大编码 Agent"]
     : [
         "Local-first · Your rules stay yours",
-        "Apache-2.0 Open Source",
-        "2-min native setup across 7 agents",
+        "Apache 2.0-NC Open Source",
+        "2-min native setup across 6 agents",
       ];
 
   const agentHelperText = isZh
-    ? "直接粘贴给 Codex、Oh-My-Pi、Antigravity、Claude Code 等任意 Agent 即可自动完成接入"
-    : "Paste into Codex, Oh-My-Pi, Antigravity, Claude Code, or any agent to configure automatically";
+    ? "直接粘贴给 Codex、Oh-My-Pi、Antigravity、Cursor 等任意 Agent 即可自动完成接入"
+    : "Paste into Codex, Oh-My-Pi, Antigravity, Cursor, or any agent to configure automatically";
 
   const cliPlatformNote =
     cliPlatform === "unix"
@@ -557,7 +557,7 @@ export function FinaleFooterSection() {
 
                 <div className="mt-4 inline-flex items-center gap-2 rounded-full border border-[#168263]/18 bg-[#168263]/[0.06] px-3 py-1 text-[11px] font-medium text-[#126f55] dark:border-[#35B88F]/25 dark:bg-[#35B88F]/[0.08] dark:text-[#6EE7B7]">
                   <span className="size-1.5 rounded-full bg-[#168263] dark:bg-[#35B88F]" />
-                  <span>Apache-2.0 · Local-first</span>
+                  <span>Apache 2.0-NC · Local-first</span>
                 </div>
               </div>
 
@@ -587,7 +587,7 @@ export function FinaleFooterSection() {
           <div className="relative z-10 mx-auto w-full max-w-[1280px] px-5 sm:px-8">
             <div className="flex flex-wrap items-center justify-between gap-4 border-y border-slate-900/[0.06] py-5 dark:border-white/[0.08]">
               <p className="text-xs text-[#6e7a86] dark:text-white/45">
-                © {currentYear} Lorelum · Apache-2.0 Open Source.
+                © {currentYear} Lorelum · Apache 2.0-NC Open Source.
               </p>
 
               <div className="inline-flex items-center gap-2.5 rounded-full border border-slate-900/[0.1] bg-white/90 py-1 pl-3.5 pr-1.5 text-xs shadow-[0_1px_2px_rgba(15,23,42,0.03)] dark:border-white/[0.12] dark:bg-white/[0.05] dark:shadow-none">

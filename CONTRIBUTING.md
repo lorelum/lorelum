@@ -2,7 +2,7 @@
 
 Thanks for your interest in contributing to Lorelum! This doc explains how we work — the workflow, the conventions, and what to expect.
 
-> 🤖 **Using an AI coding assistant (Cursor / Claude Code / Codex)?** Also read [**AGENTS.md**](./AGENTS.md) — it tells the agent how to work _in this specific repo_ (commands, layout, boundaries). This doc is for humans; AGENTS.md is for machines.
+> 🤖 **Using an AI coding assistant (Codex / Cursor / Oh-My-Pi / Antigravity)?** Also read [**AGENTS.md**](./AGENTS.md) — it tells the agent how to work _in this specific repo_ (commands, layout, boundaries). This doc is for humans; AGENTS.md is for machines.
 
 ---
 
@@ -67,7 +67,7 @@ Before we can merge your first pull request, you need to sign our CLA. It's quic
 
 That signature covers **all** Lorelum repositories. You only sign once, ever.
 
-**Why we require a CLA.** Lorelum is open-core: the core engine is open source (Apache 2.0), but we also ship closed-source SaaS and enterprise tiers. The CLA grants us the right to sublicense your contribution into both open and closed releases. You **keep your copyright** — this is the standard license-style model used by Apache, Google, and HashiCorp.
+**Why we require a CLA.** Lorelum is open-core: the core engine is open source under [Apache 2.0-NC](./LICENSE), and we also ship closed-source SaaS and enterprise tiers. The CLA grants us the right to sublicense your contribution into both public and commercial releases. You **keep your copyright** — this is the standard license-style model used by Apache, Google, and HashiCorp.
 
 - Read the full text: [CLA (Gist)](https://gist.github.com/TatsukiMeng/407a0f07f61da9b71557d7fd0754a0ec)
 - We use [cla-assistant.io](https://cla-assistant.io/) — a free, open-source GitHub App.

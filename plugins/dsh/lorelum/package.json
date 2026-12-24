@@ -2,7 +2,7 @@
   "name": "lorelum",
   "version": "0.1.0-beta.1",
   "description": "Lorelum Pack Catalog, read-Practice hints, and retrieval Skill for DeepSeek Harness",
-  "license": "Apache-2.0",
+  "license": "LicenseRef-Apache-2.0-NC",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/lorelum/lorelum.git",

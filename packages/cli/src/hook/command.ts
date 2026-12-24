@@ -117,7 +117,6 @@ export async function createHookEndpoint(
       return createAgyEndpoint({ ...services, compactTracker }, platform, log);
     }
     case "codex":
-    case "claude":
     case "cursor":
     case "workbuddy":
     case "zcode":

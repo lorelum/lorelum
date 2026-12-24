@@ -74,7 +74,7 @@ describe("landingHead", () => {
       name: "Lorelum",
       applicationCategory: "DeveloperApplication",
       inLanguage: "zh",
-      license: "https://www.apache.org/licenses/LICENSE-2.0",
+      license: `${repoUrl}/blob/main/LICENSE`,
       isAccessibleForFree: true,
       sameAs: [repoUrl],
     });

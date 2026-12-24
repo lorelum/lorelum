@@ -14,7 +14,6 @@ Complete [Quickstart](./quickstart) first so `lore` is on your agent's `PATH` an
 | Oh-My-Pi | [Oh-My-Pi Plugin](./omp) (CLI: `omp`; for todo reminders, [check CLI version](#cli-for-oh-my-pi-todo-reminders)) |
 | Antigravity | [Antigravity Plugin](./agy) (CLI: `agy`) |
 | DeepSeek Harness | [DeepSeek Harness Plugin](./dsh) (CLI: `dsh`) |
-| Claude Code | [Claude Code Plugin](./claude) |
 | Cursor | [Cursor Plugin](./cursor) |
 | WorkBuddy | [WorkBuddy Plugin](./workbuddy) |
 | ZCode | [ZCode Plugin](./zcode) |
@@ -28,14 +27,14 @@ Every official Plugin uses the same Lorelum Skill alongside your installed `lore
 
 <div className="[&_table]:min-w-3xl [&_th:first-child]:w-64 [&_td:first-child]:min-w-64">
 
-| Feature | [Codex](./codex) | [Oh-My-Pi](./omp) | [Antigravity](./agy) | [DeepSeek Harness](./dsh) | [Claude Code](./claude) | [Cursor](./cursor) | [WorkBuddy](./workbuddy) | [ZCode](./zcode) |
-| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
-| Skill and CLI `get` / `query` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Main Pack Catalog injection | ✓ | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ |
-| Session read recording | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Subagent read-candidate hints | ✓ | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
-| Subagent Pack Catalog (opt-in) | ✗ | △ | △ | △ | ✗ | ✗ | ✗ | ✗ |
-| Refresh Main read candidates after compact | ✓ | ✓ | ✓ | △ | ✓ | ✗ | ✓ | ✗ |
+| Feature | [Codex](./codex) | [Oh-My-Pi](./omp) | [Antigravity](./agy) | [DeepSeek Harness](./dsh) | [Cursor](./cursor) | [WorkBuddy](./workbuddy) | [ZCode](./zcode) |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| Skill and CLI `get` / `query` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Main Pack Catalog injection | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ |
+| Session read recording | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Subagent read-candidate hints | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| Subagent Pack Catalog (opt-in) | ✗ | △ | △ | △ | ✗ | ✗ | ✗ |
+| Refresh Main read candidates after compact | ✓ | ✓ | ✓ | △ | ✗ | ✓ | ✗ |
 
 </div>
 
@@ -56,7 +55,7 @@ When the local Backend is running and the host supplies session identity, succes
 
 ### Why environment assignments appear before commands
 
-Across hosts that rewrite shell commands for session recording (Codex, Oh-My-Pi, Antigravity, Claude Code, Cursor, WorkBuddy, and ZCode), when a shell command matches [`agent.shellSessionInjection`](./configuration#agent-shell-session-identity) (default `lore-only`), the Plugin's pre-tool Hook prepends `LORELUM_HOST_KEY=<host>` and `LORELUM_HOST_SESSION_ID=<session-id>` (using POSIX `export` on macOS/Linux/Git Bash, `$env:` on supported Windows PowerShell shells, or `agent.omp.shell` for Oh-My-Pi external shells).
+Across hosts that rewrite shell commands for session recording (Codex, Oh-My-Pi, Antigravity, Cursor, WorkBuddy, and ZCode), when a shell command matches [`agent.shellSessionInjection`](./configuration#agent-shell-session-identity) (default `lore-only`), the Plugin's pre-tool Hook prepends `LORELUM_HOST_KEY=<host>` and `LORELUM_HOST_SESSION_ID=<session-id>` (using POSIX `export` on macOS/Linux/Git Bash, `$env:` on supported Windows PowerShell shells, or `agent.omp.shell` for Oh-My-Pi external shells).
 
 - These are session correlation markers—**not credentials**—used only to map successful `lore get` calls to your conversation.
 - The rewrite never bypasses or alters your host's normal approval prompts or sandbox rules (hosts such as Antigravity also display a one-line transparency notice when rewriting a command).

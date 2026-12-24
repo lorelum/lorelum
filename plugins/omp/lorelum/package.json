@@ -2,11 +2,12 @@
   "name": "lorelum",
   "version": "0.1.0-beta.1",
   "description": "Lorelum Pack Catalog and retrieval Skill for omp",
-  "license": "Apache-2.0",
+  "license": "SEE LICENSE IN LICENSE",
   "files": [
     "extensions",
     "skills",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "type": "module",
   "omp": {

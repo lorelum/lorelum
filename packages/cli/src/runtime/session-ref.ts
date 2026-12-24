@@ -1,13 +1,4 @@
-export const HOST_KEYS = [
-  "agy",
-  "claude",
-  "codex",
-  "cursor",
-  "dsh",
-  "workbuddy",
-  "zcode",
-  "omp",
-] as const;
+export const HOST_KEYS = ["agy", "codex", "cursor", "dsh", "workbuddy", "zcode", "omp"] as const;
 
 export type HostKey = (typeof HOST_KEYS)[number];
 

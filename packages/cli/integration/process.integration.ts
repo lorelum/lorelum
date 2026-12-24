@@ -8,7 +8,6 @@ import { createInstalledPacksFixture } from "./fixtures/installed-packs.js";
 import { verifyGetAndQueryScenario } from "./scenarios/get-query.js";
 import { verifyConfigDiagnosticsScenario } from "./scenarios/config-diagnostics.js";
 import { verifyAgyHookScenario } from "./scenarios/hook-agy.js";
-import { verifyClaudeHookScenario } from "./scenarios/hook-claude.js";
 import { verifyCodexHookScenario } from "./scenarios/hook-codex.js";
 import { verifyDshHookScenario } from "./scenarios/hook-dsh.js";
 import { verifyOmpHookScenario } from "./scenarios/hook-omp.js";
@@ -41,7 +40,6 @@ async function main(): Promise<void> {
     const fixture = await createInstalledPacksFixture(directory);
     await verifyListPacksScenario(executable, fixture, directory);
     await verifyAgyHookScenario(executable, fixture, directory);
-    await verifyClaudeHookScenario(executable, fixture, directory);
     await verifyCodexHookScenario(executable, fixture, directory);
     await verifyWorkbuddyHookScenario(executable, fixture, directory);
     await verifyZcodeHookScenario(executable, fixture, directory);

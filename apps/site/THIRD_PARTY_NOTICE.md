@@ -28,7 +28,7 @@ Notes:
 - Components are copied as source (shadcn/jsrepo registry style), not installed as a
   package, and are lightly edited to fit this project's Fumadocs/Tailwind v4 theme.
 - The MIT + Commons Clause license permits free and commercial use, but restricts
-  selling the software itself. Lorelum's core remains Apache-2.0; these files keep
+  selling the software itself. Lorelum's core remains Apache 2.0-NC; these files keep
   their own license headers.
 - `ScrollFloat`, `TargetCursor`, and `TextType` were vendored on **2026-09-03**
   (later than the original 2026-08-25 snapshot) and only need `gsap`, which the
@@ -95,7 +95,7 @@ Notes:
 - Package: `gsap@3.15.0` (`apps/site` dependency)
 - Source: <https://gsap.com> · <https://github.com/greensock/GSAP>
 - License: **GSAP Standard "no charge" license** (<https://gsap.com/standard-license/>).
-  Free for commercial use; not GPL/AGPL, so it does not affect Lorelum's Apache-2.0 core.
+  Free for commercial use; not GPL/AGPL, so it does not affect Lorelum's Apache 2.0-NC core.
 - Used for the landing page's ScrollSmoother smooth scroll, ScrollTrigger scrub
   parallax + hero exit, SplitText word/char reveals, the custom dot+ring cursor,
   the panel scale reveal, and the terminal's GSAP sine float. Registered once in

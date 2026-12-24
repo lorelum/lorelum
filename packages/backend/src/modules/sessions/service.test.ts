@@ -3,12 +3,20 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { sessionRefSchema, type SessionRef } from "./model";
+import { SESSION_HOST_KEYS } from "@lorelum/config";
+import { hostKeySchema, sessionRefSchema, type SessionRef } from "./model";
 import { createSessionService } from "./service";
 
 async function temporaryDirectory(): Promise<string> {
   return realpath(await mkdtemp(join(tmpdir(), "lorelum-sessions-")));
 }
+
+test("accepts exactly the seven supported session host keys across config and backend", () => {
+  const expected = ["agy", "codex", "cursor", "dsh", "workbuddy", "zcode", "omp"] as const;
+  expect([...SESSION_HOST_KEYS]).toEqual([...expected]);
+  expect([...hostKeySchema.options]).toEqual([...expected]);
+  expect(hostKeySchema.safeParse("removed-host").success).toBe(false);
+});
 
 test("resolves only valid explicit session identities", async () => {
   const directory = await temporaryDirectory();

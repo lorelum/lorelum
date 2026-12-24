@@ -6,7 +6,6 @@ import { resolveLorelumPaths } from "../paths/lorelum";
 
 export const SESSION_HOST_KEYS = [
   "agy",
-  "claude",
   "codex",
   "cursor",
   "dsh",
