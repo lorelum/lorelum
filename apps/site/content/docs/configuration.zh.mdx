@@ -15,6 +15,7 @@ Lorelum 开箱即用，无需先建配置文件。需要自定义时，编辑用
 | 覆盖 Oh-My-Pi 外部 shell 语法 | `agent.omp.shell` | 自动识别 | 下次 Hook |
 | 给子 Agent 也注入 Pack Catalog（Oh-My-Pi / Antigravity） | `agent.subagentPackCatalog` | `false` | 下次子会话 / 刷新 |
 | 切换默认向量检索方法 | `query.retrievalMethod` | `multi-view-vector` | 下次 query/index |
+| 控制 `lore query` 文本精简度 | `query.textFormat` | `summary` | 下次 query |
 | 控制查询等待时间与部分覆盖率 | `query.maxWaitMs`、`query.minCoveragePercent` | `3000`、`0` | 下次 query |
 | 指定本地模型路径或下载镜像 | `embedding.*` | 自动下载 | 重启 Backend |
 | 调整 Backend 超时 | `backend.*` 或 `LORELUM_BACKEND_*_MS` | `10000` / `5000` / `5000` | 重启 Backend |
@@ -90,6 +91,21 @@ query:
 ```
 
 两种方法各自维护独立索引。若只想单次对比，可直接加 `--mode multi-view-vector` 或 `--mode single-vector`（详见 [`query` 参考](./reference/query)）。
+
+## Query 文本精简档位
+
+`lore query` 默认输出高信噪比的 `summary` 视图（每条 ready 命中仅含 `practiceId`、`appliesWhen` 及非默认 `severity`）。可在 `~/.lorelum/config.yaml` 中按模型能力切换文本精简度（同时作用于语义查询与 `--mode keyword`，下一次调用即刻生效，无需重启 Backend）：
+
+```yaml
+query:
+  textFormat: summary # summary（默认）| id-only | full
+```
+
+- `summary`（默认）：仅显示 `practiceId`、`appliesWhen` 及非默认 `severity`（省略 `title`、`stage`、`techStack`）。
+- `id-only`：仅显示 `practiceId` 及非默认 `severity`（适合使用强模型且已安装 Pack ID 语义清晰时显式开启）。
+- `full`：完整展示查询结果文本，等价于单次传入 `--verbose`。
+
+命令行传入 `--verbose` 始终覆盖本次调用的 `query.textFormat`；`--json` 始终返回完整 JSON envelope 与全部字段，不受 `query.textFormat` 或 `--verbose` 影响。非法值会在连接 Backend 前返回 `query.config-invalid`。
 
 ## Query cache 与等待策略
 

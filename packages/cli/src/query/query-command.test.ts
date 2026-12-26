@@ -21,7 +21,14 @@ import { protocolResponseSchema } from "../output/protocol.js";
 import { describeCommand, snapshotCommandDefinitions } from "../registry.js";
 import { CliError } from "../runtime/errors.js";
 import { createQueryCommand, type QueryCommandServices } from "./query-command.js";
-import { DEFAULT_SEMANTIC_RETRIEVAL_SETTINGS } from "./settings.js";
+import {
+  DEFAULT_QUERY_SETTINGS,
+  DEFAULT_SEMANTIC_RETRIEVAL_SETTINGS,
+  loadQuerySettings,
+  loadQueryTextSettings,
+  loadSemanticRetrievalSettings,
+  type QueryTextFormat,
+} from "./settings.js";
 
 const run = (arguments_: readonly string[], options?: Parameters<typeof runCli>[1]) =>
   runCli(["--json", ...arguments_], options);
@@ -132,10 +139,18 @@ test("query verbose restores complete text and JSON ignores the text view", asyn
   const args = ["query", "React auth", "--mode", "keyword"];
   expect(await runCli(args, { registry, stdout })).toBe(0);
   expect(stdout.value).toContain("mode: keyword");
+  expect(stdout.value).toContain("practiceId: sample.react-auth");
+  expect(stdout.value).toContain("appliesWhen: adding authentication to a React page");
+  expect(stdout.value).not.toContain("title:");
+  expect(stdout.value).not.toContain("stage:");
+  expect(stdout.value).not.toContain("techStack:");
   expect(stdout.value).not.toContain("contentDigest:");
 
   stdout.value = "";
   expect(await runCli([...args, "--verbose"], { registry, stdout })).toBe(0);
+  expect(stdout.value).toContain("title: Use the existing authentication service");
+  expect(stdout.value).toContain("stage: implementation");
+  expect(stdout.value).toContain("techStack:");
   expect(stdout.value).toContain("contentDigest: " + "a".repeat(64));
   expect(stdout.value).toContain("severity: warn");
 
@@ -818,4 +833,199 @@ test("semantic empty results retain corpus proof and degraded context without le
   expect(result.response.data).not.toHaveProperty("emptyReason");
   expect(validateJsonSchema(result.response.data, result.definition.resultSchema)).toEqual([]);
   expect(calls).toBe(1);
+});
+
+test("query.textFormat controls semantic and keyword text views while --verbose overrides and --json stays complete", async () => {
+  let textFormat: QueryTextFormat = "summary";
+  const baseHit = queryResult.results[0]!;
+  const semanticHits = [
+    { ...baseHit, techStack: [...baseHit.techStack] },
+    {
+      ...baseHit,
+      techStack: [...baseHit.techStack],
+      practiceId: "sample.critical-auth",
+      severity: "critical" as const,
+    },
+  ];
+  const semanticResult = {
+    mode: "semantic" as const,
+    ranking: "rrf60" as const,
+    profileId: "p".repeat(64),
+    coverage: "complete" as const,
+    results: semanticHits,
+  };
+  const definition = createQueryCommand({
+    storageRoot: { rootPath: "isolated" },
+    queryService: {
+      async query() {
+        return { mode: "keyword", results: semanticHits };
+      },
+    },
+    createClient: async () => ({
+      query: async () => semanticResult,
+    }),
+    loadSettings: async () => ({ ...DEFAULT_QUERY_SETTINGS, textFormat }),
+    loadTextSettings: async () => ({ textFormat }),
+    loadSemanticSettings: async () => DEFAULT_SEMANTIC_RETRIEVAL_SETTINGS,
+  });
+  const registry = snapshotCommandDefinitions([definition]);
+  const runText = async (args: readonly string[]) => {
+    const stdout = {
+      value: "",
+      write(message: string) {
+        this.value += message;
+      },
+    };
+    const exitCode = await runCli([...args], { registry, stdout });
+    expect(exitCode).toBe(0);
+    return stdout.value;
+  };
+  const modes = [
+    ["query", "React auth"],
+    ["query", "React auth", "--mode", "keyword"],
+  ] as const;
+
+  textFormat = "id-only";
+  await Promise.all(
+    modes.map(async (args) => {
+      const [output, verboseOutput, jsonOutput] = await Promise.all([
+        runText(args),
+        runText([...args, "--verbose"]),
+        runText([...args, "--json"]),
+      ]);
+      expect(output).toContain("practiceId: sample.react-auth");
+      expect(output).toContain("practiceId: sample.critical-auth");
+      expect(output).toContain("severity: critical");
+      expect(output).not.toContain("appliesWhen:");
+      expect(output).not.toContain("title:");
+      expect(output).not.toContain("stage:");
+      expect(output).not.toContain("techStack:");
+      expect(output).not.toContain("severity: warn");
+
+      expect(verboseOutput).toContain("title: Use the existing authentication service");
+      expect(verboseOutput).toContain("appliesWhen: adding authentication to a React page");
+      expect(verboseOutput).toContain("contentDigest: " + "a".repeat(64));
+
+      const parsed = JSON.parse(jsonOutput);
+      expect(parsed.data.results).toEqual(semanticHits);
+    }),
+  );
+
+  textFormat = "full";
+  await Promise.all(
+    modes.map(async (args) => {
+      const fullOutput = await runText(args);
+      expect(fullOutput).toContain("title: Use the existing authentication service");
+      expect(fullOutput).toContain("stage: implementation");
+      expect(fullOutput).toContain("techStack:");
+      expect(fullOutput).toContain("appliesWhen: adding authentication to a React page");
+      expect(fullOutput).toContain("contentDigest: " + "a".repeat(64));
+      expect(fullOutput).toContain("severity: warn");
+    }),
+  );
+});
+
+test("invalid query.textFormat fails before Backend or keyword execution without preempting usage.invalid", async () => {
+  let backendCalls = 0;
+  let keywordCalls = 0;
+  const definition = createQueryCommand({
+    storageRoot: { rootPath: "isolated" },
+    queryService: {
+      async query() {
+        keywordCalls += 1;
+        return queryResult;
+      },
+    },
+    createClient: async () => {
+      backendCalls += 1;
+      throw new Error("must not connect to Backend");
+    },
+    loadSettings: async () => {
+      throw new CliError("query.config-invalid", "Invalid query.textFormat.");
+    },
+    loadTextSettings: async () => {
+      throw new CliError("query.config-invalid", "Invalid query.textFormat.");
+    },
+    loadSemanticSettings: async () => DEFAULT_SEMANTIC_RETRIEVAL_SETTINGS,
+  });
+  const registry = snapshotCommandDefinitions([definition]);
+
+  await Promise.all(
+    [
+      ["query", "valid text"],
+      ["query", "valid text", "--mode", "keyword"],
+      ["query", "valid text", "--mode", "multi-view-vector"],
+    ].map(async (args) => {
+      const stdout = {
+        value: "",
+        write(message: string) {
+          this.value += message;
+        },
+      };
+      expect(await run(args, { registry, stdout })).toBe(2);
+      expect(JSON.parse(stdout.value)).toMatchObject({
+        ok: false,
+        error: { code: "query.config-invalid" },
+      });
+    }),
+  );
+  expect(backendCalls).toBe(0);
+  expect(keywordCalls).toBe(0);
+
+  const invalidUsageStdout = {
+    value: "",
+    write(message: string) {
+      this.value += message;
+    },
+  };
+  expect(
+    await run(["query", "valid text", "--top-k", "invalid"], {
+      registry,
+      stdout: invalidUsageStdout,
+    }),
+  ).toBe(2);
+  expect(JSON.parse(invalidUsageStdout.value)).toMatchObject({
+    ok: false,
+    error: { code: "usage.invalid" },
+  });
+});
+
+test("keyword mode honors query.textFormat while ignoring invalid semantic-only settings", async () => {
+  const stdout = {
+    value: "",
+    write(message: string) {
+      this.value += message;
+    },
+  };
+  const readConfig = async () => ({
+    query: {
+      textFormat: "id-only",
+      maxWaitMs: -1,
+      minCoveragePercent: 200,
+      retrievalMethod: "invalid",
+    },
+  });
+  const definition = createQueryCommand({
+    storageRoot: { rootPath: "isolated" },
+    queryService: {
+      async query() {
+        return queryResult;
+      },
+    },
+    createClient: async () => {
+      throw new Error("keyword query must stay offline");
+    },
+    loadSettings: () => loadQuerySettings({}, readConfig),
+    loadTextSettings: () => loadQueryTextSettings({}, readConfig),
+    loadSemanticSettings: () => loadSemanticRetrievalSettings({}, readConfig),
+  });
+  expect(
+    await runCli(["query", "React auth", "--mode", "keyword"], {
+      registry: snapshotCommandDefinitions([definition]),
+      stdout,
+    }),
+  ).toBe(0);
+  expect(stdout.value).toContain("mode: keyword");
+  expect(stdout.value).toContain("practiceId: sample.react-auth");
+  expect(stdout.value).not.toContain("appliesWhen:");
 });

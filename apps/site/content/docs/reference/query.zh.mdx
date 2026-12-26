@@ -26,7 +26,7 @@ lore query "token session cookie" --mode keyword
 
 ## 返回结果与准备态
 
-- **就绪（退出码 `0`）**：返回按相关性排序的摘要（默认文本含 `practiceId`、`title`、`stage`、`appliesWhen`，以及非空 `techStack` 和非默认 `severity`；加 `--verbose` 或 `--json` 查看全部字段）。将选中的 ID 传给 [`lore get`](./get) 读全文。部分覆盖（`coverage: "partial"`）时，需加 `--verbose` 或 `--json` 获取 `operationId`（默认文本不输出 `operationId`）。
+- **就绪（退出码 `0`）**：返回按相关性排序的摘要，默认文本精简度由 `~/.lorelum/config.yaml` 的 `query.textFormat` 控制（默认 `summary` 输出 `practiceId`、`appliesWhen` 及非默认 `severity`；`id-only` 仅输出 `practiceId` 及非默认 `severity`；`full` 输出全部文本字段）。单次传入 `--verbose` 可临时覆盖为完整文本，`--json` 始终返回完整 JSON envelope 且不受 `query.textFormat` 影响。将选中的 ID 传给 [`lore get`](./get) 读全文。部分覆盖（`coverage: "partial"`）时，需加 `--verbose` 或 `--json` 获取 `operationId`（`summary`/`id-only` 文本保留进度计数、省略 `operationId`）。
 - **空结果（退出码 `0`）**：`data.empty` 包含稳定机读字段 `reason`（`"corpus-empty"` 表示当前无有效 Practice，`"empty"` 表示未命中）、`nextAction: "finish-lookup"` 以及人类可读 `message`（脚本请读字段，不解析 `message`）。`corpus-empty` 需先安装相关 Pack（改写查询无法产生命中）；`empty` 可补充关键约束后改写一次。
 - **准备中（退出码 `1`，`ok: true`）**：
   - `state: "preparing"` — 本地模型正在准备/加载；运行 `lore model status` / `lore model load` 后重试。
@@ -36,7 +36,7 @@ lore query "token session cookie" --mode keyword
 
 | 错误码 | 处理方式 |
 | --- | --- |
-| `query.config-invalid` | 修正或删除 `~/.lorelum/config.yaml` 中非法的 `query.retrievalMethod`（仅支持 `single-vector` / `multi-view-vector`）。 |
+| `query.config-invalid` | 修正或删除 `~/.lorelum/config.yaml` 中非法的 `query.*` 配置（如 `query.textFormat` 仅支持 `summary` / `id-only` / `full`，`query.retrievalMethod` 仅支持 `single-vector` / `multi-view-vector`，以及等待时间/覆盖率整数范围）。 |
 | `semantic.index-incompatible` | 查看 `lore index status`，必要时运行 `lore index rebuild`。 |
 | `embedding.native-resource-invalid` | 重新安装完整的匹配 CLI 包（含 `native/<target>/`）。 |
 | `embedding.resource-invalid` | 运行 `lore model status --json` 定位模型文件问题，修正后执行 `lore model load`。 |

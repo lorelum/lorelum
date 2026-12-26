@@ -40,7 +40,7 @@ import { createProcessIndexRuntimeClient } from "./index/runtime-client";
 import { createLocalizationCommands } from "./localization/index.js";
 import { createProjectContextResolver } from "./project-context/service.js";
 import { createProjectContextCommands } from "./project-context/commands.js";
-import { loadQuerySettings } from "./query/settings.js";
+import { loadQuerySettings, loadQueryTextSettings } from "./query/settings.js";
 import { createCacheCommands } from "./cache/commands.js";
 import { createFeedbackCommand } from "./feedback/index.js";
 import { createLogCommands } from "./log/command.js";
@@ -465,6 +465,7 @@ export const commandRegistry = snapshotBuiltInCommandDefinitions([
     storageRoot: sharedStorageRoot,
     resolveProjectContext: sharedProjectContextResolver,
     loadSettings: (readConfig) => loadQuerySettings({}, readConfig),
+    loadTextSettings: (readConfig) => loadQueryTextSettings({}, readConfig),
   }),
   createListCommand({ list: sharedListService, storageRoot: sharedStorageRoot }),
   ...createBackendCommands({

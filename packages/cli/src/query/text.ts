@@ -3,6 +3,7 @@ import { DEFAULT_VECTOR_RETRIEVAL_METHOD_ID } from "@lorelum/engine";
 import type { JsonValue } from "../output/protocol.js";
 import { renderStructuredText } from "../output/structured-text.js";
 import type { EmptyQueryExplanation } from "./empty-result.js";
+import type { QueryTextFormat } from "./settings.js";
 
 interface QueryTextContext {
   readonly state: "ready" | "degraded";
@@ -16,9 +17,6 @@ interface QueryTextContext {
 
 interface QueryTextHit {
   readonly practiceId: string;
-  readonly title: string;
-  readonly stage: string;
-  readonly techStack: readonly string[];
   readonly appliesWhen: string;
   readonly severity: string;
 }
@@ -44,7 +42,10 @@ export function renderQueryVerboseText(data: JsonValue): string {
 }
 
 /** The command constructs complete query data before selecting this text view. */
-export function renderQueryDecisionText(data: JsonValue): string {
+export function renderQueryDecisionText(
+  data: JsonValue,
+  format: Exclude<QueryTextFormat, "full"> = "summary",
+): string {
   const result = data as QueryTextData;
   const context =
     result.context?.state === "degraded" || (result.context?.warnings.length ?? 0) > 0
@@ -90,14 +91,18 @@ export function renderQueryDecisionText(data: JsonValue): string {
               }),
         }
       : {}),
-    results: result.results?.map((hit) => ({
-      practiceId: hit.practiceId,
-      title: hit.title,
-      stage: hit.stage,
-      ...(hit.techStack.length === 0 ? {} : { techStack: hit.techStack }),
-      appliesWhen: hit.appliesWhen,
-      ...(hit.severity === "warn" ? {} : { severity: hit.severity }),
-    })),
+    results: result.results?.map((hit) =>
+      format === "id-only"
+        ? {
+            practiceId: hit.practiceId,
+            ...(hit.severity === "warn" ? {} : { severity: hit.severity }),
+          }
+        : {
+            practiceId: hit.practiceId,
+            appliesWhen: hit.appliesWhen,
+            ...(hit.severity === "warn" ? {} : { severity: hit.severity }),
+          },
+    ),
     ...context,
   });
   return result.empty === undefined ? text : `${result.empty.message}\n${text}`;

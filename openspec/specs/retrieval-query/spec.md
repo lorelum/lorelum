@@ -180,10 +180,10 @@ Store-only semantic query SHALL 从一致 canonical snapshot 建立内容寻址 
 - **WHEN** semantic query 需要 query 控制项及配置中的 retrieval method，且文件在两者消费之间被修改
 - **THEN** 本次调用 MUST 使用同一已读取文档中的值，下一次调用 SHALL 读取新文档；显式 option SHALL 继续覆盖本次设置
 
-#### Scenario: Keyword ignores unrelated method errors
+#### Scenario: Keyword ignores unrelated semantic setting errors
 
-- **WHEN** 显式 keyword query 的所需控制项有效，而 semantic method section 非法
-- **THEN** keyword SHALL 保持原离线行为，MUST 不因未使用的 method 配置失败，也不得连接 Backend 或加载模型
+- **WHEN** 显式 keyword query 消费的 `query.textFormat` 有效（或省略），而 semantic 专属配置（`query.retrievalMethod`、`query.maxWaitMs` 或 `query.minCoveragePercent`）非法
+- **THEN** keyword SHALL 保持原离线行为并应用 `query.textFormat`，MUST 不因未使用的 semantic 配置失败，也不得连接 Backend 或加载模型
 
 #### Scenario: Invalid CLI input keeps its error precedence
 

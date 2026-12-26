@@ -46,9 +46,11 @@ import { queryResultSchema } from "./result-schema.js";
 import type { SemanticRuntimeClient, SemanticRuntimeResult } from "./runtime-client.js";
 import {
   DEFAULT_QUERY_SETTINGS,
+  DEFAULT_QUERY_TEXT_SETTINGS,
   loadSemanticRetrievalSettings,
   QUERY_SETTING_RANGES,
   type QuerySettings,
+  type QueryTextSettings,
   type SemanticRetrievalSettings,
 } from "./settings.js";
 import { renderQueryDecisionText, renderQueryVerboseText } from "./text.js";
@@ -72,6 +74,7 @@ export interface QueryCommandServices {
   /** The registry wires this to Engine; tests can keep an isolated Store-only route. */
   readonly resolveProjectContext?: ProjectContextResolver;
   readonly loadSettings?: (readConfig?: ConfigReader) => Promise<QuerySettings>;
+  readonly loadTextSettings?: (readConfig?: ConfigReader) => Promise<QueryTextSettings>;
   readonly loadSemanticSettings?: (readConfig?: ConfigReader) => Promise<SemanticRetrievalSettings>;
 }
 
@@ -403,6 +406,13 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
           retrievalMethod === undefined
             ? DEFAULT_QUERY_SETTINGS
             : ((await services.loadSettings?.(invocation.readConfig)) ?? DEFAULT_QUERY_SETTINGS);
+        const textFormat =
+          retrievalMethod === undefined
+            ? (
+                (await services.loadTextSettings?.(invocation.readConfig)) ??
+                DEFAULT_QUERY_TEXT_SETTINGS
+              ).textFormat
+            : settings.textFormat;
         const maxWaitMs = maxWaitOverride ?? settings.maxWaitMs;
         const minCoveragePercent =
           invocation.options.requireComplete === true
@@ -442,7 +452,9 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
           data,
           ...(dataIsPending(data) ? { exitCode: 1 as const } : {}),
           textRenderer:
-            invocation.options.verbose === true ? renderQueryVerboseText : renderQueryDecisionText,
+            invocation.options.verbose === true || textFormat === "full"
+              ? renderQueryVerboseText
+              : (payload) => renderQueryDecisionText(payload, textFormat),
         };
       } catch (error) {
         return throwVisibleQueryError(error);
