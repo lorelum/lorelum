@@ -42,7 +42,7 @@ lore pack install agentic-coding
 lore query "我正在写一个 webhook 重试 worker，需要确定失败处理和任务完成边界。"
 ```
 
-结果会列出按相关性排序的候选摘要（含 `practiceId`、`title` 和 `appliesWhen`）。挑出最相关的一条，读取完整正文：
+结果会列出按相关性排序的候选摘要（含 `practiceId` 与 `appliesWhen`）。挑出最相关的一条，读取完整正文：
 
 ```sh
 lore get <practice-id>

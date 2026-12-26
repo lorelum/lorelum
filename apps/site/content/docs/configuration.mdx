@@ -15,6 +15,7 @@ Lorelum works out of the box with no config file. User-level settings live in `~
 | Override Oh-My-Pi external shell syntax | `agent.omp.shell` | Auto-detect | Next Hook |
 | Also inject Pack Catalog into subagents (Oh-My-Pi / Antigravity) | `agent.subagentPackCatalog` | `false` | Next subagent / refresh |
 | Switch default vector method | `query.retrievalMethod` | `multi-view-vector` | Next query/index |
+| Control `lore query` text detail | `query.textFormat` | `summary` | Next query |
 | Bound query wait / allow partial results | `query.maxWaitMs`, `query.minCoveragePercent` | `3000`, `0` | Next query |
 | Use a local model file or HTTPS mirror | `embedding.*` | Auto-download | Restart Backend |
 | Adjust Backend timeouts | `backend.*` or `LORELUM_BACKEND_*_MS` | `10000` / `5000` / `5000` | Restart Backend |
@@ -90,6 +91,21 @@ query:
 ```
 
 Each method keeps its own index artifact. To compare methods on a single call without editing config, pass `--mode multi-view-vector` or `--mode single-vector` (see [`query` reference](./reference/query)).
+
+## Query text format
+
+`lore query` defaults to a compact triage view (`summary`) showing only `practiceId`, `appliesWhen`, and non-default `severity` for each ready hit. You can adjust the default text verbosity in `~/.lorelum/config.yaml` (applies to both semantic and `--mode keyword` queries immediately on the next call, without restarting the Backend):
+
+```yaml
+query:
+  textFormat: summary # summary (default) | id-only | full
+```
+
+- `summary` (default): `practiceId`, `appliesWhen`, and non-default `severity` (omits `title`, `stage`, and `techStack`).
+- `id-only`: `practiceId` and non-default `severity` only (for strong models with self-explanatory Practice IDs).
+- `full`: complete query result text, equivalent to passing `--verbose`.
+
+Passing `--verbose` always overrides `query.textFormat` for that single invocation; `--json` always returns the complete JSON envelope and data regardless of `query.textFormat` or `--verbose`. Invalid values fail before Backend work with `query.config-invalid`.
 
 ## Query cache and wait policy
 

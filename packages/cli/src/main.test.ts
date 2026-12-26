@@ -792,3 +792,100 @@ test.each([
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("invalid query.textFormat fails in both semantic and keyword modes without leaking values", async () => {
+  const home = await mkdtemp(join(tmpdir(), "lorelum-text-format-invalid-"));
+  try {
+    await mkdir(join(home, ".lorelum"));
+    await writeFile(
+      join(home, ".lorelum", "config.yaml"),
+      "query:\n  textFormat: private-custom-format\n",
+    );
+    await Promise.all(
+      [
+        ["--json", "--store-root", join(home, "store"), "query", "release validation"],
+        [
+          "--json",
+          "--store-root",
+          join(home, "store"),
+          "query",
+          "release validation",
+          "--mode",
+          "keyword",
+        ],
+      ].map(async (args) => {
+        const result = await runCliProcess(args, home);
+        expect(result.exitCode).toBe(2);
+        const response = JSON.parse(result.stdout);
+        expect(response).toMatchObject({
+          command: "query",
+          ok: false,
+          error: { code: "query.config-invalid" },
+        });
+        expect(response.error.message).toContain("query.textFormat");
+        expect(response.error.message).not.toContain("private-custom-format");
+        expect(validateProtocolSchema(response, protocolResponseSchema)).toEqual([]);
+      }),
+    );
+
+    const usage = await runCliProcess(
+      [
+        "--json",
+        "--store-root",
+        join(home, "store"),
+        "query",
+        "release validation",
+        "--top-k",
+        "x",
+      ],
+      home,
+    );
+    expect(usage.exitCode).toBe(2);
+    expect(JSON.parse(usage.stdout)).toMatchObject({
+      command: "query",
+      ok: false,
+      error: { code: "usage.invalid" },
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("keyword query ignores invalid semantic-only maxWaitMs, minCoveragePercent, and retrievalMethod while applying query.textFormat", async () => {
+  const home = await mkdtemp(join(tmpdir(), "lorelum-keyword-isolation-"));
+  try {
+    await mkdir(join(home, ".lorelum"));
+    await writeFile(
+      join(home, ".lorelum", "config.yaml"),
+      "query:\n  textFormat: id-only\n  maxWaitMs: -1\n  minCoveragePercent: 200\n  retrievalMethod: invalid\n",
+    );
+    const keyword = await runCliProcess(
+      [
+        "--store-root",
+        join(home, "store"),
+        "query",
+        "anything",
+        "--mode",
+        "keyword",
+        "--no-project",
+      ],
+      home,
+    );
+    expect(keyword.exitCode).toBe(0);
+    expect(keyword.stderr).toBe("");
+    expect(keyword.stdout).toContain("mode: keyword");
+
+    const semantic = await runCliProcess(
+      ["--json", "--store-root", join(home, "store"), "query", "anything"],
+      home,
+    );
+    expect(semantic.exitCode).toBe(2);
+    expect(JSON.parse(semantic.stdout)).toMatchObject({
+      command: "query",
+      ok: false,
+      error: { code: "query.config-invalid" },
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
