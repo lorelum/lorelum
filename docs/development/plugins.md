@@ -1,12 +1,13 @@
 # Host Plugin checkout development
 
-Read [Host Plugin conventions](./plugin-conventions.md) first. This guide is for working on the current host Plugin artifacts (Antigravity `agy`, Codex, Cursor, WorkBuddy, ZCode, and omp) from a checkout; it does not define their public identities or marketplace schemas.
+Read [Host Plugin conventions](./plugin-conventions.md) first. This guide is for working on the current host Plugin artifacts (Antigravity `agy`, DeepSeek Harness `dsh`, Codex, Cursor, WorkBuddy, ZCode, and omp) from a checkout; it does not define their public identities or marketplace schemas.
 
 | Host | Source root | Plugin validation |
 | --- | --- | --- |
 | Codex | [`plugins/codex/lorelum`](../../plugins/codex/lorelum) | Codex validator and configuration tests |
 | omp | [`plugins/omp/lorelum`](../../plugins/omp/lorelum) | Extension behavior tests and a real-host install |
 | Antigravity (`agy`) | [`plugins/agy/lorelum`](../../plugins/agy/lorelum) | `agy plugin validate --strict`, configuration tests, and a real-host install |
+| DeepSeek Harness (`dsh`) | [`plugins/dsh/lorelum`](../../plugins/dsh/lorelum) | Plugin behavior tests and a real-host profile install |
 | Cursor | [`plugins/cursor/lorelum`](../../plugins/cursor/lorelum) | Configuration tests |
 | WorkBuddy | [`plugins/workbuddy/lorelum`](../../plugins/workbuddy/lorelum) | Configuration tests and a real-host install |
 | ZCode | [`plugins/zcode/lorelum`](../../plugins/zcode/lorelum) | Configuration tests and a real-host install |
@@ -103,6 +104,25 @@ Re-running `agy plugin install ./plugins/agy/lorelum` replaces the existing inst
 3. A spawned subagent receives originating-Main read candidates from `SessionStart` (`rootConversationId`) without Pack Catalog by default (`agent.subagentPackCatalog: false`), and receives both when `agent.subagentPackCatalog: true`.
 4. After running `/compact` in Main, the next turn's `PreInvocation` recovers the bounded Pack Catalog and Main's read candidates once, persists `~/.lorelum/sessions/agy/<conversationId>/compact-cursor.json`, and returns `{}` on subsequent ordinary turns.
 5. `agy plugin uninstall lorelum` removes the plugin while keeping the CLI, Packs, and Backend session data intact.
+
+## DeepSeek Harness (`dsh`) checkout install
+
+dsh installs a plugin into one profile from an absolute path. Use a dedicated development profile instead of `desktop`, which only the desktop app manages. The bundled CLI (`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` on macOS, `<install directory>/resources/runtime/cli/bin/dsh.cmd` on Windows) carries its own pnpm, so no global pnpm is needed:
+
+```sh
+bun run build:cli
+dsh --profile lorelum-dev --from-default-profile headless --dump-default-config
+dsh plugin --profile lorelum-dev add "$PWD/plugins/dsh/lorelum"
+PATH="$PWD/dist/release/<target>:$PATH" dsh --profile lorelum-dev --json --permission-mode danger-full-access --approval-policy never "<task>"
+```
+
+The shipped `headless` template disables dsh's credential store. To reuse a model key saved in the desktop app, add `- id: credentials` / `disabled: false` and the desktop profile's model rows to the development profile's `cordis.patch.yml`; otherwise export the key the default route expects. Start the source-matched Backend with `backend start --current-build` in the same shell session that runs dsh. Verify that:
+
+1. A new main session's context contains the Installed Pack Catalog and the `lorelum` Skill.
+2. A shell check (`echo "$DSH_SHELL|$DSH_SESSION_ID"` in bash on macOS/Linux, or `echo "$env:DSH_SHELL|$env:DSH_SESSION_ID"` in PowerShell on Windows) prints `1|session-<uuid>`, and a successful `lore get` records a candidate under `~/.lorelum/sessions/dsh/session-<uuid>/`.
+3. A `subagent` child receives the main session's candidates and no Catalog by default.
+4. Under the default `workspace-write` preset, Windows PowerShell cannot start `lore.cmd` (Catalog and Skill still load), while macOS Seatbelt allows `lore pack list`/`lore get` and `lore query` against an externally started Backend (with a non-fatal diagnostic log write warning).
+5. `dsh plugin --profile lorelum-dev remove lorelum` removes the plugin and leaves CLI and Backend data intact.
 
 ## Codex checkout install
 

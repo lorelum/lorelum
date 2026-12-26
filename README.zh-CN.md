@@ -52,7 +52,7 @@ lore get backend-engineering.delivery.align-effects-and-acknowledgements
 - **本地语义与融合检索**：`lore query` 在本地对已安装 Practice 排序，轻量本地 Backend 在多次请求间复用模型。
 - **精确 ID 直读**：`lore get <practice-id>` 返回 Practice 完整正文与关联资源目录。
 - **版本化 Knowledge Pack**：支持从[官方目录](https://github.com/lorelum/lorelum-packs)、团队私有 Git Registry 或本地目录安装、更新与隔离管理。
-- **主流 Agent 原生集成**：提供通用 Skill，以及 Codex、Oh-My-Pi、Antigravity、Cursor、WorkBuddy、ZCode 官方 Plugin。
+- **主流 Agent 原生集成**：提供通用 Skill，以及 Codex、Oh-My-Pi、Antigravity、DeepSeek Harness、Cursor、WorkBuddy、ZCode 官方 Plugin。
 - **Pack 编写工具链**：内置 `lore validate`、`format`、`i18n sync`，方便沉淀与维护团队知识库。
 
 ## 快速开始
@@ -79,6 +79,7 @@ lore get <practice-id>
 | [Codex](https://lorelum.com/zh/docs/codex) | Skill、主会话 Pack Catalog、会话已读记录、子 Agent 候选提示、compact 后刷新 |
 | [Oh-My-Pi](https://lorelum.com/zh/docs/omp) | Skill、主会话 Pack Catalog、子 Agent 候选（可选 Catalog）、compact 后刷新、todo 提醒 |
 | [Antigravity](https://lorelum.com/zh/docs/agy) | Skill（`/lorelum`）、主会话 Pack Catalog、`run_command` 会话记录、子 Agent 候选（可选 Catalog） |
+| [DeepSeek Harness](https://lorelum.com/zh/docs/dsh) | Skill、主会话 Pack Catalog、shell 自动会话记录、子 Agent 候选（可选 Catalog）、compact 后刷新 |
 | [Cursor](https://lorelum.com/zh/docs/cursor) | Skill、`/lore`、异步主会话 Pack Catalog、Shell 会话记录 |
 | [WorkBuddy](https://lorelum.com/zh/docs/workbuddy) | Skill、`/lore`、主会话 Pack Catalog、Bash 会话记录、compact 后刷新 |
 | [ZCode](https://lorelum.com/zh/docs/zcode) | Skill、`/lore`、主会话 Pack Catalog、Bash 会话记录 |

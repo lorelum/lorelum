@@ -36,6 +36,10 @@ export const guidanceProfiles = {
     description: commandDescription,
     catalog: sharedCatalog,
   },
+  dsh: {
+    description: injectedCatalogDescription,
+    catalog: subagentManagedCatalog,
+  },
   omp: {
     description: `${catalogLead}, or when recording lookup reminders in an omp todo.`,
     catalog: subagentManagedCatalog,

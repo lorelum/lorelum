@@ -13,6 +13,7 @@ icon: Bot
 | Codex | [Codex Plugin](./codex) |
 | Oh-My-Pi | [Oh-My-Pi Plugin](./omp)（命令行简称 `omp`；如需 todo 提醒，请[检查 CLI 版本](#oh-my-pi-todo-提醒所需的-cli)） |
 | Antigravity | [Antigravity Plugin](./agy)（命令行简称 `agy`） |
+| DeepSeek Harness | [DeepSeek Harness Plugin](./dsh)（命令行简称 `dsh`） |
 | Cursor | [Cursor Plugin](./cursor) |
 | WorkBuddy | [WorkBuddy Plugin](./workbuddy) |
 | ZCode | [ZCode Plugin](./zcode) |
@@ -26,19 +27,20 @@ icon: Bot
 
 <div className="[&_table]:min-w-3xl [&_th:first-child]:w-64 [&_td:first-child]:min-w-64">
 
-| 功能 | [Codex](./codex) | [Oh-My-Pi](./omp) | [Antigravity](./agy) | [Cursor](./cursor) | [WorkBuddy](./workbuddy) | [ZCode](./zcode) |
-| --- | :-: | :-: | :-: | :-: | :-: | :-: |
-| Skill 与 CLI `get` / `query` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 主会话自动注入 Pack Catalog | ✓ | ✓ | ✓ | △ | ✓ | ✓ |
-| 将成功 `lore get` 关联到会话 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| 向新子 Agent 提供已读候选 | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
-| 向子 Agent 提供 Pack Catalog（可选） | ✗ | △ | △ | ✗ | ✗ | ✗ |
-| compact 后刷新主会话已读候选 | ✓ | ✓ | ✓ | ✗ | ✓ | ✗ |
+| 功能 | [Codex](./codex) | [Oh-My-Pi](./omp) | [Antigravity](./agy) | [DeepSeek Harness](./dsh) | [Cursor](./cursor) | [WorkBuddy](./workbuddy) | [ZCode](./zcode) |
+| --- | :-: | :-: | :-: | :-: | :-: | :-: | :-: |
+| Skill 与 CLI `get` / `query` | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 主会话自动注入 Pack Catalog | ✓ | ✓ | ✓ | ✓ | △ | ✓ | ✓ |
+| 将成功 `lore get` 关联到会话 | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| 向新子 Agent 提供已读候选 | ✓ | ✓ | ✓ | ✓ | ✗ | ✗ | ✗ |
+| 向子 Agent 提供 Pack Catalog（可选） | ✗ | △ | △ | △ | ✗ | ✗ | ✗ |
+| compact 后刷新主会话已读候选 | ✓ | ✓ | ✓ | △ | ✗ | ✓ | ✗ |
 
 </div>
 
 - **Cursor Catalog（`△`）**：Cursor 的启动 Hook 异步执行，首轮可能尚不可见；看不到 Catalog 且需要发现 Pack 时，Skill 会自动列一次本地 Pack（已知精确 ID 直读时会跳过）。
-- **子 Agent Pack Catalog（`△`）**：在 Oh-My-Pi 和 Antigravity 中，子 Agent 默认只收主会话的已读候选、不收 Pack Catalog。如需同时注入目录元数据，在[配置](./configuration#子-agent-pack-目录)中设 `agent.subagentPackCatalog: true`。
+- **子 Agent Pack Catalog（`△`）**：在 Oh-My-Pi、Antigravity 和 DeepSeek Harness 中，子 Agent 默认只收主会话的已读候选、不收 Pack Catalog。如需同时注入目录元数据，在[配置](./configuration#子-agent-pack-目录)中设 `agent.subagentPackCatalog: true`。
+- **DeepSeek Harness**：shell 工具中的每条 `lore` 命令都会自动关联当前会话（由 DeepSeek Harness 提供会话 ID，命令前不额外插入变量）。compact 后刷新（`△`）在长期运行的桌面版与 `dsh web` 会话中生效，把 `/compact` 作为独立 headless 任务执行不会把已读候选带入后续进程。安装与沙箱权限详见 [DeepSeek Harness 指南](./dsh)。
 - **Oh-My-Pi todo 提醒**：在 Oh-My-Pi 中可在 todo 步骤写 `[query: 具体问题]` 或 `[get: 精确.practice.id]`，用独立的 Bash 命令 `lore query "..." --todo P1` / `lore get <id> --todo P2` 执行，不再适用时运行 `lore reminder dismiss P2`。
 
 ## 会话中的已读候选
@@ -53,7 +55,7 @@ icon: Bot
 
 ### 为什么命令前会出现环境变量赋值
 
-在支持 shell 会话关联的宿主（Codex、Oh-My-Pi、Antigravity、Cursor、WorkBuddy、ZCode）中，当命令命中 [`agent.shellSessionInjection`](./configuration#agent-shell-会话身份)（默认 `lore-only`）时，Plugin 的前置 Hook 会在命令前加上 `LORELUM_HOST_KEY=<宿主>` 与 `LORELUM_HOST_SESSION_ID=<会话 ID>`（macOS/Linux 与 Git Bash 使用 `export`，受支持的 Windows PowerShell 使用 `$env:`，Oh-My-Pi 外部 shell 可用 `agent.omp.shell` 覆盖）。
+在通过改写 shell 命令关联会话的宿主（Codex、Oh-My-Pi、Antigravity、Cursor、WorkBuddy、ZCode）中，当命令命中 [`agent.shellSessionInjection`](./configuration#agent-shell-会话身份)（默认 `lore-only`）时，Plugin 的前置 Hook 会在命令前加上 `LORELUM_HOST_KEY=<宿主>` 与 `LORELUM_HOST_SESSION_ID=<会话 ID>`（macOS/Linux 与 Git Bash 使用 `export`，受支持的 Windows PowerShell 使用 `$env:`，Oh-My-Pi 外部 shell 可用 `agent.omp.shell` 覆盖）。
 
 - 这两个变量只是用来把成功的 `lore get` 关联到当前对话的标识，**不是凭据**。
 - 该改写不会改变或绕过宿主原有的权限审批与沙箱策略（部分宿主如 Antigravity 会在改写发生时显示一行透明提示）。

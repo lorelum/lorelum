@@ -430,7 +430,7 @@ lore trigger explain [paths...] [options]
 | --- | --- |
 | `--event <event>` | Deterministic trigger event checkpoint to evaluate. Values: before_delivery \| before_commit \| before_push. |
 | `--workspace <dir>` | Workspace directory used to resolve relative paths and ProjectContext. |
-| `--host <host-key>` | Optional host key to inspect read/trigger session state (pair with --session). Values: agy \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--host <host-key>` | Optional host key to inspect read/trigger session state (pair with --session). Values: agy \| codex \| cursor \| dsh \| workbuddy \| zcode \| omp. |
 | `--session <session-id>` | Optional session ID to inspect read/trigger session state (pair with --host). |
 | `--store-root <path>` | Use an explicit LocalStore directory instead of the user-level default. |
 | `--project-root <path>` | Use the directory that directly contains .lorelum as the ProjectContext leaf. |
@@ -746,7 +746,7 @@ lore hint list [options]
 
 | 选项 | 说明 |
 | --- | --- |
-| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| codex \| cursor \| dsh \| workbuddy \| zcode \| omp. |
 | `--session <session-id>` | Target host session ID when running outside a host-bound shell (pair with --host). |
 
 **约束说明**
@@ -774,7 +774,7 @@ lore hint clear [options]
 
 | 选项 | 说明 |
 | --- | --- |
-| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| codex \| cursor \| dsh \| workbuddy \| zcode \| omp. |
 | `--session <session-id>` | Target host session ID when running outside a host-bound shell (pair with --host). |
 
 **约束说明**
@@ -808,7 +808,7 @@ lore hint drop <practice-id> [options]
 
 | 选项 | 说明 |
 | --- | --- |
-| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| codex \| cursor \| dsh \| workbuddy \| zcode \| omp. |
 | `--session <session-id>` | Target host session ID when running outside a host-bound shell (pair with --host). |
 
 **约束说明**
@@ -841,7 +841,7 @@ lore hint pin <practice-id> [options]
 
 | 选项 | 说明 |
 | --- | --- |
-| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| codex \| cursor \| dsh \| workbuddy \| zcode \| omp. |
 | `--session <session-id>` | Target host session ID when running outside a host-bound shell (pair with --host). |
 
 **约束说明**
@@ -875,7 +875,7 @@ lore hint unpin <practice-id> [options]
 
 | 选项 | 说明 |
 | --- | --- |
-| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| codex \| cursor \| workbuddy \| zcode \| omp. |
+| `--host <host-key>` | Target host key when running outside a host-bound shell (pair with --session). Values: agy \| codex \| cursor \| dsh \| workbuddy \| zcode \| omp. |
 | `--session <session-id>` | Target host session ID when running outside a host-bound shell (pair with --host). |
 
 **约束说明**

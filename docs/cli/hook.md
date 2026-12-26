@@ -66,6 +66,18 @@ task/eval 的实际派发通过原生 child registry ID 交接源头 Main sessio
 
 安装与用户操作见[omp 用户指南](https://lorelum.com/zh/docs/omp)，源码验收见[Plugin 开发指南](../development/plugins.md#omp-checkout-install)。
 
+## dsh extension bridge
+
+`lore hook dsh` 供 DeepSeek Harness 的原生 Cordis 插件调用，接受与 omp bridge 相同形状的 `catalog`（`agentKind`、`sessionId`、`checkUpdates`）与 `read-hints` 请求，响应、预算、子 Agent Catalog 开关、更新提醒资格与非阻塞降级都与上节一致，诊断前缀为 `lore hook dsh degraded: `，候选按 hostKey `dsh` 读取。两个端点共用 `packages/cli/src/hook/hosts/extension-bridge.ts`。
+
+```sh
+printf '%s\n' '{"event":"catalog","agentKind":"main"}' | lore hook dsh
+```
+
+dsh 禁止插件改写工具参数，所以该 bridge 不接受 `shell`（也不接受 omp 的 reminder 请求），未支持事件按降级处理。会话关联改由 CLI 自身完成：未设置有效的 `LORELUM_HOST_KEY`/`LORELUM_HOST_SESSION_ID` 时，若环境含 dsh shell 工具注入的 `DSH_SHELL=1` 与有效 `DSH_SESSION_ID`，`sessionRefFromEnvironment` 推导 `{ hostKey: "dsh", sessionId }`。因此 dsh 中所有 shell `lore` 命令都带会话身份，`agent.shellSessionInjection` 对 dsh 无作用。
+
+插件在每个会话第一次 `system-prompt/assemble` 时读取一次（主会话带 `checkUpdates`），主会话 `compaction/end` 成功后的下一次 assembly 或同一步 `agent/request`（覆盖 `agent/pre-step` 自动压缩与 `agent/request-error` 溢出重试压缩，在宿主同步 `refreshContext()` 前执行）同时读取本会话 read-hints；子 Agent 用 `ctx.subagents.rootOf()` 的根会话读取 read-hints。结果经 `ctx.systemPrompt.context` 作为宿主管理的会话快照提供。安装与用户操作见[dsh 用户指南](https://lorelum.com/zh/docs/dsh)，源码验收见[Plugin 开发指南](../development/plugins.md#deepseek-harness-dsh-checkout-install)。
+
 ## 共用的会话关联
 
 `lore get` 成功后的候选报告由 CLI 发往已经运行的 Backend，Backend 负责把可关联的读取保存在通用会话目录；宿主 Hook 只映射事件、传递会话身份或读取有界候选提示。无法关联或 Backend 不可达时可漏记，`get` 的结果与退出码不变。Backend 的[公共会话模块](../../packages/backend/src/modules/sessions/README.md)拥有显式身份与活动窗口后备，不在某个宿主 Plugin 里另存清单。

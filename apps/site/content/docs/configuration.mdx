@@ -13,7 +13,7 @@ Lorelum works out of the box with no config file. User-level settings live in `~
 | Turn off background CLI update notices | `updates.autoCheck` | `true` | Next call |
 | Pass session ID to indirect shell scripts | `agent.shellSessionInjection` | `lore-only` | Next Hook |
 | Override Oh-My-Pi external shell syntax | `agent.omp.shell` | Auto-detect | Next Hook |
-| Also inject Pack Catalog into subagents (Oh-My-Pi / Antigravity) | `agent.subagentPackCatalog` | `false` | Next subagent / refresh |
+| Also inject Pack Catalog into subagents (Oh-My-Pi / Antigravity / DeepSeek Harness) | `agent.subagentPackCatalog` | `false` | Next subagent / refresh |
 | Switch default vector method | `query.retrievalMethod` | `multi-view-vector` | Next query/index |
 | Bound query wait / allow partial results | `query.maxWaitMs`, `query.minCoveragePercent` | `3000`, `0` | Next query |
 | Use a local model file or HTTPS mirror | `embedding.*` | Auto-download | Restart Backend |
@@ -60,7 +60,7 @@ Note: for `cmd`, multi-line commands or commands using `%LORELUM_HOST_*%` expans
 
 ## Subagent Pack Catalog
 
-Applies only to [Oh-My-Pi](./omp) and [Antigravity](./agy). Main always receives the Pack Catalog; subagents receive originating-Main read hints by default. To also give subagents Pack Catalog routing metadata (never full Practice bodies):
+Applies only to [Oh-My-Pi](./omp), [Antigravity](./agy), and [DeepSeek Harness](./dsh). Main always receives the Pack Catalog; subagents receive originating-Main read hints by default. To also give subagents Pack Catalog routing metadata (never full Practice bodies):
 
 ```yaml
 agent:

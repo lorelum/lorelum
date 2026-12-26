@@ -1,0 +1,37 @@
+{
+  "name": "lorelum",
+  "version": "0.1.0-beta.1",
+  "description": "Lorelum Pack Catalog, read-Practice hints, and retrieval Skill for DeepSeek Harness",
+  "license": "LicenseRef-Apache-2.0-NC",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lorelum/lorelum.git",
+    "directory": "plugins/dsh/lorelum"
+  },
+  "files": [
+    "lib/*.js",
+    "skills",
+    "locale",
+    "assets",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": "./lib/index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./locale/*.json": "./locale/*.json",
+    "./package.json": "./package.json"
+  },
+  "icon": "./assets/lorelum-icon.svg",
+  "engines": {
+    "dsh": ">=0.3.0-rc.4 <0.4.0"
+  },
+  "dsh": {
+    "manifestVersion": 1,
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}

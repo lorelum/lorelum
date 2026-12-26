@@ -12,11 +12,11 @@ class MemoryWriter {
 }
 
 describe("Hook command selection", () => {
-  test("exposes exactly the six supported host keys", () => {
-    expect([...HOST_KEYS]).toEqual(["agy", "codex", "cursor", "workbuddy", "zcode", "omp"]);
+  test("exposes exactly the seven supported host keys", () => {
+    expect([...HOST_KEYS]).toEqual(["agy", "codex", "cursor", "dsh", "workbuddy", "zcode", "omp"]);
   });
 
-  test.each(["agy", "codex", "cursor", "workbuddy", "zcode", "omp"] as const)(
+  test.each(["agy", "codex", "cursor", "dsh", "workbuddy", "zcode", "omp"] as const)(
     "%s accepts Store overrides in either position and preserves its host identity",
     (host) => {
       expect(parseHookInvocation(["hook", host, "--store-root", "isolated-store"])).toEqual({

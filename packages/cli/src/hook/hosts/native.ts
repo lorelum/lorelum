@@ -27,7 +27,7 @@ interface NativeInput {
 }
 
 interface NativeHostSpec {
-  readonly hostKey: Exclude<HostKey, "agy" | "omp">;
+  readonly hostKey: Exclude<HostKey, "agy" | "dsh" | "omp">;
   readonly label: string;
   readonly sessionStartEvent: "SessionStart" | "sessionStart";
   readonly preToolEvents: ReadonlySet<string>;
@@ -152,7 +152,7 @@ const NOOP_POST_AND_SUBAGENT = new Set([
   "subagentStart",
 ]);
 
-function standardSessionStart(hostKey: Exclude<HostKey, "agy" | "omp">) {
+function standardSessionStart(hostKey: Exclude<HostKey, "agy" | "dsh" | "omp">) {
   return (input: NativeInput) => {
     const session = parseSessionRef(hostKey, input.session_id);
     return {

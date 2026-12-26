@@ -22,6 +22,7 @@ const manifests: Readonly<Record<Artifact, string>> = {
   cursor: "plugins/cursor/lorelum/.cursor-plugin/plugin.json",
   workbuddy: "plugins/workbuddy/lorelum/.codebuddy-plugin/plugin.json",
   omp: "plugins/omp/lorelum/package.json",
+  dsh: "plugins/dsh/lorelum/package.json",
 };
 const marketplaces: Partial<Readonly<Record<Artifact, string>>> = {
   zcode: "marketplace.json",
@@ -350,7 +351,7 @@ describe("release version planning", () => {
   });
 
   test("updates each host's own native manifest and marketplace entry only", async () => {
-    const hosts: Artifact[] = ["agy", "codex", "zcode", "cursor", "workbuddy", "omp"];
+    const hosts: Artifact[] = ["agy", "codex", "zcode", "cursor", "workbuddy", "omp", "dsh"];
     await Promise.all(
       hosts.map(async (artifact) => {
         const testFiles = fixture();
@@ -370,7 +371,8 @@ describe("release version planning", () => {
           if (expected.includes(resolve(testFiles.root, path))) continue;
           expect(testFiles.get(path)).toBe(before.get(path)!);
         }
-        if (artifact === "codex" || artifact === "agy") expect(edits).toHaveLength(1);
+        if (artifact === "codex" || artifact === "agy" || artifact === "dsh")
+          expect(edits).toHaveLength(1);
       }),
     );
   });

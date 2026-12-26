@@ -1,0 +1,101 @@
+---
+title: DeepSeek Harness
+description: 在 DeepSeek Harness（桌面版、dsh web 与 dsh headless）中安装并使用官方 Lorelum Plugin。
+icon: Plug
+---
+
+DeepSeek Harness（命令行：`dsh`）按 profile 独立管理插件：桌面版使用 `desktop`，`dsh web` 和 `dsh headless` 各有各自的 profile。在你实际使用的每个 profile 中各安装一次 Lorelum 即可。
+
+## 开始之前
+
+先完成[快速开始](./quickstart)，确保已安装支持 `lore hook dsh` 的 `lore` CLI 和至少一个 Pack。本插件支持 DeepSeek Harness `0.3.x`（`0.3.0-rc.4` 及以上）。安装或更新 `lore` 后，完全退出并重新打开桌面版，让它读到新的 `PATH`。
+
+## 安装
+
+### 桌面版
+
+打开 **Plugins → Add plugin**，输入下面的地址并确认：
+
+```text
+github:lorelum/lorelum#main&path:/plugins/dsh/lorelum
+```
+
+插件直接从 Git 安装，没有运行时依赖或构建步骤，桌面版也自带 `pnpm`，无需额外配置。安装后新建会话即可生效。
+
+### CLI profile（`dsh web` / `dsh headless`）
+
+需要本机 `PATH` 中有 `pnpm`（或在 DeepSeek Harness 中配置了 `pnpmCommand`）：
+
+```sh
+# macOS / Linux
+dsh plugin --profile web add "github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"
+dsh plugin --profile headless add "github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"
+```
+
+```powershell
+# Windows（PowerShell）
+dsh plugin --profile web add '"github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"'
+dsh plugin --profile headless add '"github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"'
+```
+
+### 通过终端为桌面版安装
+
+如果更习惯在终端安装，先完全退出 DeepSeek Harness 桌面版，再用它自带的 CLI 执行：
+
+```sh
+# macOS
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" plugin --profile desktop add "github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"
+```
+
+```powershell
+# Windows（PowerShell）
+& "<安装目录>\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add '"github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"'
+```
+
+## 使用 Lorelum
+
+新建会话后正常工作即可，也可以直接提出要求：
+
+```text
+用 Lorelum 检查这次设计或评审相关的 Practice。
+```
+
+- 主会话在第一次模型请求前会自动收到 Pack Catalog；上下文压缩后，下一次模型请求会自动刷新 Catalog 与本会话已读候选。
+- 通过 `subagent` 或 `subagent_fork` 启动的子 Agent 默认收到源头主会话的已读候选；如需同时给子 Agent 提供 Pack Catalog，在[配置](./configuration#子-agent-pack-目录)中设置 `agent.subagentPackCatalog: true`。
+- shell 工具中运行的每条 `lore` 命令都会自动关联到当前会话（命令前不会额外插入环境变量，[`agent.shellSessionInjection`](./configuration#agent-shell-会话身份) 不适用于 DeepSeek Harness）。
+
+## 沙箱权限
+
+DeepSeek Harness 默认的 `workspace-write` 预设会限制 shell 命令访问工作区之外的路径，Lorelum 不会修改你的权限设置：
+
+- **Windows**：默认沙箱会阻止 shell 工具启动 `lore`（Pack Catalog 和 Skill 仍正常）。如需让 Agent 在 shell 里执行 `lore query` 和 `lore get`，请用 DeepSeek Harness 自己的权限控制放宽当前会话，例如 `/permission danger-full-access`。
+- **macOS**：`lore pack list`、`lore get` 以及在本地 Backend 已于外部运行时的 `lore query` 在 `workspace-write` 下可正常使用；如果 `lore query` 需要在沙箱内拉起 Backend 或写入 `~/.lorelum`，请先在普通终端运行 `lore backend start`，或放宽当前会话的权限预设。
+
+## 支持的功能
+
+- **支持**：Lorelum Skill、CLI `get`/`query`、主会话 Pack Catalog（含可选 CLI 更新提醒）、shell 中所有 `lore` 命令的自动会话记录、子 Agent 源头主会话已读候选、可选的子 Agent Pack Catalog，以及主会话压缩后刷新。
+- **限制**：`dsh headless` 每次调用是独立进程，把手动 `/compact` 单独作为一个 headless 任务执行后，再恢复该会话不会带回旧已读候选（任务运行中触发的压缩可正常恢复；桌面版和 `dsh web` 不受影响）。
+- 会话已读候选的通用机制见[接入 Agent](./agent-setup#会话中的已读候选)，各宿主对比见[功能对比表](./agent-setup#宿主功能对比)。
+
+## 更新
+
+在 **Plugins** 页面点击更新，或重新运行同一条 `dsh plugin … add` 命令。更新后新建会话即可生效。
+
+## 卸载
+
+在 **Plugins** 页面移除 Lorelum，或执行：
+
+```sh
+dsh plugin --profile <name> remove lorelum
+```
+
+`lore` CLI、已安装 Pack 与 Backend 数据均会保留。
+
+## 故障排查
+
+1. 确认 **Plugins** 页面（或对应 profile 的 `package.json`）中已安装并启用 `lorelum`。
+2. 确认在 DeepSeek Harness 的 shell 中运行 `lore --version` 可用且支持 `lore hook dsh`，然后完全重启桌面版并新建会话。
+3. 若 Agent 在 shell 中运行 `lore` 报权限或拒绝访问错误，见[沙箱权限](#沙箱权限)。
+4. 若子 Agent 没有收到已读候选，确认主会话执行 `lore get` 时本地 Backend 正在运行。
+
+查询或模型问题见[故障排查](./troubleshooting)。

@@ -13,7 +13,7 @@ Lorelum 开箱即用，无需先建配置文件。需要自定义时，编辑用
 | 关闭后台 CLI 更新提醒 | `updates.autoCheck` | `true` | 下次调用 |
 | 让间接调用 `lore` 的脚本也带会话身份 | `agent.shellSessionInjection` | `lore-only` | 下次 Hook |
 | 覆盖 Oh-My-Pi 外部 shell 语法 | `agent.omp.shell` | 自动识别 | 下次 Hook |
-| 给子 Agent 也注入 Pack Catalog（Oh-My-Pi / Antigravity） | `agent.subagentPackCatalog` | `false` | 下次子会话 / 刷新 |
+| 给子 Agent 也注入 Pack Catalog（Oh-My-Pi / Antigravity / DeepSeek Harness） | `agent.subagentPackCatalog` | `false` | 下次子会话 / 刷新 |
 | 切换默认向量检索方法 | `query.retrievalMethod` | `multi-view-vector` | 下次 query/index |
 | 控制查询等待时间与部分覆盖率 | `query.maxWaitMs`、`query.minCoveragePercent` | `3000`、`0` | 下次 query |
 | 指定本地模型路径或下载镜像 | `embedding.*` | 自动下载 | 重启 Backend |
@@ -60,7 +60,7 @@ agent:
 
 ## 子 Agent Pack 目录
 
-仅由 [Oh-My-Pi](./omp) 与 [Antigravity](./agy) 读取。主会话始终获得 Pack Catalog，子 Agent 默认只收源头主会话的已读候选。如需让子 Agent 也看到 Pack 目录元数据（不注入正文）：
+仅由 [Oh-My-Pi](./omp)、[Antigravity](./agy) 与 [DeepSeek Harness](./dsh) 读取。主会话始终获得 Pack Catalog，子 Agent 默认只收源头主会话的已读候选。如需让子 Agent 也看到 Pack 目录元数据（不注入正文）：
 
 ```yaml
 agent:

@@ -1,0 +1,101 @@
+---
+title: DeepSeek Harness
+description: Install and use the official Lorelum Plugin in DeepSeek Harness (Desktop, dsh web, and dsh headless).
+icon: Plug
+---
+
+DeepSeek Harness (CLI: `dsh`) manages plugins separately per profile: the desktop app uses `desktop`, while `dsh web` and `dsh headless` each have their own. Install Lorelum in every profile you use.
+
+## Before you start
+
+Complete [Quickstart](./quickstart) with a `lore` CLI release that supports `lore hook dsh` and at least one installed Pack. This plugin targets DeepSeek Harness `0.3.x` (`0.3.0-rc.4` or later). After installing or updating `lore`, fully quit and reopen the desktop app so it picks up the updated `PATH`.
+
+## Install
+
+### Desktop app
+
+Open **Plugins → Add plugin**, enter the spec below, and confirm:
+
+```text
+github:lorelum/lorelum#main&path:/plugins/dsh/lorelum
+```
+
+The plugin installs directly from Git with no runtime dependencies or build step, and the desktop app bundles its own `pnpm`. Start a new session after installing.
+
+### CLI profiles (`dsh web` / `dsh headless`)
+
+Requires `pnpm` on `PATH` (or configured via `pnpmCommand` in DeepSeek Harness):
+
+```sh
+# macOS / Linux
+dsh plugin --profile web add "github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"
+dsh plugin --profile headless add "github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"
+```
+
+```powershell
+# Windows (PowerShell)
+dsh plugin --profile web add '"github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"'
+dsh plugin --profile headless add '"github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"'
+```
+
+### Installing into the desktop profile from a terminal
+
+If you prefer the command line, fully quit DeepSeek Harness first and run its bundled CLI:
+
+```sh
+# macOS
+"/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh" plugin --profile desktop add "github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"
+```
+
+```powershell
+# Windows (PowerShell)
+& "<install directory>\resources\runtime\cli\bin\dsh.cmd" plugin --profile desktop add '"github:lorelum/lorelum#main&path:/plugins/dsh/lorelum"'
+```
+
+## Use Lorelum
+
+Start a new session and work normally, or ask explicitly:
+
+```text
+Use Lorelum to check relevant Practices before we design or review this change.
+```
+
+- Main sessions receive the Pack Catalog before the first model request, and refresh both the Catalog and read candidates automatically after context compaction.
+- Subagents started with `subagent` or `subagent_fork` receive originating-Main read hints by default; set `agent.subagentPackCatalog: true` in [Configuration](./configuration#subagent-pack-catalog) to also give them the Pack Catalog.
+- Every `lore` command in the shell tool links to the calling session automatically (no environment assignments are prepended, and [`agent.shellSessionInjection`](./configuration#agent-shell-session-identity) does not apply).
+
+## Sandbox permissions
+
+DeepSeek Harness's default `workspace-write` preset restricts what shell commands can access outside your workspace. Lorelum never changes your permission settings:
+
+- **Windows:** The default sandbox blocks starting `lore` from the shell tool (the Pack Catalog and Skill still work). Widen the session's permission—for example `/permission danger-full-access`—when you want the agent to run `lore query` and `lore get`.
+- **macOS:** `lore pack list`, `lore get`, and `lore query` (when the local Backend is already running) work under `workspace-write`. If `lore query` needs to start the Backend or write under `~/.lorelum`, run `lore backend start` in a normal terminal first or widen the session's permission preset.
+
+## Supported features
+
+- **Included:** Lorelum Skill, CLI `get`/`query`, Main Pack Catalog (with optional CLI update notices), automatic session read recording for all shell `lore` calls, originating-Main read hints for subagents, opt-in subagent Pack Catalog, and Main post-compaction refresh.
+- **Limits:** In `dsh headless`, each invocation is a separate process, so running `/compact` as its own standalone headless task does not carry read hints into a later resumed process (compaction during an active task recovers normally; desktop and `dsh web` sessions are unaffected).
+- Shared session read-hint behavior is documented in [Agent integration](./agent-setup#session-read-hints). Compare all hosts in the [capability matrix](./agent-setup#host-capabilities).
+
+## Update
+
+Use the update action on the **Plugins** page, or re-run the same `dsh plugin … add` command. Start a new session afterward.
+
+## Uninstall
+
+Remove Lorelum from the **Plugins** page, or run:
+
+```sh
+dsh plugin --profile <name> remove lorelum
+```
+
+Your `lore` CLI, installed Packs, and Backend data remain intact.
+
+## Troubleshooting
+
+1. Confirm `lorelum` is listed and enabled on the **Plugins** page (or in the profile's `package.json`).
+2. Confirm `lore --version` works in DeepSeek Harness's shell and supports `lore hook dsh`, then fully restart the desktop app and start a new session.
+3. If `lore` fails with a permission error inside the agent's shell, see [Sandbox permissions](#sandbox-permissions).
+4. If subagents miss read hints, make sure the local Backend was running when Main ran `lore get`.
+
+For query or model issues, see [Troubleshooting](./troubleshooting).

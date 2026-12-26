@@ -11,8 +11,8 @@ async function temporaryDirectory(): Promise<string> {
   return realpath(await mkdtemp(join(tmpdir(), "lorelum-sessions-")));
 }
 
-test("accepts exactly the six supported session host keys across config and backend", () => {
-  const expected = ["agy", "codex", "cursor", "workbuddy", "zcode", "omp"] as const;
+test("accepts exactly the seven supported session host keys across config and backend", () => {
+  const expected = ["agy", "codex", "cursor", "dsh", "workbuddy", "zcode", "omp"] as const;
   expect([...SESSION_HOST_KEYS]).toEqual([...expected]);
   expect([...hostKeySchema.options]).toEqual([...expected]);
   expect(hostKeySchema.safeParse("removed-host").success).toBe(false);
