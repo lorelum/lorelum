@@ -22,7 +22,7 @@ lore query "Switching accounts in the dashboard lets an older fetch overwrite th
 lore query "The checkout form parses a user-supplied return URL before redirecting. How should we validate redirect targets safely?"
 ```
 
-- **Read before applying:** Use default text output (`--verbose` for all fields, `--json` only for structured parsing or protocol checks). Run each `lore get <practice-id>` as its own standalone command and read the full Practice before applying it—when reading multiple Practices, issue separate `lore get` tool calls (in parallel where supported) rather than chaining them in one shell command or combining with file dumps, diffs, or `lore pack list`, and never truncate `lore get` output with `head`, `tail`, or `sed`.
+- **Read before applying:** Read default `lore query` text directly instead of piping it through filters like `grep practiceId` (users configure `query.textFormat` if they want a shorter view; pass `--verbose` for all fields, `--json` only for structured parsing or protocol checks). Run each `lore get <practice-id>` as its own standalone command and read the full Practice before applying it—when reading multiple Practices, issue separate `lore get` tool calls (in parallel where supported) rather than chaining them in one shell command or combining with file dumps, diffs, or `lore pack list`, and never truncate `lore get` output with `head`, `tail`, or `sed`.
 - **Command syntax:** Run documented commands (`lore query`, `lore get`, `lore pack list`) directly without checking `--help` first. Only when a task needs an undocumented command or flag, run the narrowest `lore <command> --help` (use `lore --help` only if the command or group is unknown).
 
 ## Use linked Pack resources

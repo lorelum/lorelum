@@ -23,16 +23,17 @@ Backend 配置优先级是：默认值 → YAML section → 允许的环境变�
 
 ## Query 方法与前台预算
 
-semantic query 的方法选择、等待和 partial coverage 策略属于用户级 `query` section：
+`query` 的检索方法、默认文本视图档位、等待和 partial coverage 策略属于用户级 `query` section：
 
 ```yaml
 query:
   retrievalMethod: multi-view-vector
+  textFormat: summary
   maxWaitMs: 3000
   minCoveragePercent: 0
 ```
 
-`maxWaitMs` 是 `0` 到 `120000` 的整数毫秒；Backend 接受 query 后，它只限制当前命令观察 model preparation 和 index progress 的时间，operation 会在后台继续。它不是本地 Backend 启动、连接或 RPC 的 deadline，因此 `0` 表示不额外等待 progress，仍会安全提交或加入 operation，并返回 ready、`preparing` 或 `indexing`。`minCoveragePercent` 是 `0` 到 `100` 的整数百分比；只要已验证 current progress 达到该值，query 就可以返回带 `coverage: "partial"` 和完成/总数的成功结果。`--max-wait-ms`、`--min-coverage-percent` 覆盖一次命令，`--require-complete` 等价于 `100`，且不能与后者同时使用。
+`textFormat` 只接受 `summary`（默认，每条 ready 命中仅输出 `practiceId`、`appliesWhen` 及非默认 `severity`）、`id-only`（仅输出 `practiceId` 及非默认 `severity`）和 `full`（完整数据文本，等价于 `--verbose`）。`query.textFormat` 通过单次调用的共享配置快照读取，作用于默认 semantic query 与 `--mode keyword`，无需重启 Backend；semantic 路径通过 `loadQuerySettings()` 校验 `maxWaitMs`、`minCoveragePercent` 与 `textFormat`，离线 `--mode keyword` 路径通过 `loadQueryTextSettings()` 仅校验 `textFormat`（忽略未使用的 semantic 专属字段 `maxWaitMs`、`minCoveragePercent` 与 `retrievalMethod`）。非法值在连接 Backend 或执行 keyword 查询前映射为 `query.config-invalid`（不静默回退，且命令行参数非法仍优先返回 `usage.invalid`）。单次 `--verbose` 始终覆盖 `textFormat`；`--json` 不受 `textFormat` 或 `--verbose` 影响。`maxWaitMs` 是 `0` 到 `120000` 的整数毫秒；Backend 接受 query 后，它只限制当前命令观察 model preparation 和 index progress 的时间，operation 会在后台继续。它不是本地 Backend 启动、连接或 RPC 的 deadline，因此 `0` 表示不额外等待 progress，仍会安全提交或加入 operation，并返回 ready、`preparing` 或 `indexing`。`minCoveragePercent` 是 `0` 到 `100` 的整数百分比；只要已验证 current progress 达到该值，query 就可以返回带 `coverage: "partial"` 和完成/总数的成功结果。`--max-wait-ms`、`--min-coverage-percent` 覆盖一次命令，`--require-complete` 等价于 `100`，且不能与后者同时使用。
 
 `retrievalMethod` 只接受 `multi-view-vector`（默认）和 `single-vector`；`simple`、`multi-view` 等旧名称不是 alias。普通 semantic query、`index status/build/rebuild` 与安装后的 `indexSync` 每次调用都读取该值。普通查询按方法选择请求排序：多视图用 `rrf60`，单向量用 `vector`。显式 `--mode multi-view-vector` 或 `--mode single-vector` 只为本次查询选择纯向量排序，跳过被覆盖的方法校验。等待和 coverage 仍由原 loader 校验。`ranking` 属于请求，不是 YAML 设置，也不参与向量 Profile 身份。`index operation <id>` 仍观察已接受 operation 的原目标。非法方法配置在消费边界映射为 `query.config-invalid`；Pack canonical commit 已成功时，同步失败只进入 `indexSync.failed`。离线 keyword 路径不消费或校验 semantic 方法值。
 

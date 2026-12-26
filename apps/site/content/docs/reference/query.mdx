@@ -26,7 +26,7 @@ lore query "token session cookie" --mode keyword
 
 ## Results and non-terminal states
 
-- **Ready (`exit 0`):** Returns ranked summaries (`practiceId`, `title`, `stage`, `appliesWhen`, plus non-empty `techStack` and non-default `severity`; pass `--verbose` or `--json` for all fields). Pass selected IDs to [`lore get`](./get). When coverage is `partial`, `--verbose` and `--json` include `indexedPracticeCount`, `totalPracticeCount`, and `operationId` (default text omits `operationId`).
+- **Ready (`exit 0`):** Returns ranked summaries controlled by `query.textFormat` in `~/.lorelum/config.yaml` (default `summary`: `practiceId`, `appliesWhen`, and non-default `severity`; `id-only`: `practiceId` and non-default `severity`; `full`: all text fields). Pass `--verbose` to override to full text for one call, or `--json` for the complete JSON envelope regardless of `query.textFormat`. Pass selected IDs to [`lore get`](./get). When coverage is `partial`, `--verbose` and `--json` include `indexedPracticeCount`, `totalPracticeCount`, and `operationId` (default `summary`/`id-only` text keeps progress counts and omits `operationId`).
 - **Empty (`exit 0`):** Returns `data.empty` with `reason` (`"corpus-empty"` when no active Practices exist, or `"empty"` when nothing matched), `nextAction: "finish-lookup"`, and a readable `message`. Scripts should branch on `reason`/`nextAction`, not parse `message`. For `corpus-empty`, install relevant Packs; for `empty`, refine the query once if important context was missing.
 - **Preparing / indexing (`exit 1`, `ok: true`):**
   - `state: "preparing"` — model is downloading/loading; run `lore model status` / `lore model load`, then retry.
@@ -36,7 +36,7 @@ lore query "token session cookie" --mode keyword
 
 | Error code | Action |
 | --- | --- |
-| `query.config-invalid` | Fix or remove invalid `query.retrievalMethod` in `~/.lorelum/config.yaml` (`single-vector` or `multi-view-vector`). |
+| `query.config-invalid` | Fix or remove invalid `query.*` settings in `~/.lorelum/config.yaml` (such as `query.textFormat`: `summary`, `id-only`, or `full`; `query.retrievalMethod`: `single-vector` or `multi-view-vector`; or integer wait/coverage bounds). |
 | `semantic.index-incompatible` | Check `lore index status` and run `lore index rebuild`. |
 | `embedding.native-resource-invalid` | Reinstall the complete matching CLI archive (including `native/<target>/`). |
 | `embedding.resource-invalid` | Run `lore model status --json`, fix the reported model file, then run `lore model load`. |

@@ -196,7 +196,7 @@ test("logging and settings share one invocation snapshot, including debug", asyn
           const paths = resolveLorelumPaths();
           await mkdir(paths.rootDirectory, { recursive: true });
           const oldConfig = "logging:\\n  level: info\\nquery:\\n  maxWaitMs: 100\\n";
-          const newConfig = "logging:\\n  level: warn\\nquery:\\n  maxWaitMs: 200\\n  retrievalMethod: single-vector\\n";
+          const newConfig = "logging:\\n  level: warn\\nquery:\\n  maxWaitMs: 200\\n  textFormat: id-only\\n  retrievalMethod: single-vector\\n";
           await writeFile(paths.configFile, oldConfig);
           const stderr = { write() {} };
           const first = await createProcessLogRuntime(stderr, createTraceId(), { debug: false, persist: false });
@@ -230,10 +230,10 @@ test("logging and settings share one invocation snapshot, including debug", asyn
     expect(stderr).toBe("");
     expect(exitCode).toBe(0);
     expect(JSON.parse(stdout)).toEqual({
-      firstSettings: { maxWaitMs: 100, minCoveragePercent: 0 },
+      firstSettings: { maxWaitMs: 100, minCoveragePercent: 0, textFormat: "summary" },
       firstMethod: { retrievalMethod: "multi-view-vector" },
-      secondSettings: { maxWaitMs: 200, minCoveragePercent: 0 },
+      secondSettings: { maxWaitMs: 200, minCoveragePercent: 0, textFormat: "id-only" },
       secondMethod: { retrievalMethod: "single-vector" },
-      debugSettings: { maxWaitMs: 200, minCoveragePercent: 0 },
+      debugSettings: { maxWaitMs: 200, minCoveragePercent: 0, textFormat: "id-only" },
     });
   }));
