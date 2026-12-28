@@ -167,8 +167,8 @@ async function embedMissingInputs(
   const uniqueMissing: EmbeddingInput[] = [];
   const seen = new Set<string>();
   for (const input of inputs) {
-    if (!seen.has(input.inputDigest)) {
-      seen.add(input.inputDigest);
+    if (!seen.has(input.textDigest)) {
+      seen.add(input.textDigest);
       uniqueMissing.push(input);
     }
   }
@@ -179,7 +179,7 @@ async function embedMissingInputs(
     // eslint-disable-next-line no-await-in-loop -- the model runtime admits one batch at a time.
     const batch = validateEmbeddingBatch(profile, texts, await embedding.embed(texts));
     for (let i = 0; i < chunk.length; i++) {
-      result.set(chunk[i]!.inputDigest, batch[i]!);
+      result.set(chunk[i]!.textDigest, batch[i]!);
     }
   }
   return result;
@@ -192,32 +192,22 @@ async function vectorsForBatch(
   batch: readonly PracticeVectorProjection[],
 ): Promise<readonly (readonly Float32Array[])[]> {
   const flatInputs = batch.flatMap((document) => document.inputs);
-  const cached = await readSharedEmbeddingVectors(cacheRoot, profile, flatInputs);
-  const missing = flatInputs.filter((input) => !cached.has(input.inputDigest));
+  const cached = await readSharedEmbeddingVectors(
+    cacheRoot,
+    profile,
+    flatInputs.map((input) => input.textDigest),
+  );
+  const missing = flatInputs.filter((input) => !cached.has(input.textDigest));
   const newlyEmbedded =
     missing.length === 0
       ? new Map<string, Float32Array>()
       : await embedMissingInputs(embedding, profile, missing);
   if (newlyEmbedded.size > 0) {
-    const uniqueMissing: EmbeddingInput[] = [];
-    const vectors: Float32Array[] = [];
-    for (const input of missing) {
-      const vec = newlyEmbedded.get(input.inputDigest);
-      if (vec !== undefined) {
-        uniqueMissing.push(input);
-        vectors.push(vec);
-        newlyEmbedded.delete(input.inputDigest);
-        // Also populate lookup map below via `cached`-like combined lookup:
-      }
-    }
-    await writeSharedEmbeddingVectors(cacheRoot, profile, uniqueMissing, vectors);
-    for (let i = 0; i < uniqueMissing.length; i++) {
-      newlyEmbedded.set(uniqueMissing[i]!.inputDigest, vectors[i]!);
-    }
+    await writeSharedEmbeddingVectors(cacheRoot, profile, newlyEmbedded);
   }
   return batch.map((document) =>
     document.inputs.map((input) => {
-      const vector = cached.get(input.inputDigest) ?? newlyEmbedded.get(input.inputDigest);
+      const vector = cached.get(input.textDigest) ?? newlyEmbedded.get(input.textDigest);
       if (vector === undefined) {
         throw new SemanticIndexError("Content-addressed semantic batch vector is missing");
       }
@@ -251,7 +241,7 @@ export class ContentAddressedSemanticProgressService {
   private get documents(): readonly PracticeVectorProjection[] {
     if (this.cachedDocuments === undefined) {
       this.cachedDocuments = this.snapshot.practices.map((practice) =>
-        this.execution.method.projectDocument(practice),
+        this.execution.method.documentProjection.project(practice),
       );
     }
     return this.cachedDocuments;

@@ -1,7 +1,7 @@
-import type { EffectivePractice } from "../../../../local-store";
-import { createEmbeddingInput, createPracticeVectorProjection } from "../../projection-identity";
-import type { EmbeddingInput, PracticeVectorProjection } from "../../representation";
-import type { VectorMethodRecipe } from "../types";
+import type { EffectivePractice } from "../../../local-store";
+import type { EmbeddingInput, PracticeVectorProjection } from "../representation";
+import { createEmbeddingInput, createPracticeVectorProjection } from "./identity";
+import type { DocumentProjection, DocumentProjectionRecipe } from "./types";
 
 /**
  * Views are cut by an estimated token budget, not by a character count: a
@@ -9,6 +9,11 @@ import type { VectorMethodRecipe } from "../types";
  * sooner for CJK text than for Latin text.
  */
 export const SEMANTIC_VIEW_MAX_ESTIMATED_TOKENS = 384;
+
+export const multiViewDocumentProjectionRecipe: DocumentProjectionRecipe = Object.freeze({
+  projectionId: "multi-view-vector",
+  version: 6,
+});
 
 interface MarkdownUnit {
   readonly headingPath: readonly string[];
@@ -194,7 +199,7 @@ function bodyChunkTexts(body: string): readonly string[] {
 
 export function projectMultiViewDocument(
   effective: EffectivePractice,
-  recipe: VectorMethodRecipe,
+  recipe: DocumentProjectionRecipe = multiViewDocumentProjectionRecipe,
 ): PracticeVectorProjection {
   const inputs: EmbeddingInput[] = [];
   const add = (channel: string, texts: readonly string[]): void => {
@@ -207,5 +212,10 @@ export function projectMultiViewDocument(
     splitByTokenBudget(taskCardText(effective.practice), SEMANTIC_VIEW_MAX_ESTIMATED_TOKENS),
   );
   add("body", bodyChunkTexts(effective.practice.body ?? ""));
-  return createPracticeVectorProjection(effective, recipe, inputs);
+  return createPracticeVectorProjection(effective, inputs);
 }
+
+export const multiViewDocumentProjection: DocumentProjection = Object.freeze<DocumentProjection>({
+  recipe: multiViewDocumentProjectionRecipe,
+  project: (practice) => projectMultiViewDocument(practice, multiViewDocumentProjectionRecipe),
+});

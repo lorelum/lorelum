@@ -252,7 +252,7 @@ test.each(semanticDefinitions)(
   },
 );
 
-test("shared vector cache upgrades legacy digest keys and preserves vectors, profile isolation, and access times", async () => {
+test("shared vector cache migrates cleanly from legacy digest schemas to text_digest primary key", async () => {
   const definition = semanticVectorCacheDatabaseDefinition;
   await withMigrationPrefix(definition, 1, async (migrationsFolder) => {
     const connection = openSqliteConnection(":memory:", definition.schema);
@@ -278,25 +278,35 @@ test("shared vector cache upgrades legacy digest keys and preserves vectors, pro
           lastAccessedAt,
         );
       }
+      // Migrating through 0001 -> 0002 drops unmappable legacy rows cleanly and stays idempotent.
       migrateSqlite(connection, definition);
       migrateSqlite(connection, definition);
-      const rows = connection.orm.select().from(embeddingVectors).all();
-      expect(rows).toEqual(
-        ["c".repeat(64), "d".repeat(64)].map((profileId) => ({
-          profileId,
-          inputDigest: digest,
-          encodingId: execution.profile.encodingId,
-          dimensions: 2,
-          normalization: "l2",
-          vector: blob,
-          createdAt,
-          lastAccessedAt,
-        })),
-      );
-      expect(() => connection.orm.insert(embeddingVectors).values(rows[0]!).run()).toThrow();
+      expect(connection.orm.select().from(embeddingVectors).all()).toEqual([]);
+
+      const row = {
+        encodingId: execution.profile.encodingId,
+        dimensions: 2,
+        normalization: "l2",
+        textDigest: "e".repeat(64),
+        vector: blob,
+        createdAt,
+        lastAccessedAt,
+      };
+      connection.orm.insert(embeddingVectors).values(row).run();
+      // Duplicate (encoding_id, dimensions, normalization, text_digest) is rejected by PK.
+      expect(() => connection.orm.insert(embeddingVectors).values(row).run()).toThrow();
+      // Different encodingId or dimensions with the same textDigest coexist cleanly.
       connection.orm
         .insert(embeddingVectors)
-        .values({ ...rows[0]!, inputDigest: "e".repeat(64) })
+        .values({ ...row, encodingId: "f".repeat(64) })
+        .run();
+      connection.orm
+        .insert(embeddingVectors)
+        .values({
+          ...row,
+          dimensions: 4,
+          vector: Buffer.from(new Float32Array([1, 0, 0, 0]).buffer),
+        })
         .run();
       expect(connection.orm.select().from(embeddingVectors).all()).toHaveLength(3);
     } finally {

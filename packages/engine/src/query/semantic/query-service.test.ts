@@ -146,7 +146,7 @@ async function build(
   embedding: EmbeddingPort,
   snapshotIdentity = identity(rootPath),
 ): Promise<void> {
-  const documents = practices.map((item) => execution.method.projectDocument(item));
+  const documents = practices.map((item) => execution.method.documentProjection.project(item));
   const flatInputs = documents.flatMap((doc) => doc.inputs.map((input) => input.text));
   const flatVectors =
     flatInputs.length === 0 ? [] : await embedInBatches(execution.profile, embedding, flatInputs);

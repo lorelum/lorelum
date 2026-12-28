@@ -15,10 +15,10 @@ import {
 import type { VectorPracticeScorer } from "../methods/types";
 import type { EmbeddingProfile } from "../profile";
 import type { DocumentVector } from "../representation";
+import { decodeVectorView } from "../vector";
 import {
   iterateSemanticIndexVectorRows,
   readSemanticIndexMetadata,
-  vectorViewFromBlob,
   type SemanticIndexConnection,
 } from "./database";
 import { isCompatibleMetadata, type SemanticIndexMetadata } from "./metadata";
@@ -87,7 +87,7 @@ function scoreCandidateRows(
       inputKey: row.inputKey,
       channel: row.channel,
       ordinal: row.ordinal,
-      embedding: vectorViewFromBlob(row.vector, metadata.dimensions),
+      embedding: decodeVectorView(row.vector, metadata.dimensions),
     });
   }
   flush();

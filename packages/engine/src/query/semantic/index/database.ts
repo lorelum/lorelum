@@ -12,6 +12,7 @@ import {
 } from "../../../persistence/schemas/semantic-index";
 import { SemanticEmbeddingError, SemanticIndexError } from "../errors";
 import type { DocumentVector, PracticeVectorProjection } from "../representation";
+import { assertNormalizedFloat32Vector, decodeVectorView, encodeVectorBlob } from "../vector";
 import { SEMANTIC_INDEX_VERSION, type SemanticIndexMetadata } from "./metadata";
 
 export type SemanticIndexConnection = SqliteConnection<
@@ -84,39 +85,6 @@ function metadataFromRow(row: MetadataRow | undefined): SemanticIndexMetadata {
   return row as SemanticIndexMetadata;
 }
 
-function vectorBlob(vector: Float32Array): Buffer {
-  return Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
-}
-
-/** Zero-copy Float32Array view when 4-byte aligned, single-copy fallback otherwise. */
-export function vectorViewFromBlob(value: unknown, dimensions: number): Float32Array {
-  const expectedBytes = dimensions * Float32Array.BYTES_PER_ELEMENT;
-  if (!(value instanceof Uint8Array) || value.byteLength !== expectedBytes) {
-    throw new SemanticIndexError("Semantic index vector blob is invalid");
-  }
-  if (value.byteOffset % Float32Array.BYTES_PER_ELEMENT === 0) {
-    return new Float32Array(value.buffer, value.byteOffset, dimensions);
-  }
-  const copy = value.buffer.slice(value.byteOffset, value.byteOffset + expectedBytes);
-  return new Float32Array(copy);
-}
-
-/** Validate finite + L2-normalized Float32Array in place without copying. */
-function validateFloat32Vector(vector: Float32Array, dimensions: number): void {
-  if (vector.length !== dimensions) {
-    throw new SemanticIndexError("Semantic index vector blob is invalid");
-  }
-  let squaredLength = 0;
-  for (let i = 0; i < vector.length; i++) {
-    const item = vector[i]!;
-    if (!Number.isFinite(item)) throw new SemanticIndexError("Semantic index vector is not finite");
-    squaredLength += item * item;
-  }
-  if (Math.abs(Math.sqrt(squaredLength) - 1) >= 0.001) {
-    throw new SemanticIndexError("Semantic index vector is not L2-normalized");
-  }
-}
-
 function validateInputIdentity(row: StoredVectorInputRow): void {
   if (
     row.practiceId.length === 0 ||
@@ -182,7 +150,7 @@ function buildInsertRows(
       const view = document.inputs[v]!;
       const vector = documentVectors[v]!;
       try {
-        validateFloat32Vector(vector, dimensions);
+        assertNormalizedFloat32Vector(vector, dimensions);
       } catch (error) {
         if (error instanceof SemanticIndexError) {
           throw new SemanticEmbeddingError(error.message, { cause: error });
@@ -196,7 +164,7 @@ function buildInsertRows(
         ordinal: view.ordinal,
         contentDigest: document.contentDigest,
         inputDigest: view.inputDigest,
-        vector: vectorBlob(vector),
+        vector: encodeVectorBlob(vector),
       });
     }
   }
@@ -356,8 +324,8 @@ export function verifySemanticIndexIntegrity(connection: SemanticIndexConnection
     let lastPracticeId: string | undefined;
     for (const row of iterateSemanticIndexVectorRows(connection)) {
       validateInputIdentity(row);
-      validateFloat32Vector(
-        vectorViewFromBlob(row.vector, metadata.dimensions),
+      assertNormalizedFloat32Vector(
+        decodeVectorView(row.vector, metadata.dimensions),
         metadata.dimensions,
       );
       rowCount += 1;

@@ -1,8 +1,17 @@
+import { createHash } from "node:crypto";
+
 import { SemanticEmbeddingError } from "./errors";
+
+export const SEMANTIC_NORMALIZATION = "l2" as const;
 
 export interface EncodingContract {
   readonly encodingId: string;
   readonly dimensions: number;
+}
+
+/** Complete vector-space identity for model-level embedding caching and validation. */
+export interface VectorEncodingIdentity extends EncodingContract {
+  readonly normalization: typeof SEMANTIC_NORMALIZATION;
 }
 
 export interface EmbeddingBatch {
@@ -14,6 +23,17 @@ export interface EmbeddingBatch {
 export interface EmbeddingPort {
   readonly maxBatchSize: number;
   embed(inputs: readonly string[]): Promise<EmbeddingBatch>;
+}
+
+/**
+ * Pure domain-separated content hash of an input text sent to the document embedding model.
+ * Independent of retrieval method, document projection version, channel, or ordinal.
+ */
+export function hashEmbeddingText(text: string): string {
+  return createHash("sha256")
+    .update("embedding-text/v1\0", "utf8")
+    .update(text, "utf8")
+    .digest("hex");
 }
 
 export function assertEncodingContract(value: EncodingContract): void {

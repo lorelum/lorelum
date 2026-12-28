@@ -61,7 +61,7 @@ lore --store-root /path/to/store index operation <operation-id>
 }
 ```
 
-`profileId` 由 Engine 根据 encoding 身份、向量维度、method ID、document/query/scoring recipe 版本及 normalization 计算，不是可由用户任意填写的配置项。`vectorCount` 在当前 cache-backed status 中表示已完成索引的 Practice 数，不应作为多视角方法实际 encoding-input 行数；缺少或无法读取 index 时可以省略。
+`profileId` 由 Engine 根据 encoding 身份、向量维度、归一化方式以及文档投影身份与版本（`documentProjectionId`、`documentProjectionVersion`）计算，不含纯查询期拆句、打分或融合版本，也不是可由用户任意填写的配置项。`vectorCount` 在当前 cache-backed status 中表示已完成索引的 Practice 数，不应作为多视角方法实际 encoding-input 行数；缺少或无法读取 index 时可以省略。
 
 ## 数据与恢复
 

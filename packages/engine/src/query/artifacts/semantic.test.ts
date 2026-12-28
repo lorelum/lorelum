@@ -182,7 +182,8 @@ test.each(methodIds)(
       });
       expect(calls.flat()).toHaveLength(
         current.practices.reduce(
-          (count, practice) => count + execution.method.projectDocument(practice).inputs.length,
+          (count, practice) =>
+            count + execution.method.documentProjection.project(practice).inputs.length,
           0,
         ) + execution.method.projectQuery("semantic index").length,
       );

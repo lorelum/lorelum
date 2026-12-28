@@ -72,15 +72,15 @@ Keep source data outside the cache.
       artifactCount: 3,
       keywordArtifactCount: 1,
       semanticArtifactCount: 2,
-      vectorCount: executions.reduce(
-        (count, execution) =>
-          count +
-          snapshot.practices.reduce(
-            (total, practice) => total + execution.method.projectDocument(practice).inputs.length,
-            0,
+      vectorCount: new Set(
+        executions.flatMap((execution) =>
+          snapshot.practices.flatMap((practice) =>
+            execution.method.documentProjection
+              .project(practice)
+              .inputs.map((input) => input.textDigest),
           ),
-        0,
-      ),
+        ),
+      ).size,
     });
     await expect(pruneContentArtifactCache(cache)).resolves.toMatchObject({
       removedArtifactCount: 3,
@@ -244,10 +244,11 @@ test("catalog, vectors, and semantic artifacts retain no ProjectContext source p
     await writeSharedEmbeddingVectors(
       cache,
       execution.profile,
-      resolveVectorRetrievalMethod("multi-view-vector").projectDocument(document).inputs,
-      resolveVectorRetrievalMethod("multi-view-vector")
-        .projectDocument(document)
-        .inputs.map(() => new Float32Array([1, 0])),
+      new Map(
+        resolveVectorRetrievalMethod("multi-view-vector")
+          .documentProjection.project(document)
+          .inputs.map((input) => [input.textDigest, new Float32Array([1, 0])]),
+      ),
     );
 
     const protectedFiles = [
