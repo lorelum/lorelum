@@ -37,22 +37,22 @@ test("loads project-independent user query settings", async () => {
     await expect(loadQuerySettings({ homeDirectory: home })).resolves.toEqual({
       maxWaitMs: 5_000,
       minCoveragePercent: 80,
-      textFormat: "summary",
+      textView: "summary",
     });
   });
 });
 
 test.each(["summary", "id-only", "full"] as const)(
-  "loads valid query.textFormat %s",
-  async (format) => {
+  "loads valid query.textView %s",
+  async (view) => {
     await fixture(async (home, file) => {
-      await writeFile(file, `query:\n  textFormat: ${format}\n`);
+      await writeFile(file, `query:\n  textView: ${view}\n`);
       await expect(loadQuerySettings({ homeDirectory: home })).resolves.toEqual({
         ...DEFAULT_QUERY_SETTINGS,
-        textFormat: format,
+        textView: view,
       });
       await expect(loadQueryTextSettings({ homeDirectory: home })).resolves.toEqual({
-        textFormat: format,
+        textView: view,
       });
     });
   },
@@ -65,29 +65,29 @@ test("loadQueryTextSettings defaults to summary and ignores invalid semantic-onl
     );
     await writeFile(
       file,
-      "query:\n  textFormat: id-only\n  maxWaitMs: -1\n  minCoveragePercent: 200\n  retrievalMethod: invalid\n",
+      "query:\n  textView: id-only\n  maxWaitMs: -1\n  minCoveragePercent: 200\n  retrievalMethod: invalid\n",
     );
     await expect(loadQueryTextSettings({ homeDirectory: home })).resolves.toEqual({
-      textFormat: "id-only",
+      textView: "id-only",
     });
   });
 });
 
 test.each(["compact", "ids", "verbose", "null", "42", "true", "[]", "{}"])(
-  "rejects invalid query.textFormat %s without echoing private values",
+  "rejects invalid query.textView %s without echoing private values",
   async (value) => {
     await fixture(async (home, file) => {
-      await writeFile(file, `query:\n  textFormat: ${value}\n`);
+      await writeFile(file, `query:\n  textView: ${value}\n`);
       for (const load of [loadQuerySettings, loadQueryTextSettings]) {
         try {
           // eslint-disable-next-line no-await-in-loop -- check both consumers on the same invalid file
           await load({ homeDirectory: home });
-          throw new Error("Expected query.textFormat validation to fail.");
+          throw new Error("Expected query.textView validation to fail.");
         } catch (error) {
           expect(error).toBeInstanceOf(CliError);
           if (!(error instanceof CliError)) throw error;
           expect(error.code).toBe("query.config-invalid");
-          expect(error.message).toContain("query.textFormat");
+          expect(error.message).toContain("query.textView");
           expect(error.message).toContain('"summary", "id-only", "full"');
           expect(error.message).toContain(file);
           if (value === "compact" || value === "ids" || value === "verbose") {

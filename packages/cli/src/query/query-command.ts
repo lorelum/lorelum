@@ -406,13 +406,13 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
           retrievalMethod === undefined
             ? DEFAULT_QUERY_SETTINGS
             : ((await services.loadSettings?.(invocation.readConfig)) ?? DEFAULT_QUERY_SETTINGS);
-        const textFormat =
+        const textView =
           retrievalMethod === undefined
             ? (
                 (await services.loadTextSettings?.(invocation.readConfig)) ??
                 DEFAULT_QUERY_TEXT_SETTINGS
-              ).textFormat
-            : settings.textFormat;
+              ).textView
+            : settings.textView;
         const maxWaitMs = maxWaitOverride ?? settings.maxWaitMs;
         const minCoveragePercent =
           invocation.options.requireComplete === true
@@ -452,9 +452,9 @@ export function createQueryCommand(services: QueryCommandServices): CommandDefin
           data,
           ...(dataIsPending(data) ? { exitCode: 1 as const } : {}),
           textRenderer:
-            invocation.options.verbose === true || textFormat === "full"
+            invocation.options.verbose === true || textView === "full"
               ? renderQueryVerboseText
-              : (payload) => renderQueryDecisionText(payload, textFormat),
+              : (payload) => renderQueryDecisionText(payload, textView),
         };
       } catch (error) {
         return throwVisibleQueryError(error);

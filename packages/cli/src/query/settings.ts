@@ -19,11 +19,11 @@ import {
 
 import { CliError } from "../runtime/errors";
 
-export const QUERY_TEXT_FORMATS = Object.freeze(["summary", "id-only", "full"] as const);
-export type QueryTextFormat = (typeof QUERY_TEXT_FORMATS)[number];
+export const QUERY_TEXT_VIEWS = Object.freeze(["summary", "id-only", "full"] as const);
+export type QueryTextView = (typeof QUERY_TEXT_VIEWS)[number];
 
 export interface QueryTextSettings {
-  readonly textFormat: QueryTextFormat;
+  readonly textView: QueryTextView;
 }
 
 export interface QuerySettings extends QueryTextSettings {
@@ -32,13 +32,13 @@ export interface QuerySettings extends QueryTextSettings {
 }
 
 export const DEFAULT_QUERY_TEXT_SETTINGS: QueryTextSettings = Object.freeze({
-  textFormat: "summary",
+  textView: "summary",
 });
 
 export const DEFAULT_QUERY_SETTINGS: QuerySettings = Object.freeze({
   maxWaitMs: 3_000,
   minCoveragePercent: 0,
-  textFormat: DEFAULT_QUERY_TEXT_SETTINGS.textFormat,
+  textView: DEFAULT_QUERY_TEXT_SETTINGS.textView,
 });
 
 export interface SemanticRetrievalSettings {
@@ -114,20 +114,20 @@ function integer(
   return value;
 }
 
-function isQueryTextFormat(value: unknown): value is QueryTextFormat {
-  return typeof value === "string" && QUERY_TEXT_FORMATS.includes(value as QueryTextFormat);
+function isQueryTextView(value: unknown): value is QueryTextView {
+  return typeof value === "string" && QUERY_TEXT_VIEWS.includes(value as QueryTextView);
 }
 
-function textFormat(value: unknown, source: ConfigSource): QueryTextFormat | undefined {
+function textView(value: unknown, source: ConfigSource): QueryTextView | undefined {
   if (value === undefined) return undefined;
-  if (!isQueryTextFormat(value)) {
+  if (!isQueryTextView(value)) {
     const receivedType = configValueType(value);
     invalid({
       kind: "setting",
       source,
-      subject: "query.textFormat",
+      subject: "query.textView",
       reason: "enum",
-      rule: { kind: "enum", values: QUERY_TEXT_FORMATS },
+      rule: { kind: "enum", values: QUERY_TEXT_VIEWS },
       ...(receivedType === undefined ? {} : { receivedType }),
     });
   }
@@ -161,8 +161,8 @@ export async function loadQueryTextSettings(
   const query = await readQuerySection(options, readConfig);
   if (query === undefined) return DEFAULT_QUERY_TEXT_SETTINGS;
   return Object.freeze({
-    textFormat:
-      textFormat(query.section.textFormat, query.source) ?? DEFAULT_QUERY_TEXT_SETTINGS.textFormat,
+    textView:
+      textView(query.section.textView, query.source) ?? DEFAULT_QUERY_TEXT_SETTINGS.textView,
   });
 }
 
@@ -184,8 +184,7 @@ export async function loadQuerySettings(
         coverageRule,
         query.source,
       ) ?? DEFAULT_QUERY_SETTINGS.minCoveragePercent,
-    textFormat:
-      textFormat(query.section.textFormat, query.source) ?? DEFAULT_QUERY_SETTINGS.textFormat,
+    textView: textView(query.section.textView, query.source) ?? DEFAULT_QUERY_SETTINGS.textView,
   });
 }
 

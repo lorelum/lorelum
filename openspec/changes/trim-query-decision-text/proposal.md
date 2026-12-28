@@ -1,10 +1,10 @@
-# Proposal: 精简 `lore query` 默认文本视图为 L2，并新增 `query.textFormat` 可配置档位
+# Proposal: 精简 `lore query` 默认文本视图为 L2，并新增 `query.textView` 可配置档位
 
 ## 变更性质
 
 本变更**引入新的产品行为**：
 1. 将 `lore query` ready 结果的默认 Agent 可读文本视图收敛为 L2（`practiceId` + `appliesWhen` + 非默认 `severity`），省略对选型无增益的 `title`、`stage` 与 `techStack`；
-2. 在 `~/.lorelum/config.yaml` 的 `query` section 新增可选枚举项 `query.textFormat`（`summary` 默认 | `id-only` | `full`），允许用户按自身模型能力自主选择输出精简度；
+2. 在 `~/.lorelum/config.yaml` 的 `query` section 新增可选枚举项 `query.textView`（`summary` 默认 | `id-only` | `full`），允许用户按自身模型能力自主选择输出精简度；
 3. 同步更新宿主 Skill 指引与 CLI/配置文档。
 
 ## 动机与实证依据
@@ -18,7 +18,7 @@
    - 真实多轮 Agent 任务对照（8 个任务 × 4 模型，实时调用 `lore query` & `lore get`）：L0 在弱/中模型上因看不清候选诱发大量误调 `lore get`（单次正文 ~700–1,000+ tok），造成**端到端总 Token 倒挂**（`deepseek-v4.1-flash` 上 L2 误调从 8 次降至 2 次、总耗反省 **28%**；`Gemini Hydrogen (Low)` 上 L2 误调从 4 次降至 0 次、总耗反省 **13%**）。
 3. **但在强模型 + 清晰 ID 场景下，提供可选的 `id-only` 档位具有明确价值**：
    - 在 `issue-pr-etiquette`（100%）和 `backend-engineering`（96.4%）等命名清晰的 Pack 以及旗舰强模型（`Gemini Neon (High)` 多轮 6/6 命中且 0 误调）上，纯 ID 已可获得很高准确率。
-   - 因此最佳产品策略是：**默认 `summary`（L2）保下限，同时开放 `query.textFormat`（`summary` / `id-only` / `full`）把极致省字权交给了解自己模型能力的用户**，并配合官方 Pack 侧持续提升 ID 可判别规范（见 lorelum/lorelum-packs#70）。
+   - 因此最佳产品策略是：**默认 `summary`（L2）保下限，同时开放 `query.textView`（`summary` / `id-only` / `full`）把极致省字权交给了解自己模型能力的用户**，并配合官方 Pack 侧持续提升 ID 可判别规范（见 lorelum/lorelum-packs#70）。
 
 ## 范围
 

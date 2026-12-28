@@ -27,7 +27,7 @@ import {
   loadQuerySettings,
   loadQueryTextSettings,
   loadSemanticRetrievalSettings,
-  type QueryTextFormat,
+  type QueryTextView,
 } from "./settings.js";
 
 const run = (arguments_: readonly string[], options?: Parameters<typeof runCli>[1]) =>
@@ -835,8 +835,8 @@ test("semantic empty results retain corpus proof and degraded context without le
   expect(calls).toBe(1);
 });
 
-test("query.textFormat controls semantic and keyword text views while --verbose overrides and --json stays complete", async () => {
-  let textFormat: QueryTextFormat = "summary";
+test("query.textView controls semantic and keyword text views while --verbose overrides and --json stays complete", async () => {
+  let textView: QueryTextView = "summary";
   const baseHit = queryResult.results[0]!;
   const semanticHits = [
     { ...baseHit, techStack: [...baseHit.techStack] },
@@ -864,8 +864,8 @@ test("query.textFormat controls semantic and keyword text views while --verbose 
     createClient: async () => ({
       query: async () => semanticResult,
     }),
-    loadSettings: async () => ({ ...DEFAULT_QUERY_SETTINGS, textFormat }),
-    loadTextSettings: async () => ({ textFormat }),
+    loadSettings: async () => ({ ...DEFAULT_QUERY_SETTINGS, textView }),
+    loadTextSettings: async () => ({ textView }),
     loadSemanticSettings: async () => DEFAULT_SEMANTIC_RETRIEVAL_SETTINGS,
   });
   const registry = snapshotCommandDefinitions([definition]);
@@ -885,7 +885,7 @@ test("query.textFormat controls semantic and keyword text views while --verbose 
     ["query", "React auth", "--mode", "keyword"],
   ] as const;
 
-  textFormat = "id-only";
+  textView = "id-only";
   await Promise.all(
     modes.map(async (args) => {
       const [output, verboseOutput, jsonOutput] = await Promise.all([
@@ -911,7 +911,7 @@ test("query.textFormat controls semantic and keyword text views while --verbose 
     }),
   );
 
-  textFormat = "full";
+  textView = "full";
   await Promise.all(
     modes.map(async (args) => {
       const fullOutput = await runText(args);
@@ -925,7 +925,7 @@ test("query.textFormat controls semantic and keyword text views while --verbose 
   );
 });
 
-test("invalid query.textFormat fails before Backend or keyword execution without preempting usage.invalid", async () => {
+test("invalid query.textView fails before Backend or keyword execution without preempting usage.invalid", async () => {
   let backendCalls = 0;
   let keywordCalls = 0;
   const definition = createQueryCommand({
@@ -941,10 +941,10 @@ test("invalid query.textFormat fails before Backend or keyword execution without
       throw new Error("must not connect to Backend");
     },
     loadSettings: async () => {
-      throw new CliError("query.config-invalid", "Invalid query.textFormat.");
+      throw new CliError("query.config-invalid", "Invalid query.textView.");
     },
     loadTextSettings: async () => {
-      throw new CliError("query.config-invalid", "Invalid query.textFormat.");
+      throw new CliError("query.config-invalid", "Invalid query.textView.");
     },
     loadSemanticSettings: async () => DEFAULT_SEMANTIC_RETRIEVAL_SETTINGS,
   });
@@ -990,7 +990,7 @@ test("invalid query.textFormat fails before Backend or keyword execution without
   });
 });
 
-test("keyword mode honors query.textFormat while ignoring invalid semantic-only settings", async () => {
+test("keyword mode honors query.textView while ignoring invalid semantic-only settings", async () => {
   const stdout = {
     value: "",
     write(message: string) {
@@ -999,7 +999,7 @@ test("keyword mode honors query.textFormat while ignoring invalid semantic-only 
   };
   const readConfig = async () => ({
     query: {
-      textFormat: "id-only",
+      textView: "id-only",
       maxWaitMs: -1,
       minCoveragePercent: 200,
       retrievalMethod: "invalid",

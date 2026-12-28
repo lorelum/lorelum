@@ -3,7 +3,7 @@ import { DEFAULT_VECTOR_RETRIEVAL_METHOD_ID } from "@lorelum/engine";
 import type { JsonValue } from "../output/protocol.js";
 import { renderStructuredText } from "../output/structured-text.js";
 import type { EmptyQueryExplanation } from "./empty-result.js";
-import type { QueryTextFormat } from "./settings.js";
+import type { QueryTextView } from "./settings.js";
 
 interface QueryTextContext {
   readonly state: "ready" | "degraded";
@@ -44,7 +44,7 @@ export function renderQueryVerboseText(data: JsonValue): string {
 /** The command constructs complete query data before selecting this text view. */
 export function renderQueryDecisionText(
   data: JsonValue,
-  format: Exclude<QueryTextFormat, "full"> = "summary",
+  view: Exclude<QueryTextView, "full"> = "summary",
 ): string {
   const result = data as QueryTextData;
   const context =
@@ -92,7 +92,7 @@ export function renderQueryDecisionText(
         }
       : {}),
     results: result.results?.map((hit) =>
-      format === "id-only"
+      view === "id-only"
         ? {
             practiceId: hit.practiceId,
             ...(hit.severity === "warn" ? {} : { severity: hit.severity }),

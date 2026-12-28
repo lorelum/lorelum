@@ -182,8 +182,8 @@ Store-only semantic query SHALL 从一致 canonical snapshot 建立内容寻址 
 
 #### Scenario: Keyword ignores unrelated semantic setting errors
 
-- **WHEN** 显式 keyword query 消费的 `query.textFormat` 有效（或省略），而 semantic 专属配置（`query.retrievalMethod`、`query.maxWaitMs` 或 `query.minCoveragePercent`）非法
-- **THEN** keyword SHALL 保持原离线行为并应用 `query.textFormat`，MUST 不因未使用的 semantic 配置失败，也不得连接 Backend 或加载模型
+- **WHEN** 显式 keyword query 消费的 `query.textView` 有效（或省略），而 semantic 专属配置（`query.retrievalMethod`、`query.maxWaitMs` 或 `query.minCoveragePercent`）非法
+- **THEN** keyword SHALL 保持原离线行为并应用 `query.textView`，MUST 不因未使用的 semantic 配置失败，也不得连接 Backend 或加载模型
 
 #### Scenario: Invalid CLI input keeps its error precedence
 

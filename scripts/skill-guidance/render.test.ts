@@ -29,7 +29,7 @@ test("shared retrieval, resource, and recovery contracts are present for every p
     expect(rendered.skill).toMatch(
       /Read default `lore query` text directly instead of piping it through filters like `grep practiceId`/i,
     );
-    expect(rendered.skill).toContain("query.textFormat");
+    expect(rendered.skill).not.toContain("query.textView");
     expect(rendered.skill).toMatch(
       /each `lore get <practice-id>` as its own standalone command and read the full Practice before applying it/i,
     );

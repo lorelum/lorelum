@@ -1,4 +1,4 @@
-# Design: 精简 `lore query` 默认决策视图并新增 `query.textFormat` 配置项
+# Design: 精简 `lore query` 默认决策视图并新增 `query.textView` 配置项
 
 ## 1. 现状与代码锚点
 
@@ -11,11 +11,11 @@
 1. **配置定义与校验（`packages/cli/src/query/settings.ts`）**
    - 定义导出常量与类型：
      ```ts
-     export const QUERY_TEXT_FORMATS = Object.freeze(["summary", "id-only", "full"] as const);
-     export type QueryTextFormat = (typeof QUERY_TEXT_FORMATS)[number];
+     export const QUERY_TEXT_VIEWS = Object.freeze(["summary", "id-only", "full"] as const);
+     export type QueryTextView = (typeof QUERY_TEXT_VIEWS)[number];
      ```
-   - 在 `QueryTextSettings` / `QuerySettings` 与对应 defaults 增加 `textFormat: QueryTextFormat`（默认 `"summary"`）。
-   - 在 `loadQuerySettings`（semantic 消费方，校验 `maxWaitMs`、`minCoveragePercent`、`textFormat`）与 `loadQueryTextSettings`（keyword 消费方，仅校验 `textFormat`、忽略 semantic 专属的 `maxWaitMs`/`minCoveragePercent`/`retrievalMethod`）中共用 `enum` 规则校验 `document.query.textFormat`：省略时默认 `"summary"`，非法类型或非枚举值抛出 `query.config-invalid`。
+   - 在 `QueryTextSettings` / `QuerySettings` 与对应 defaults 增加 `textView: QueryTextView`（默认 `"summary"`）。
+   - 在 `loadQuerySettings`（semantic 消费方，校验 `maxWaitMs`、`minCoveragePercent`、`textView`）与 `loadQueryTextSettings`（keyword 消费方，仅校验 `textView`、忽略 semantic 专属的 `maxWaitMs`/`minCoveragePercent`/`retrievalMethod`）中共用 `enum` 规则校验 `document.query.textView`：省略时默认 `"summary"`，非法类型或非枚举值抛出 `query.config-invalid`。
    - 两者均在 `parseQueryRequest` 之后、Backend 连接 / keyword 查询之前执行，天然满足：
      - 命令行参数非法优先返回 `usage.invalid`；
      - 配置非法不连接 Backend 或执行 keyword 查询；
@@ -23,7 +23,7 @@
      - 单次调用内与 `maxWaitMs` / `minCoveragePercent` / `retrievalMethod` 共享同一配置快照，修改后下一次调用生效、无需重启 Backend。
 
 2. **文本渲染（`packages/cli/src/query/text.ts` 与 `query-command.ts`）**
-   - `renderQueryDecisionText(data: JsonValue, format: Exclude<QueryTextFormat, "full"> = "summary")`：
+   - `renderQueryDecisionText(data: JsonValue, view: Exclude<QueryTextView, "full"> = "summary")`：
      - `summary`（默认，L2）：
        ```ts
        results: result.results?.map((hit) => ({
@@ -43,14 +43,14 @@
    - 在 `query-command.ts` 中：
      ```ts
      textRenderer:
-       invocation.options.verbose === true || settings.textFormat === "full"
+       invocation.options.verbose === true || settings.textView === "full"
          ? renderQueryVerboseText
-         : (payload) => renderQueryDecisionText(payload, settings.textFormat),
+         : (payload) => renderQueryDecisionText(payload, settings.textView),
      ```
-   - `--json` 仍直接序列化完整 `data` 与 envelope，完全不受 `settings.textFormat` 或 `--verbose` 影响。
+   - `--json` 仍直接序列化完整 `data` 与 envelope，完全不受 `settings.textView` 或 `--verbose` 影响。
 
 3. **Skill 指引与文档**
-   - `scripts/skill-guidance/content/skill.md.tmpl`：在 “Read default text directly, use `--verbose` for all result fields as text, and use `--json` when a program needs to parse the result.” 处补充指引——直接依据默认输出选择 `lore get`，不要通过管道（如 `grep practiceId`）自行剥离字段（需要纯 ID 视图由用户通过 `query.textFormat` 配置决定）；运行 `bun run skills:generate` 与 `bun run skills:check`。
+   - `scripts/skill-guidance/content/skill.md.tmpl`：指引 Agent 直接阅读 `lore query` 默认输出，不要通过管道（如 `grep practiceId`）自行剥离字段，同时不在 Agent 常驻 Skill 中引入用户级配置键名；运行 `bun run skills:generate` 与 `bun run skills:check`。
    - 同步更新 `docs/cli/query.md`、`docs/configuration/README.md`、`apps/site/content/docs/reference/query*.mdx` 与 `apps/site/content/docs/configuration*.mdx`。
 
 ## 3. 架构取舍说明
@@ -64,5 +64,5 @@
 
 ## 4. 留后项与跨仓关联
 
-- 若未来在极窄上下文场景下确实需要截断型触发词（如 75 字符 L1.5a），可在同一 `query.textFormat` 枚举下按需新增值，无需破坏现有 schema。
+- 若未来在极窄上下文场景下确实需要截断型触发词（如 75 字符 L1.5a），可在同一 `query.textView` 枚举下按需新增值，无需破坏现有 schema。
 - 官方 Pack 的 Practice ID 命名底线规范与高晦涩 ID 逐批回归精修由 lorelum/lorelum-packs#70 独立推进；本 CLI 变更对应 Issue 为 lorelum/lorelum#376。
