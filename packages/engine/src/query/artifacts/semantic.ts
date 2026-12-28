@@ -1,7 +1,8 @@
 import type { StorageRoot } from "../../local-store";
 import { projectSemanticIndexDatabaseDefinition } from "../../persistence/definitions";
 import { InvalidQueryRequestError } from "../errors";
-import { readContentAddressedKeywordCandidates } from "../keyword/content-addressed-query";
+import { readContentAddressedKeywordScoredCandidates } from "../keyword/content-addressed-query";
+import type { RerankOptions } from "../rerank";
 import type { EmbeddingPort, VectorExecution } from "../semantic";
 import {
   createSemanticCandidateTraceService,
@@ -49,6 +50,7 @@ export function createContentAddressedSemanticServices(
   embedding: EmbeddingPort,
   ranking: "vector" | "rrf60" = "vector",
   sourceSlotId?: string,
+  rerankOptions?: RerankOptions,
 ): ContentAddressedSemanticServices {
   if (ranking === "rrf60" && execution.profile.methodId !== "multi-view-vector") {
     throw new InvalidQueryRequestError("RRF60 requires multi-view-vector retrieval");
@@ -58,8 +60,15 @@ export function createContentAddressedSemanticServices(
     deps,
     ranking === "rrf60"
       ? (request, byId) =>
-          readContentAddressedKeywordCandidates(snapshot, cacheRoot, request, byId, sourceSlotId)
+          readContentAddressedKeywordScoredCandidates(
+            snapshot,
+            cacheRoot,
+            request,
+            byId,
+            sourceSlotId,
+          )
       : undefined,
+    rerankOptions,
   );
   return { root: { rootPath: "content-addressed-artifact" }, query };
 }

@@ -4,6 +4,10 @@ import { dotProduct, validateQueryVectors } from "../../vector";
 import type { VectorPracticeScorer } from "../types";
 
 export const MULTI_VIEW_BODY_EVIDENCE_MIX = 0.5;
+/** Task-card dominates applicability; body evidence provides bounded support. */
+export const MULTI_VIEW_TASK_CARD_WEIGHT = 0.65;
+/** Maximum positive lift an isolated body section may contribute above task-card. */
+export const MULTI_VIEW_BODY_UPLIFT_CAP = 0.02;
 
 function validateDocument(vectors: readonly DocumentVector[], dimensions: number): void {
   if (vectors.length === 0) throw new SemanticIndexQueryError("Multi-view Practice has no inputs");
@@ -44,19 +48,24 @@ export function prepareMultiViewScorer(
             bodyCount += 1;
           }
         }
-        let sum = 0;
-        let count = 0;
-        if (taskMaximum !== Number.NEGATIVE_INFINITY) {
-          sum += taskMaximum;
-          count += 1;
+        const hasTask = taskMaximum !== Number.NEGATIVE_INFINITY;
+        const rawBody =
+          bodyCount > 0
+            ? MULTI_VIEW_BODY_EVIDENCE_MIX * bodyMaximum +
+              ((1 - MULTI_VIEW_BODY_EVIDENCE_MIX) * bodySum) / bodyCount
+            : Number.NEGATIVE_INFINITY;
+        let queryScore: number;
+        if (hasTask && bodyCount > 0) {
+          const gatedBody = Math.min(rawBody, taskMaximum + MULTI_VIEW_BODY_UPLIFT_CAP);
+          queryScore =
+            MULTI_VIEW_TASK_CARD_WEIGHT * taskMaximum +
+            (1 - MULTI_VIEW_TASK_CARD_WEIGHT) * gatedBody;
+        } else if (hasTask) {
+          queryScore = taskMaximum;
+        } else {
+          queryScore = rawBody;
         }
-        if (bodyCount > 0) {
-          sum +=
-            MULTI_VIEW_BODY_EVIDENCE_MIX * bodyMaximum +
-            ((1 - MULTI_VIEW_BODY_EVIDENCE_MIX) * bodySum) / bodyCount;
-          count += 1;
-        }
-        weightedTotal += (query.weight * sum) / count;
+        weightedTotal += query.weight * queryScore;
       }
       return weightedTotal / totalWeight;
     },

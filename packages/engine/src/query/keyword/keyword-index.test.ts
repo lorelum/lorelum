@@ -49,6 +49,31 @@ test("uses real FTS5 ranking, fixed field weights, and stable Practice-ID ties",
   }
 });
 
+test("prioritizes applicability metadata over incidental long-body mentions and ignores English query stopwords", () => {
+  const index = buildKeywordIndex([
+    document("prose.body-only", {
+      title: "Unrelated guide",
+      appliesWhen: "When authoring documentation",
+      body: "How to handle this and that while a file is open on the system with symlink notes.",
+    }),
+    document("storage.symlink-guard", {
+      title: "Contain untrusted paths",
+      appliesWhen: "When joining local paths to prevent symlink escapes",
+      body: "Canonicalize before reading.",
+    }),
+  ]);
+  try {
+    const ranked = index.search("how to prevent symlink escapes on a local path", 5);
+    expect(ranked.map((candidate) => candidate.practiceId)).toEqual([
+      "storage.symlink-guard",
+      "prose.body-only",
+    ]);
+    expect(ranked[0]!.score).toBeGreaterThan(ranked[1]!.score * 2);
+  } finally {
+    index.close();
+  }
+});
+
 test("treats FTS operators as literal query tokens and shares Unicode segmentation", () => {
   const index = buildKeywordIndex([
     document("operators.literal", { title: "OR" }),

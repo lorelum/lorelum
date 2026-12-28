@@ -31,3 +31,26 @@ test("rank 50 contributes even at K=1, while rank 51 contributes nothing", () =>
   expect(fuseRrf60(vector, keyword, 1)).toEqual(expected.slice(0, 1));
   expect(fuseRrf60(vector, [], 50)).toEqual(candidates(...ids.slice(0, 50)));
 });
+
+test("gates weak tail keyword hits relative to the strongest BM25 hit before RRF60", () => {
+  const vector = candidates("strong-vec", "noisy-tail", "target");
+  const keyword = candidates("target", "strong-kw", "noisy-tail");
+  const scores = new Map([
+    ["target", 30],
+    ["strong-kw", 20],
+    // 5 < 30 * 0.30 (9): weak incidental match must not boost noisy-tail above strong-vec.
+    ["noisy-tail", 5],
+  ]);
+  // Without score gating, noisy-tail combines vector #2 + keyword #3 and beats strong-vec.
+  expect(fuseRrf60(vector, keyword, 3).map((c) => c.practiceId)).toEqual([
+    "target",
+    "noisy-tail",
+    "strong-vec",
+  ]);
+  // With score gating, noisy-tail loses its weak keyword boost and stays behind strong-vec.
+  expect(fuseRrf60(vector, keyword, 3, scores).map((c) => c.practiceId)).toEqual([
+    "target",
+    "strong-vec",
+    "noisy-tail",
+  ]);
+});

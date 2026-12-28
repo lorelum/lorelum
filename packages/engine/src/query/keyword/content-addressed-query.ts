@@ -32,30 +32,44 @@ function currentArtifact(index: PersistentKeywordIndex, corpus: ContentAddressed
   );
 }
 
+export interface ContentAddressedKeywordCandidates {
+  readonly candidates: readonly QueryPractice[];
+  readonly scores: ReadonlyMap<string, number>;
+}
+
 function searchAndClose(
   index: PersistentKeywordIndex,
   input: Required<QueryRequest>,
   byId: ReadonlyMap<string, EffectivePractice>,
-): readonly QueryPractice[] {
+): ContentAddressedKeywordCandidates {
   try {
-    const candidates = index.search(input.text, input.limit);
-    return resolveQueryCandidates(byId, candidates, (message) => new KeywordIndexError(message));
+    const raw = index.search(input.text, input.limit);
+    const candidates = resolveQueryCandidates(
+      byId,
+      raw,
+      (message) => new KeywordIndexError(message),
+    );
+    const scores = new Map<string, number>();
+    for (const candidate of raw) {
+      scores.set(candidate.practiceId, candidate.score);
+    }
+    return { candidates, scores };
   } finally {
     index.close();
   }
 }
 
 /**
- * Lock-free readonly fast path for warm content-addressed keyword hits.
+ * Lock-free readonly fast path for warm content-addressed keyword hits with BM25 scores.
  * Takes the writer lock and records the advisory catalog only when building a missing/corrupt file.
  */
-export async function readContentAddressedKeywordCandidates(
+export async function readContentAddressedKeywordScoredCandidates(
   corpus: ContentAddressedCorpus,
   cacheRoot: string,
   input: Required<QueryRequest>,
   byId: ReadonlyMap<string, EffectivePractice>,
   sourceSlotId?: string,
-): Promise<readonly QueryPractice[]> {
+): Promise<ContentAddressedKeywordCandidates> {
   const paths = contentKeywordIndexPaths(cacheRoot, corpus);
   try {
     try {
@@ -74,7 +88,7 @@ export async function readContentAddressedKeywordCandidates(
     }
 
     let builtNew = false;
-    const candidates = await withPersistentKeywordIndexWriterAt(paths, async () => {
+    const result = await withPersistentKeywordIndexWriterAt(paths, async () => {
       try {
         const existing = await openPersistentKeywordIndexReadonlyAt(
           paths,
@@ -110,10 +124,25 @@ export async function readContentAddressedKeywordCandidates(
         verified: true,
       });
     }
-    return candidates;
+    return result;
   } catch (error) {
     throw toKeywordIndexError("Cannot use the content-addressed keyword cache", error);
   }
+}
+
+/**
+ * Lock-free readonly fast path for warm content-addressed keyword hits.
+ */
+export async function readContentAddressedKeywordCandidates(
+  corpus: ContentAddressedCorpus,
+  cacheRoot: string,
+  input: Required<QueryRequest>,
+  byId: ReadonlyMap<string, EffectivePractice>,
+  sourceSlotId?: string,
+): Promise<readonly QueryPractice[]> {
+  return (
+    await readContentAddressedKeywordScoredCandidates(corpus, cacheRoot, input, byId, sourceSlotId)
+  ).candidates;
 }
 
 /** Query a complete content-addressed artifact and read summaries from the current corpus. */

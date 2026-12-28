@@ -119,6 +119,9 @@ async function writeTaskFixtureProject(root: string): Promise<void> {
 }
 
 function taskFixtureVector(text: string): readonly number[] {
+  if (text.includes("I am opening a PR") && text.includes("a reviewer")) {
+    return [0.7071068, 0.7071068, 0];
+  }
   if (text.startsWith("I am opening a PR")) return [1, 0, 0];
   if (text.startsWith("a reviewer")) return [0, 1, 0];
   if (text.startsWith("Deduplicate Request-Scoped Work")) return [0.82, 0.5, 0.2786];
@@ -409,4 +412,91 @@ test("an unrecoverable keyword cache fails fusion and leaves the pure vector que
     await expect(pure.query.query(pure.root, request)).resolves.toMatchObject({
       results: [{ practiceId: "platform.semantic" }],
     });
+  }));
+
+test("passes bounded structured Stage-1 candidates to an optional Stage-2 reranker seam", () =>
+  fixture(async (root, cache) => {
+    await writeTaskFixtureProject(root);
+    const current = await snapshot(root);
+    const execution = createVectorExecution(
+      { encodingId, dimensions: 2 },
+      resolveVectorRetrievalMethod("multi-view-vector"),
+    );
+    const embedding = {
+      maxBatchSize: 8,
+      async embed(inputs: readonly string[]) {
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    };
+    await new ContentAddressedSemanticProgressService(current, cache, execution, embedding).build();
+
+    let observedCard = "";
+    let observedCount = 0;
+    const reranked = createContentAddressedSemanticServices(
+      current,
+      cache,
+      execution,
+      embedding,
+      "rrf60",
+      undefined,
+      {
+        candidateWidth: 2,
+        reranker: {
+          async rerank({ candidates, limit }) {
+            observedCount = candidates.length;
+            observedCard = candidates[0]!.cardText;
+            return [...candidates]
+              .reverse()
+              .slice(0, limit)
+              .map((candidate) => candidate.practice);
+          },
+        },
+      },
+    );
+    const baseline = createContentAddressedSemanticServices(
+      current,
+      cache,
+      execution,
+      embedding,
+      "rrf60",
+    );
+    const baseResult = await baseline.query.query(baseline.root, { text: "React cache", limit: 2 });
+    const rerankResult = await reranked.query.query(reranked.root, {
+      text: "React cache",
+      limit: 1,
+    });
+    expect(observedCount).toBe(2);
+    expect(observedCard).toContain("Pack: platform");
+    expect(observedCard).toContain("Title:");
+    expect(observedCard).toContain("Applies when:");
+    expect(rerankResult.results.map((hit) => hit.practiceId)).toEqual([
+      baseResult.results[1]!.practiceId,
+    ]);
+
+    // Empty reranker response falls back to Stage-1 instead of returning a false empty success.
+    const emptyReranker = createContentAddressedSemanticServices(
+      current,
+      cache,
+      execution,
+      embedding,
+      "rrf60",
+      undefined,
+      {
+        candidateWidth: 1,
+        reranker: {
+          async rerank({ candidates }) {
+            // candidateWidth=1 acts as a strict upper bound even when request.limit is 2.
+            expect(candidates).toHaveLength(1);
+            return [];
+          },
+        },
+      },
+    );
+    const fallbackResult = await emptyReranker.query.query(emptyReranker.root, {
+      text: "React cache",
+      limit: 2,
+    });
+    expect(fallbackResult.results.map((hit) => hit.practiceId)).toEqual(
+      baseResult.results.map((hit) => hit.practiceId),
+    );
   }));
