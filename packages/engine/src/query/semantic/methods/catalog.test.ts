@@ -9,7 +9,8 @@ test("catalog resolves the explicit vector methods", () => {
   expect(VECTOR_RETRIEVAL_METHOD_IDS).toEqual(["single-vector", "multi-view-vector"]);
   for (const id of VECTOR_RETRIEVAL_METHOD_IDS) {
     expect(isVectorRetrievalMethodId(id)).toBe(true);
-    expect(resolveVectorRetrievalMethod(id).recipe.methodId).toBe(id);
+    expect(resolveVectorRetrievalMethod(id).methodId).toBe(id);
+    expect(resolveVectorRetrievalMethod(id).queryRecipe.methodId).toBe(id);
     expect(resolveVectorRetrievalMethod(id)).toBe(resolveVectorRetrievalMethod(id));
   }
 });

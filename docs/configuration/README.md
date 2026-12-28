@@ -86,7 +86,7 @@ CLI 的 `update/update-settings.ts` 独立读取用户级 `updates.autoCheck`，
         └── semantic/<artifact-id>/{progress.sqlite,active.sqlite}
 ```
 
-canonical corpus v2 只由排序后的 active `(practiceId, contentDigest)` 清单决定，与检索方法无关；semantic artifact ID 由版本化的 artifact namespace、本次方法对应的 Profile 和 corpus digest 生成，index 格式另行校验。Profile 包含 encoding、method ID 及 document/query/scoring recipe 版本，所以两种方法的 artifact、progress 与 shared-vector cache 不互相冒充。身份不包含 Git、worktree、项目路径、branch、commit、mtime、Store path 或 source provenance。`projectRootId` 仅用于把同一目录、同一 Profile/cache scope 的连续编辑合并成最新 background target，不参与 artifact ID。
+canonical corpus v2 只由排序后的 active `(practiceId, contentDigest)` 清单决定，与检索方法无关；semantic artifact ID 由版本化的 artifact namespace、本次方法文档投影对应的 Profile 和 corpus digest 生成，index 格式另行校验。Profile 仅包含 encoding 身份、维度、normalization 以及文档投影身份与版本（`documentProjectionId`、`documentProjectionVersion`），不含纯查询期拆句、打分或融合版本：文档投影不同的方法（如 `single-vector` 与 `multi-view-vector`）的 artifact 与 progress 互相隔离，共享同一文档投影的方法可复用同一 artifact；而 `vector-cache.sqlite` 按 `(encoding_id, dimensions, normalization, text_digest)` 纯文本寻址，在同一编码契约下跨方法与跨片段序号复用相同文本向量。身份不包含 Git、worktree、项目路径、branch、commit、mtime、Store path 或 source provenance。`projectRootId` 仅用于把同一目录、同一 Profile/cache scope 的连续编辑合并成最新 background target，不参与 artifact ID。
 
 运行 `lore cache status` 可以查看 artifact、progress、共享 vector 和字节数；运行 `lore cache prune` 会显式清理未被 query/build 使用的派生数据。清理不改 `.lorelum`、Git metadata 或 LocalStore；下次 ProjectContext query 会从当前 canonical source 重建需要的部分。若某个 artifact 正在构建或被 partial query 读取，清理会跳过它而不是中断用户操作。
 

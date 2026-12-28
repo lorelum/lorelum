@@ -36,7 +36,7 @@ bun packages/backend/src/benchmark/semantic-retrieval-harness.ts
 }
 ```
 
-harness 复用 Backend 现有的模型准备和 runtime 代码，但不会为 benchmark 自动下载模型。运行环境必须先运行 `bun run build:native` 并预先提供通过校验的本地模型；Profile 由 encoding 身份、维度、method ID、document/query/scoring recipe 版本及 normalization 绑定，不是 daemon 固定的一个 Profile。每种方法必须准备它自己的匹配 artifact。Profile 不匹配、模型不可用或索引未 ready 时应先修复 benchmark 环境，而不是把失败记为召回/排序错误。方法对比须记录各自的 Profile/artifact 与相同 canonical corpus，不能把完成 smoke 当成排名质量或性能收益证据。
+harness 复用 Backend 现有的模型准备和 runtime 代码，但不会为 benchmark 自动下载模型。运行环境必须先运行 `bun run build:native` 并预先提供通过校验的本地模型；Profile 由 encoding 身份、维度、normalization 以及文档投影身份与版本（`documentProjectionId`、`documentProjectionVersion`）绑定，不含纯查询期拆句或打分版本，不是 daemon 固定的一个 Profile。文档投影不同的方法必须各自准备匹配的 artifact，共享同一文档投影的不同查询/打分方法可复用同一 artifact。Profile 不匹配、模型不可用或索引未 ready 时应先修复 benchmark 环境，而不是把失败记为召回/排序错误。方法对比须记录各自的检索方法、Profile/artifact 与相同 canonical corpus，不能把完成 smoke 当成排名质量或性能收益证据。
 
 ## Derived cache 路由
 

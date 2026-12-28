@@ -1,18 +1,18 @@
-import type { VectorMethodRecipe, VectorRetrievalMethod } from "../types";
-import { projectMultiViewDocument } from "./projection";
+import { multiViewDocumentProjection } from "../../projections/multi-view";
+import type { QueryExecutionRecipe, VectorRetrievalMethod } from "../types";
 import { projectMultiViewQuery } from "./query-views";
 import { prepareMultiViewScorer } from "./scoring";
 
-export const multiViewRecipe: VectorMethodRecipe = Object.freeze({
+export const multiViewQueryRecipe: QueryExecutionRecipe = Object.freeze({
   methodId: "multi-view-vector",
-  documentVersion: 6,
   queryVersion: 2,
   scoringVersion: 1,
 });
 
 export const multiViewMethod = Object.freeze<VectorRetrievalMethod>({
-  recipe: multiViewRecipe,
-  projectDocument: (practice) => projectMultiViewDocument(practice, multiViewRecipe),
+  methodId: multiViewQueryRecipe.methodId,
+  documentProjection: multiViewDocumentProjection,
+  queryRecipe: multiViewQueryRecipe,
   projectQuery: projectMultiViewQuery,
   prepareScorer: prepareMultiViewScorer,
 });

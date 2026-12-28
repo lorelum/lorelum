@@ -15,6 +15,13 @@
       "when": 1792227139038,
       "tag": "0001_overjoyed_firebrand",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "6",
+      "when": 1798466862132,
+      "tag": "0002_faithful_purple_man",
+      "breakpoints": true
     }
   ]
 }

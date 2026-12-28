@@ -6,34 +6,18 @@ import { openSqliteConnection } from "../../persistence/database/connection";
 import { migrateSqlite } from "../../persistence/database/migrator";
 import { semanticVectorCacheDatabaseDefinition } from "../../persistence/definitions";
 import { embeddingVectors } from "../../persistence/schemas/semantic-vector-cache";
-import { vectorViewFromBlob } from "../semantic/index/database";
-import type { EmbeddingProfile } from "../semantic/profile";
-import type { EmbeddingInput } from "../semantic/representation";
+import type { VectorEncodingIdentity } from "../semantic/encoding";
+import { decodeVectorView, encodeVectorBlob, isNormalizedFloat32Vector } from "../semantic/vector";
 import { contentArtifactVectorCachePaths } from "./cache";
-
-function vectorBlob(vector: Float32Array): Buffer {
-  return Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength);
-}
-
-function isValidNormalizedVector(vector: Float32Array, dimensions: number): boolean {
-  if (vector.length !== dimensions) return false;
-  let squaredLength = 0;
-  for (let i = 0; i < vector.length; i++) {
-    const coordinate = vector[i]!;
-    if (!Number.isFinite(coordinate)) return false;
-    squaredLength += coordinate * coordinate;
-  }
-  return Math.abs(Math.sqrt(squaredLength) - 1) < 0.001;
-}
 
 function decodeValidatedVector(value: unknown, dimensions: number): Float32Array | undefined {
   let view: Float32Array;
   try {
-    view = vectorViewFromBlob(value, dimensions);
+    view = decodeVectorView(value, dimensions);
   } catch {
     return undefined;
   }
-  if (!isValidNormalizedVector(view, dimensions)) return undefined;
+  if (!isNormalizedFloat32Vector(view, dimensions)) return undefined;
   // Copy into a standalone Float32Array so the caller does not retain SQLite's backing buffer.
   return new Float32Array(view);
 }
@@ -59,17 +43,19 @@ async function withWriter<T>(cacheRoot: string, work: () => Promise<T>): Promise
 }
 
 /**
- * Lock-free readonly lookup of compatible cached vectors by inputDigest.
+ * Lock-free readonly lookup of compatible cached document vectors by textDigest.
+ * Pure memoization over (encodingId, dimensions, normalization, textDigest):
+ * independent of semantic index Profile, retrieval method, or chunk ordinal.
  * Corrupt entries are treated as cache misses so callers safely re-embed them.
  */
 export async function readSharedEmbeddingVectors(
   cacheRoot: string,
-  profile: EmbeddingProfile,
-  inputs: readonly EmbeddingInput[],
+  encoding: VectorEncodingIdentity,
+  textDigests: readonly string[],
 ): Promise<ReadonlyMap<string, Float32Array>> {
   const paths = contentArtifactVectorCachePaths(cacheRoot);
-  if (inputs.length === 0 || !(await fileExists(paths.database))) return new Map();
-  const digests = [...new Set(inputs.map((item) => item.inputDigest))];
+  if (textDigests.length === 0 || !(await fileExists(paths.database))) return new Map();
+  const digests = [...new Set(textDigests)];
   if (digests.length === 0) return new Map();
 
   let connection:
@@ -87,30 +73,22 @@ export async function readSharedEmbeddingVectors(
       const chunk = digests.slice(start, start + 500);
       const rows = connection.orm
         .select({
-          inputDigest: embeddingVectors.inputDigest,
-          encodingId: embeddingVectors.encodingId,
-          dimensions: embeddingVectors.dimensions,
-          normalization: embeddingVectors.normalization,
+          textDigest: embeddingVectors.textDigest,
           vector: embeddingVectors.vector,
         })
         .from(embeddingVectors)
         .where(
           and(
-            eq(embeddingVectors.profileId, profile.profileId),
-            inArray(embeddingVectors.inputDigest, chunk),
+            eq(embeddingVectors.encodingId, encoding.encodingId),
+            eq(embeddingVectors.dimensions, encoding.dimensions),
+            eq(embeddingVectors.normalization, encoding.normalization),
+            inArray(embeddingVectors.textDigest, chunk),
           ),
         )
         .all();
       for (const row of rows) {
-        if (
-          row.encodingId !== profile.encodingId ||
-          row.dimensions !== profile.dimensions ||
-          row.normalization !== "l2"
-        ) {
-          continue;
-        }
-        const vector = decodeValidatedVector(row.vector, profile.dimensions);
-        if (vector !== undefined) values.set(row.inputDigest, vector);
+        const vector = decodeValidatedVector(row.vector, encoding.dimensions);
+        if (vector !== undefined) values.set(row.textDigest, vector);
       }
     }
     return values;
@@ -121,14 +99,13 @@ export async function readSharedEmbeddingVectors(
   }
 }
 
-/** Persist newly embedded vectors into the shared cache (best-effort optimization). */
+/** Persist newly embedded document vectors keyed by (encoding, textDigest) (best-effort optimization). */
 export async function writeSharedEmbeddingVectors(
   cacheRoot: string,
-  profile: EmbeddingProfile,
-  inputs: readonly EmbeddingInput[],
-  vectors: readonly Float32Array[],
+  encoding: VectorEncodingIdentity,
+  entries: ReadonlyMap<string, Float32Array>,
 ): Promise<void> {
-  if (inputs.length !== vectors.length || inputs.length === 0) return;
+  if (entries.size === 0) return;
   const paths = contentArtifactVectorCachePaths(cacheRoot);
   try {
     await withWriter(cacheRoot, async () => {
@@ -141,29 +118,28 @@ export async function writeSharedEmbeddingVectors(
         migrateSqlite(connection, semanticVectorCacheDatabaseDefinition);
         const timestamp = new Date().toISOString();
         connection.orm.transaction(() => {
-          for (let index = 0; index < inputs.length; index++) {
-            const input = inputs[index]!;
-            const vector = vectors[index]!;
-            if (!isValidNormalizedVector(vector, profile.dimensions)) continue;
-            const blob = vectorBlob(vector);
+          for (const [textDigest, vector] of entries) {
+            if (!isNormalizedFloat32Vector(vector, encoding.dimensions)) continue;
+            const blob = encodeVectorBlob(vector);
             connection.orm
               .insert(embeddingVectors)
               .values({
-                profileId: profile.profileId,
-                inputDigest: input.inputDigest,
-                encodingId: profile.encodingId,
-                dimensions: profile.dimensions,
-                normalization: "l2",
+                encodingId: encoding.encodingId,
+                dimensions: encoding.dimensions,
+                normalization: encoding.normalization,
+                textDigest,
                 vector: blob,
                 createdAt: timestamp,
                 lastAccessedAt: timestamp,
               })
               .onConflictDoUpdate({
-                target: [embeddingVectors.profileId, embeddingVectors.inputDigest],
+                target: [
+                  embeddingVectors.encodingId,
+                  embeddingVectors.dimensions,
+                  embeddingVectors.normalization,
+                  embeddingVectors.textDigest,
+                ],
                 set: {
-                  encodingId: profile.encodingId,
-                  dimensions: profile.dimensions,
-                  normalization: "l2",
                   vector: blob,
                   lastAccessedAt: timestamp,
                 },
@@ -202,7 +178,7 @@ export async function sharedVectorCacheStatus(cacheRoot: string): Promise<Shared
     const row = connection.orm.select({ total: count() }).from(embeddingVectors).get();
     return { vectorCount: row?.total ?? 0, byteSize: info.size };
   } catch {
-    return { vectorCount: 0, byteSize: 0 };
+    return { vectorCount: 0, byteSize: info.size };
   } finally {
     connection?.close();
   }

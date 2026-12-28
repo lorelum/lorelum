@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { embedInBatches, type EmbeddingPort } from "./encoding";
+import {
+  assertEncodingContract,
+  embedInBatches,
+  hashEmbeddingText,
+  SEMANTIC_NORMALIZATION,
+  type EmbeddingPort,
+} from "./encoding";
 import { SemanticEmbeddingError } from "./errors";
 
 const encodingId = "c".repeat(64);
@@ -56,4 +62,20 @@ test("a non-positive or non-integer port limit is rejected before any call", asy
     ).rejects.toBeInstanceOf(SemanticEmbeddingError);
     expect(calls).toEqual([]);
   }
+});
+
+test("hashEmbeddingText produces deterministic domain-separated 64-hex digests", () => {
+  expect(SEMANTIC_NORMALIZATION).toBe("l2");
+  const first = hashEmbeddingText("Avoid blocking async event loops.");
+  const second = hashEmbeddingText("Avoid blocking async event loops.");
+  const other = hashEmbeddingText("Avoid blocking async event loops!");
+  expect(first).toMatch(/^[a-f0-9]{64}$/);
+  expect(first).toBe(second);
+  expect(first).not.toBe(other);
+  expect(() => assertEncodingContract({ encodingId: "bad", dimensions: 2 })).toThrow(
+    SemanticEmbeddingError,
+  );
+  expect(() => assertEncodingContract({ encodingId, dimensions: 0 })).toThrow(
+    SemanticEmbeddingError,
+  );
 });

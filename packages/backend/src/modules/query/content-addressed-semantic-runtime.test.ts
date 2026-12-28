@@ -1280,7 +1280,9 @@ test("one runtime isolates method artifacts and preserves accepted operation tar
     release();
     await runtime.waitForIdle();
     expect(maxActiveBatches).toBe(1);
-    expect(documentInputs).toBe(multi.method.projectDocument(practices[0]!).inputs.length + 1);
+    expect(documentInputs).toBe(
+      multi.method.documentProjection.project(practices[0]!).inputs.length + 1,
+    );
     await expect(runtime.indexOperation(original.operationId)).resolves.toMatchObject({
       state: "ready",
       index: { profileId: multi.profile.profileId },
@@ -1354,7 +1356,9 @@ test("one runtime isolates method artifacts and preserves accepted operation tar
     });
     const reused = await runtime.build(root, singleTarget);
     expect(reused.state).toBe("ready");
-    expect(documentInputs).toBe(multi.method.projectDocument(practices[0]!).inputs.length + 1);
+    expect(documentInputs).toBe(
+      multi.method.documentProjection.project(practices[0]!).inputs.length + 1,
+    );
     await expect(runtime.indexOperation(original.operationId)).resolves.toMatchObject({
       state: "ready",
       index: { profileId: multi.profile.profileId },

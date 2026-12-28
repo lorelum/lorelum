@@ -40,12 +40,12 @@ function document(practiceId: string, count = 1): PracticeVectorProjection {
   return {
     practiceId,
     contentDigest: "b".repeat(64),
-    projectionDigest: "c".repeat(64),
     inputs: Array.from({ length: count }, (_, ordinal) => ({
       inputKey: `custom:${ordinal}`,
       channel: "opaque-custom-channel",
       ordinal,
       text: `${practiceId} input ${ordinal}`,
+      textDigest: String(ordinal + 1).padStart(64, "a"),
       inputDigest: String(ordinal + 1).padStart(64, "0"),
     })),
   };

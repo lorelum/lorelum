@@ -1,13 +1,13 @@
 import { expect, test } from "bun:test";
 
-import type { EffectivePractice } from "../../../../local-store";
-import { canonicalizePractice } from "../../../../local-store/model";
+import type { EffectivePractice } from "../../../local-store";
+import { canonicalizePractice } from "../../../local-store/model";
 import {
   estimatedTokens,
+  multiViewDocumentProjectionRecipe,
   projectMultiViewDocument,
   SEMANTIC_VIEW_MAX_ESTIMATED_TOKENS,
-} from "./projection";
-import { multiViewRecipe } from "./method";
+} from "./multi-view";
 
 function practice(body: string): EffectivePractice {
   const canonical = canonicalizePractice({
@@ -25,7 +25,7 @@ function practice(body: string): EffectivePractice {
 test("projects task-card and heading-aware body views deterministically, without a full view", () => {
   const document = projectMultiViewDocument(
     practice("## Review\n\nKeep the exception and its condition.\n\nReview the result."),
-    multiViewRecipe,
+    multiViewDocumentProjectionRecipe,
   );
 
   expect(document.inputs.map((view) => view.inputKey)).toEqual([
@@ -39,7 +39,7 @@ test("projects task-card and heading-aware body views deterministically, without
   expect(
     projectMultiViewDocument(
       practice("## Review\n\nKeep the exception and its condition.\n\nReview the result."),
-      multiViewRecipe,
+      multiViewDocumentProjectionRecipe,
     ),
   ).toEqual(document);
 });
@@ -47,7 +47,7 @@ test("projects task-card and heading-aware body views deterministically, without
 test("keeps ids, field labels and the tech stack out of every view", () => {
   const document = projectMultiViewDocument(
     practice("## Review\n\nKeep the condition."),
-    multiViewRecipe,
+    multiViewDocumentProjectionRecipe,
   );
   const taskCard = document.inputs.find((view) => view.channel === "task-card");
 
@@ -58,22 +58,25 @@ test("keeps ids, field labels and the tech stack out of every view", () => {
   }
 });
 
-test("a local body edit reuses the task card and untouched body chunks", () => {
+test("a local body edit keeps untouched textDigest even when chunk ordinals shift", () => {
   const original = projectMultiViewDocument(
     practice("## Review\n\nKeep the exception and its condition.\n\nReview the result."),
-    multiViewRecipe,
+    multiViewDocumentProjectionRecipe,
   );
-  const changed = projectMultiViewDocument(
-    practice("## Review\n\nKeep the exception and its condition.\n\nReview the replacement."),
-    multiViewRecipe,
+  const insertedBefore = projectMultiViewDocument(
+    practice(
+      "## Review\n\nInserted opening paragraph.\n\nKeep the exception and its condition.\n\nReview the result.",
+    ),
+    multiViewDocumentProjectionRecipe,
   );
 
-  expect(changed.inputs.find((view) => view.channel === "task-card")?.inputDigest).toBe(
-    original.inputs.find((view) => view.channel === "task-card")?.inputDigest,
-  );
-  expect(changed.inputs[1]?.inputDigest).toBe(original.inputs[1]?.inputDigest);
-  expect(changed.inputs[2]?.inputDigest).not.toBe(original.inputs[2]?.inputDigest);
-  expect(changed.projectionDigest).not.toBe(original.projectionDigest);
+  // Shifted paragraphs change ordinal/inputDigest, while textDigest stays identical for vector-cache reuse.
+  expect(insertedBefore.inputs[2]!.ordinal).toBe(1);
+  expect(original.inputs[1]!.ordinal).toBe(0);
+  expect(insertedBefore.inputs[2]!.inputDigest).not.toBe(original.inputs[1]!.inputDigest);
+  expect(insertedBefore.inputs[2]!.textDigest).toBe(original.inputs[1]!.textDigest);
+  expect(insertedBefore.inputs[3]!.textDigest).toBe(original.inputs[2]!.textDigest);
+  expect(insertedBefore.inputs[0]!.inputDigest).toBe(original.inputs[0]!.inputDigest);
 });
 
 test("splits an unpunctuated CJK body by the estimated token budget", () => {
@@ -81,7 +84,7 @@ test("splits an unpunctuated CJK body by the estimated token budget", () => {
     { length: 400 },
     () => "当同一个服务端渲染中多个组件重复执行相同的请求级查询时应当去重",
   ).join("");
-  const document = projectMultiViewDocument(practice(body), multiViewRecipe);
+  const document = projectMultiViewDocument(practice(body), multiViewDocumentProjectionRecipe);
   const chunked = document.inputs.filter((view) => view.channel === "body");
 
   expect(chunked.length).toBeGreaterThan(1);
@@ -96,7 +99,7 @@ test("every body view, including its heading context, stays within the token bud
   const paragraph = "当同一个服务端渲染中多个组件重复执行相同的请求级查询时应当去重。".repeat(40);
   const views = projectMultiViewDocument(
     practice(`${heading}\n\n${paragraph}`),
-    multiViewRecipe,
+    multiViewDocumentProjectionRecipe,
   ).inputs.filter((view) => view.channel === "body");
   expect(views.length).toBeGreaterThan(1);
   for (const view of views) {
@@ -112,9 +115,10 @@ test("nested headings keep the most specific context and stay within budget", ()
     "",
     "缓存失效时需要同时清理派生视图。".repeat(30),
   ].join("\n");
-  const views = projectMultiViewDocument(practice(body), multiViewRecipe).inputs.filter(
-    (view) => view.channel === "body",
-  );
+  const views = projectMultiViewDocument(
+    practice(body),
+    multiViewDocumentProjectionRecipe,
+  ).inputs.filter((view) => view.channel === "body");
   for (const view of views) {
     expect(estimatedTokens(view.text)).toBeLessThanOrEqual(SEMANTIC_VIEW_MAX_ESTIMATED_TOKENS);
   }
@@ -123,9 +127,10 @@ test("nested headings keep the most specific context and stay within budget", ()
 
 test("a heading longer than the budget on its own is cut, not dropped, and body text survives", () => {
   const body = `# ${"极长标题".repeat(200)}\n\n正文第一段。`;
-  const views = projectMultiViewDocument(practice(body), multiViewRecipe).inputs.filter(
-    (view) => view.channel === "body",
-  );
+  const views = projectMultiViewDocument(
+    practice(body),
+    multiViewDocumentProjectionRecipe,
+  ).inputs.filter((view) => view.channel === "body");
   expect(views.length).toBeGreaterThan(0);
   for (const view of views) {
     expect(estimatedTokens(view.text)).toBeLessThanOrEqual(SEMANTIC_VIEW_MAX_ESTIMATED_TOKENS);

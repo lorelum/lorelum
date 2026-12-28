@@ -33,7 +33,8 @@ function embeddedViewCount(practices: readonly EffectivePractice[]): number {
   return practices.reduce(
     (total, practice) =>
       total +
-      resolveVectorRetrievalMethod("multi-view-vector").projectDocument(practice).inputs.length,
+      resolveVectorRetrievalMethod("multi-view-vector").documentProjection.project(practice).inputs
+        .length,
     0,
   );
 }
@@ -184,14 +185,15 @@ test.each(methodIds)(
       }).build();
       expect(initialDocumentCalls).toBe(
         first.practices.reduce(
-          (count, practice) => count + execution.method.projectDocument(practice).inputs.length,
+          (count, practice) =>
+            count + execution.method.documentProjection.project(practice).inputs.length,
           0,
         ),
       );
 
       // Severity changes canonical Practice content but is intentionally outside
       // the semantic projection, so the new corpus gets a fresh artifact while
-      // its embeddings can be reused by (profileId, inputDigest).
+      // its embeddings are reused by (encodingId, dimensions, normalization, textDigest).
       const firstPractice = join(
         root,
         ".lorelum",
@@ -227,7 +229,7 @@ test.each(methodIds)(
   },
 );
 
-test("shared vectors never cross an embedding Profile or changed semantic projection", async () => {
+test("shared vectors never cross an encoding contract or changed input text", async () => {
   const { root, cache } = await setup();
   try {
     const resolve = () =>
@@ -464,7 +466,7 @@ test.each(methodIds)(
       await expect(service.build()).resolves.toMatchObject({ indexedPracticeCount: 1 });
       const first = snapshot.practices[0];
       if (first === undefined) throw new Error("Expected first Practice");
-      const input = execution.method.projectDocument(first).inputs[0];
+      const input = execution.method.documentProjection.project(first).inputs[0];
       if (input === undefined) throw new Error("Expected required input");
       const connection = openSqliteConnection(
         join(
@@ -488,7 +490,8 @@ test.each(methodIds)(
         connection.orm
           .update(semanticIndexMetadata)
           .set({
-            vectorCount: execution.method.projectDocument(first).inputs.length > 1 ? 1 : 0,
+            vectorCount:
+              execution.method.documentProjection.project(first).inputs.length > 1 ? 1 : 0,
           })
           .run();
       } finally {
@@ -658,7 +661,7 @@ test.each(
         embedding,
       );
       await progress.build();
-      const input = execution.method.projectDocument(snapshot.practices[0]!).inputs[0]!;
+      const input = execution.method.documentProjection.project(snapshot.practices[0]!).inputs[0]!;
       const connection = openSqliteConnection(
         contentArtifactVectorCachePaths(cache).database,
         semanticVectorCacheDatabaseDefinition.schema,
@@ -669,8 +672,10 @@ test.each(
           .set({ vector: Buffer.from(new Float32Array(vector).buffer) })
           .where(
             and(
-              eq(embeddingVectors.profileId, execution.profile.profileId),
-              eq(embeddingVectors.inputDigest, input.inputDigest),
+              eq(embeddingVectors.encodingId, execution.profile.encodingId),
+              eq(embeddingVectors.dimensions, execution.profile.dimensions),
+              eq(embeddingVectors.normalization, execution.profile.normalization),
+              eq(embeddingVectors.textDigest, input.textDigest),
             ),
           )
           .run();
@@ -691,8 +696,10 @@ test.each(
         "platform.first",
         "platform.second",
       ]);
-      const repaired = await readSharedEmbeddingVectors(cache, execution.profile, [input]);
-      expect(repaired.get(input.inputDigest)).toEqual(new Float32Array([1, 0]));
+      const repaired = await readSharedEmbeddingVectors(cache, execution.profile, [
+        input.textDigest,
+      ]);
+      expect(repaired.get(input.textDigest)).toEqual(new Float32Array([1, 0]));
     } finally {
       await Promise.all([
         rm(root, { recursive: true, force: true }),
@@ -803,6 +810,136 @@ test("queryPartial enforces query limit validation and does not swallow embeddin
     await expect(progress.queryPartial({ text: "guidance", limit: 0 })).rejects.toThrow();
     await expect(progress.queryPartial({ text: "guidance", limit: 51 })).rejects.toThrow();
     await expect(progress.queryPartial({ text: "guidance" })).rejects.toThrow("query embed boom");
+  } finally {
+    await Promise.all([
+      rm(root, { recursive: true, force: true }),
+      rm(cache, { recursive: true, force: true }),
+    ]);
+  }
+});
+
+test("queryVersion and scoringVersion upgrades keep the existing semantic artifact ready with zero document embedding", async () => {
+  const { root, cache } = await setup();
+  try {
+    const snapshot = await currentSnapshot(root);
+    const baselineMethod = resolveVectorRetrievalMethod("multi-view-vector");
+    const baselineExec = createVectorExecution({ encodingId, dimensions: 2 }, baselineMethod);
+    await new ContentAddressedSemanticProgressService(snapshot, cache, baselineExec, {
+      maxBatchSize: 8,
+      async embed(inputs) {
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    }).build();
+
+    const upgradedExec = createVectorExecution(
+      { encodingId, dimensions: 2 },
+      {
+        ...baselineMethod,
+        queryRecipe: {
+          ...baselineMethod.queryRecipe,
+          queryVersion: baselineMethod.queryRecipe.queryVersion + 1,
+          scoringVersion: baselineMethod.queryRecipe.scoringVersion + 1,
+        },
+      },
+    );
+    expect(upgradedExec.profile.profileId).toBe(baselineExec.profile.profileId);
+
+    const upgradedProgress = new ContentAddressedSemanticProgressService(
+      snapshot,
+      cache,
+      upgradedExec,
+      {
+        maxBatchSize: 8,
+        async embed(): Promise<never> {
+          throw new Error("upgraded query/scoring must not re-embed documents");
+        },
+      },
+    );
+    await expect(upgradedProgress.status()).resolves.toEqual({
+      state: "ready",
+      indexedPracticeCount: snapshot.practices.length,
+      totalPracticeCount: snapshot.practices.length,
+    });
+    await expect(upgradedProgress.build()).resolves.toEqual({
+      state: "ready",
+      indexedPracticeCount: snapshot.practices.length,
+      totalPracticeCount: snapshot.practices.length,
+    });
+  } finally {
+    await Promise.all([
+      rm(root, { recursive: true, force: true }),
+      rm(cache, { recursive: true, force: true }),
+    ]);
+  }
+});
+
+test("inserting a paragraph before existing body chunks reuses shifted untouched chunks from shared vector cache", async () => {
+  const { root, cache } = await setup();
+  try {
+    const practicePath = join(root, ".lorelum", "packs", "platform", "practices", "first.md");
+    await writeFile(
+      practicePath,
+      [
+        "---",
+        "id: platform.first",
+        "title: First",
+        "stage: implementation",
+        "tech_stack: [typescript]",
+        "applies_when: When testing shifted chunk reuse.",
+        "---",
+        "",
+        "## Guidance",
+        "",
+        "Existing paragraph alpha.",
+        "",
+        "Existing paragraph beta.",
+        "",
+      ].join("\n"),
+    );
+    const before = await currentSnapshot(root);
+    const execution = createVectorExecution(
+      { encodingId, dimensions: 2 },
+      resolveVectorRetrievalMethod("multi-view-vector"),
+    );
+    await new ContentAddressedSemanticProgressService(before, cache, execution, {
+      maxBatchSize: 8,
+      async embed(inputs) {
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    }).build();
+
+    // Prepend a new paragraph so alpha/beta shift ordinals 0->1 and 1->2.
+    await writeFile(
+      practicePath,
+      [
+        "---",
+        "id: platform.first",
+        "title: First",
+        "stage: implementation",
+        "tech_stack: [typescript]",
+        "applies_when: When testing shifted chunk reuse.",
+        "---",
+        "",
+        "## Guidance",
+        "",
+        "Newly prepended paragraph.",
+        "",
+        "Existing paragraph alpha.",
+        "",
+        "Existing paragraph beta.",
+        "",
+      ].join("\n"),
+    );
+    const after = await currentSnapshot(root);
+    const embeddedTexts: string[] = [];
+    await new ContentAddressedSemanticProgressService(after, cache, execution, {
+      maxBatchSize: 8,
+      async embed(inputs) {
+        embeddedTexts.push(...inputs);
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    }).build();
+    expect(embeddedTexts).toEqual(["Guidance\n\nNewly prepended paragraph."]);
   } finally {
     await Promise.all([
       rm(root, { recursive: true, force: true }),

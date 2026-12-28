@@ -1,16 +1,14 @@
-import type { EffectivePractice } from "../../../local-store";
-import type {
-  DocumentVector,
-  PracticeVectorProjection,
-  QueryEmbeddingInput,
-  QueryVector,
-} from "../representation";
+import type { DocumentProjection } from "../projections/types";
+import type { DocumentVector, QueryEmbeddingInput, QueryVector } from "../representation";
 
 export type VectorRetrievalMethodId = "single-vector" | "multi-view-vector";
 
-export interface VectorMethodRecipe {
+/**
+ * In-memory query-time execution recipe. Never persisted in semantic index paths,
+ * index metadata compatibility checks, or shared vector cache keys.
+ */
+export interface QueryExecutionRecipe {
   readonly methodId: VectorRetrievalMethodId;
-  readonly documentVersion: number;
   readonly queryVersion: number;
   readonly scoringVersion: number;
 }
@@ -20,8 +18,9 @@ export interface VectorPracticeScorer {
 }
 
 export interface VectorRetrievalMethod {
-  readonly recipe: VectorMethodRecipe;
-  projectDocument(practice: EffectivePractice): PracticeVectorProjection;
+  readonly methodId: VectorRetrievalMethodId;
+  readonly documentProjection: DocumentProjection;
+  readonly queryRecipe: QueryExecutionRecipe;
   projectQuery(text: string): readonly QueryEmbeddingInput[];
   prepareScorer(queries: readonly QueryVector[], dimensions: number): VectorPracticeScorer;
 }

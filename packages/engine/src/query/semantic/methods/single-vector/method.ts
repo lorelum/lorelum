@@ -1,17 +1,17 @@
-import type { VectorMethodRecipe, VectorRetrievalMethod } from "../types";
-import { projectSingleVectorDocument } from "./projection";
+import { singleVectorDocumentProjection } from "../../projections/single-vector";
+import type { QueryExecutionRecipe, VectorRetrievalMethod } from "../types";
 import { prepareSingleVectorScorer } from "./scoring";
 
-export const singleVectorRecipe: VectorMethodRecipe = Object.freeze({
+export const singleVectorQueryRecipe: QueryExecutionRecipe = Object.freeze({
   methodId: "single-vector",
-  documentVersion: 1,
   queryVersion: 1,
   scoringVersion: 1,
 });
 
 export const singleVectorMethod = Object.freeze<VectorRetrievalMethod>({
-  recipe: singleVectorRecipe,
-  projectDocument: (practice) => projectSingleVectorDocument(practice, singleVectorRecipe),
+  methodId: singleVectorQueryRecipe.methodId,
+  documentProjection: singleVectorDocumentProjection,
+  queryRecipe: singleVectorQueryRecipe,
   projectQuery: (text) =>
     Object.freeze([Object.freeze({ inputKey: "full:0000", text, weight: 1 })]),
   prepareScorer: prepareSingleVectorScorer,

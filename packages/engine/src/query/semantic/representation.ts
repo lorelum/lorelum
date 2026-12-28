@@ -3,13 +3,15 @@ export interface EmbeddingInput {
   readonly channel: string;
   readonly ordinal: number;
   readonly text: string;
+  /** Pure text content hash used for model-level vector caching across projections and ordinals. */
+  readonly textDigest: string;
+  /** Projection-bound input identity persisted in semantic index/progress rows. */
   readonly inputDigest: string;
 }
 
 export interface PracticeVectorProjection {
   readonly practiceId: string;
   readonly contentDigest: string;
-  readonly projectionDigest: string;
   readonly inputs: readonly EmbeddingInput[];
 }
 
