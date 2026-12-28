@@ -792,3 +792,129 @@ test.each([
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test("invalid query.textView fails in both semantic and keyword modes without leaking values", async () => {
+  const home = await mkdtemp(join(tmpdir(), "lorelum-text-view-invalid-"));
+  try {
+    await mkdir(join(home, ".lorelum"));
+    await writeFile(
+      join(home, ".lorelum", "config.yaml"),
+      "query:\n  textView: private-custom-view\n",
+    );
+    await Promise.all(
+      [
+        ["--json", "--store-root", join(home, "store"), "query", "release validation"],
+        [
+          "--json",
+          "--store-root",
+          join(home, "store"),
+          "query",
+          "release validation",
+          "--mode",
+          "keyword",
+        ],
+      ].map(async (args) => {
+        const result = await runCliProcess(args, home);
+        expect(result.exitCode).toBe(2);
+        const response = JSON.parse(result.stdout);
+        expect(response).toMatchObject({
+          command: "query",
+          ok: false,
+          error: { code: "query.config-invalid" },
+        });
+        expect(response.error.message).toContain("query.textView");
+        expect(response.error.message).not.toContain("private-custom-view");
+        expect(validateProtocolSchema(response, protocolResponseSchema)).toEqual([]);
+      }),
+    );
+
+    const usage = await runCliProcess(
+      [
+        "--json",
+        "--store-root",
+        join(home, "store"),
+        "query",
+        "release validation",
+        "--top-k",
+        "x",
+      ],
+      home,
+    );
+    expect(usage.exitCode).toBe(2);
+    expect(JSON.parse(usage.stdout)).toMatchObject({
+      command: "query",
+      ok: false,
+      error: { code: "usage.invalid" },
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});
+
+test("keyword query ignores invalid semantic-only maxWaitMs, minCoveragePercent, and retrievalMethod while applying query.textView", async () => {
+  const home = await mkdtemp(join(tmpdir(), "lorelum-keyword-isolation-"));
+  try {
+    await mkdir(join(home, ".lorelum"));
+    await writeFile(
+      join(home, ".lorelum", "config.yaml"),
+      "query:\n  textView: id-only\n  maxWaitMs: -1\n  minCoveragePercent: 200\n  retrievalMethod: invalid\n",
+    );
+    const projectRoot = join(home, "project");
+    const packDir = join(projectRoot, ".lorelum", "packs", "demo");
+    await mkdir(join(packDir, "practices"), { recursive: true });
+    await writeFile(
+      join(packDir, "pack.yaml"),
+      "name: demo\nversion: 0.1.0\ndescription: Keyword isolation test pack\n",
+    );
+    await writeFile(
+      join(packDir, "practices", "auth.md"),
+      [
+        "---",
+        "id: demo.auth",
+        "title: Authenticate requests consistently",
+        "stage: implementation",
+        "tech_stack: [typescript]",
+        "applies_when: verifying authentication tokens in keyword isolation tests",
+        "severity: warn",
+        "---",
+        "",
+        "Verify authentication tokens consistently.",
+        "",
+      ].join("\n"),
+    );
+    const keyword = await runCliProcess(
+      [
+        "--store-root",
+        join(home, "store"),
+        "--project-root",
+        projectRoot,
+        "--cache-root",
+        join(home, "cache"),
+        "query",
+        "authentication tokens",
+        "--mode",
+        "keyword",
+      ],
+      home,
+    );
+    expect(keyword.exitCode).toBe(0);
+    expect(keyword.stderr).toBe("");
+    expect(keyword.stdout).toContain("mode: keyword");
+    expect(keyword.stdout).toContain("practiceId: demo.auth");
+    expect(keyword.stdout).not.toContain("appliesWhen:");
+    expect(keyword.stdout).not.toContain("title:");
+
+    const semantic = await runCliProcess(
+      ["--json", "--store-root", join(home, "store"), "query", "anything"],
+      home,
+    );
+    expect(semantic.exitCode).toBe(2);
+    expect(JSON.parse(semantic.stdout)).toMatchObject({
+      command: "query",
+      ok: false,
+      error: { code: "query.config-invalid" },
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+});

@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { CliError } from "../runtime/errors";
 import {
   DEFAULT_QUERY_SETTINGS,
+  DEFAULT_QUERY_TEXT_SETTINGS,
   loadQuerySettings,
+  loadQueryTextSettings,
   loadSemanticRetrievalSettings,
 } from "./settings";
 
@@ -35,9 +37,71 @@ test("loads project-independent user query settings", async () => {
     await expect(loadQuerySettings({ homeDirectory: home })).resolves.toEqual({
       maxWaitMs: 5_000,
       minCoveragePercent: 80,
+      textView: "summary",
     });
   });
 });
+
+test.each(["summary", "id-only", "full"] as const)(
+  "loads valid query.textView %s",
+  async (view) => {
+    await fixture(async (home, file) => {
+      await writeFile(file, `query:\n  textView: ${view}\n`);
+      await expect(loadQuerySettings({ homeDirectory: home })).resolves.toEqual({
+        ...DEFAULT_QUERY_SETTINGS,
+        textView: view,
+      });
+      await expect(loadQueryTextSettings({ homeDirectory: home })).resolves.toEqual({
+        textView: view,
+      });
+    });
+  },
+);
+
+test("loadQueryTextSettings defaults to summary and ignores invalid semantic-only query fields", async () => {
+  await fixture(async (home, file) => {
+    await expect(loadQueryTextSettings({ homeDirectory: home })).resolves.toEqual(
+      DEFAULT_QUERY_TEXT_SETTINGS,
+    );
+    await writeFile(
+      file,
+      "query:\n  textView: id-only\n  maxWaitMs: -1\n  minCoveragePercent: 200\n  retrievalMethod: invalid\n",
+    );
+    await expect(loadQueryTextSettings({ homeDirectory: home })).resolves.toEqual({
+      textView: "id-only",
+    });
+  });
+});
+
+test.each(["compact", "ids", "verbose", "null", "42", "true", "[]", "{}"])(
+  "rejects invalid query.textView %s without echoing private values",
+  async (value) => {
+    await fixture(async (home, file) => {
+      await writeFile(file, `query:\n  textView: ${value}\n`);
+      for (const load of [loadQuerySettings, loadQueryTextSettings]) {
+        try {
+          // eslint-disable-next-line no-await-in-loop -- check both consumers on the same invalid file
+          await load({ homeDirectory: home });
+          throw new Error("Expected query.textView validation to fail.");
+        } catch (error) {
+          expect(error).toBeInstanceOf(CliError);
+          if (!(error instanceof CliError)) throw error;
+          expect(error.code).toBe("query.config-invalid");
+          expect(error.message).toContain("query.textView");
+          expect(error.message).toContain('"summary", "id-only", "full"');
+          expect(error.message).toContain(file);
+          if (value === "compact" || value === "ids" || value === "verbose") {
+            expect(error.message).not.toContain(value);
+          }
+        }
+      }
+      // Unrelated semantic-method consumer stays independent.
+      expect(await loadSemanticRetrievalSettings({ homeDirectory: home })).toEqual({
+        retrievalMethod: "multi-view-vector",
+      });
+    });
+  },
+);
 
 test("rejects invalid user query settings with an actionable message", async () => {
   await fixture(async (home, file) => {
