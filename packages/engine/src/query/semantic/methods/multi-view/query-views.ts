@@ -39,7 +39,8 @@ function queryFragments(text: string): readonly string[] {
     merged.push(part);
   }
 
-  while (merged.length > MAX_QUERY_VIEWS) {
+  const maxClauses = merged.length > 1 ? MAX_QUERY_VIEWS - 1 : MAX_QUERY_VIEWS;
+  while (merged.length > maxClauses) {
     const last = merged.pop();
     const previous = merged.pop();
     if (previous === undefined || last === undefined) break;
@@ -49,19 +50,28 @@ function queryFragments(text: string): readonly string[] {
 }
 
 /**
- * Drop the whole-sentence view whenever the query has usable clauses. Keeping
- * the sentence as an additional high-weight view would let domain context
- * dominate the action clause again.
+ * Retain the compacted whole-query view alongside independent clauses whenever
+ * a query splits into multiple clauses, so subject-less symptom clauses stay
+ * anchored to the full query context while clauses still preserve action recall.
  */
 export function projectMultiViewQuery(text: string): readonly QueryEmbeddingInput[] {
   const fragments = queryFragments(text);
-  return Object.freeze(
-    fragments.map((fragment, ordinal) =>
-      Object.freeze({
-        inputKey: `clause:${ordinal.toString().padStart(4, "0")}`,
-        text: fragment,
-        weight: 1,
-      }),
-    ),
+  const clauseViews = fragments.map((fragment, ordinal) =>
+    Object.freeze({
+      inputKey: `clause:${ordinal.toString().padStart(4, "0")}`,
+      text: fragment,
+      weight: 1,
+    }),
   );
+  if (fragments.length <= 1) {
+    return Object.freeze(clauseViews);
+  }
+  return Object.freeze([
+    Object.freeze({
+      inputKey: "whole:0000",
+      text: compact(text),
+      weight: 0.5,
+    }),
+    ...clauseViews,
+  ]);
 }

@@ -5,8 +5,8 @@ import { prepareMultiViewScorer } from "./scoring";
 
 export const multiViewQueryRecipe: QueryExecutionRecipe = Object.freeze({
   methodId: "multi-view-vector",
-  queryVersion: 2,
-  scoringVersion: 1,
+  queryVersion: 3,
+  scoringVersion: 2,
 });
 
 export const multiViewMethod = Object.freeze<VectorRetrievalMethod>({

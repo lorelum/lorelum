@@ -3,6 +3,12 @@ import { InvalidQueryRequestError } from "../errors";
 import { FUSION_BRANCH_LIMIT, fuseRrf60 } from "../rank-fusion";
 import { parseQueryRequest } from "../request";
 import {
+  formatRerankCard,
+  resolveRerankCandidateWidth,
+  resolveRerankedSelection,
+  type RerankOptions,
+} from "../rerank";
+import {
   queryPracticesById,
   resolveQueryCandidates,
   summarizeQueryPractices,
@@ -37,10 +43,15 @@ export interface SemanticQueryDependencies {
   readonly practices: readonly EffectivePractice[];
 }
 
+export interface CompleteKeywordCandidates {
+  readonly candidates: readonly QueryPractice[];
+  readonly scores?: ReadonlyMap<string, number>;
+}
+
 type ReadCompleteKeywordCandidates = (
   request: Required<QueryRequest>,
   byId: ReadonlyMap<string, EffectivePractice>,
-) => Promise<readonly QueryPractice[]>;
+) => Promise<CompleteKeywordCandidates>;
 
 interface SemanticQueryExecution {
   readonly result: SemanticQueryResult;
@@ -68,6 +79,7 @@ async function executeSemanticQuery(
   request: Required<QueryRequest>,
   candidateCap?: number,
   readKeyword?: ReadCompleteKeywordCandidates,
+  rerankOptions?: RerankOptions,
 ): Promise<SemanticQueryExecution> {
   const { execution, embedding, paths, definition, identity, practices } = dependencies;
   const { profile } = execution;
@@ -91,17 +103,47 @@ async function executeSemanticQuery(
     });
     const byId = queryPracticesById(practices);
     const fuse = readKeyword !== undefined;
-    const resolveLimit = Math.max(fuse ? FUSION_BRANCH_LIMIT : request.limit, candidateCap ?? 0);
+    const rerankWidth =
+      rerankOptions === undefined ? 0 : resolveRerankCandidateWidth(rerankOptions.candidateWidth);
+    const stage1Limit =
+      rerankOptions === undefined ? request.limit : Math.max(request.limit, rerankWidth);
+    const resolveLimit = Math.max(fuse ? FUSION_BRANCH_LIMIT : stage1Limit, candidateCap ?? 0);
     const vector = resolveQueryCandidates(
       byId,
       candidates,
       (message) => new SemanticIndexQueryError(message),
       resolveLimit,
     );
-    let selected: readonly QueryPractice[] = vector.slice(0, request.limit);
+    let stage1: readonly QueryPractice[] = vector.slice(0, stage1Limit);
     if (fuse && vector.length > 0) {
-      const keyword = await readKeyword({ text: request.text, limit: FUSION_BRANCH_LIMIT }, byId);
-      selected = fuseRrf60(vector.slice(0, FUSION_BRANCH_LIMIT), keyword, request.limit);
+      const keywordResult = await readKeyword(
+        { text: request.text, limit: FUSION_BRANCH_LIMIT },
+        byId,
+      );
+      stage1 = fuseRrf60(
+        vector.slice(0, FUSION_BRANCH_LIMIT),
+        keywordResult.candidates,
+        stage1Limit,
+        keywordResult.scores,
+      );
+    }
+    let selected: readonly QueryPractice[] = stage1.slice(0, request.limit);
+    if (rerankOptions !== undefined && stage1.length > 1) {
+      const boundedPool = stage1.slice(0, rerankWidth);
+      const stage1Tail = stage1.slice(rerankWidth);
+      const rerankCandidates = boundedPool.map((practice, stage1Rank) =>
+        Object.freeze({
+          practiceId: practice.practiceId,
+          stage1Rank,
+          cardText: formatRerankCard(practice),
+        }),
+      );
+      const reranked = await rerankOptions.reranker.rerank({
+        query: request.text,
+        candidates: rerankCandidates,
+        limit: Math.min(request.limit, boundedPool.length),
+      });
+      selected = resolveRerankedSelection(boundedPool, reranked, request.limit, stage1Tail);
     }
     const result: SemanticQueryResult = {
       mode: "semantic",
@@ -119,12 +161,24 @@ async function executeSemanticQuery(
 export function createSemanticQueryService(
   dependencies: SemanticQueryDependencies,
   readKeyword?: ReadCompleteKeywordCandidates,
+  rerankOptions?: RerankOptions,
 ): SemanticQueryService {
+  if (rerankOptions !== undefined) {
+    resolveRerankCandidateWidth(rerankOptions.candidateWidth);
+  }
   return {
     async query(root: StorageRoot, request: QueryRequest): Promise<SemanticQueryResult> {
       const parsed = parseQueryRequest(request);
-      return (await executeSemanticQuery(dependencies, root, parsed, undefined, readKeyword))
-        .result;
+      return (
+        await executeSemanticQuery(
+          dependencies,
+          root,
+          parsed,
+          undefined,
+          readKeyword,
+          rerankOptions,
+        )
+      ).result;
     },
   };
 }

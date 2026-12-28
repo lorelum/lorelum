@@ -70,7 +70,7 @@ test("multi-view batches more than eight clauses in order before preparing its r
     text,
     excludedPracticeIds: new Set(),
   });
-  expect(calls).toEqual(Array.from({ length: 9 }, (_, index) => [`clause ${index}`]));
+  expect(calls).toEqual([[text], ...Array.from({ length: 9 }, (_, index) => [`clause ${index}`])]);
   expect(scores).toEqual([1]);
 });
 

@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 
 import { KeywordIndexError, KeywordIndexUnavailableError } from "../errors";
 import { closeSqliteClient } from "../../persistence/database/connection";
-import { encodeKeywordMatch, tokenizeKeywordText } from "./tokenizer";
+import { encodeKeywordMatch, filterKeywordQueryTokens, tokenizeKeywordText } from "./tokenizer";
 import type { KeywordDocument } from "./projection";
 
 export interface KeywordCandidate {
@@ -42,16 +42,16 @@ export const INSERT_DOCUMENT = `
 `;
 
 // FTS5 accepts a weight per table column. Identity and digest are UNINDEXED,
-// then the seven searchable M1 fields use the fixed experimental weights.
-/** M1's fixed experimental field weighting. It is intentionally not public configuration. */
+// then the seven searchable fields emphasize applicability metadata over long body prose.
+/** Query-time FTS5 column weighting. It is intentionally not public configuration. */
 const KEYWORD_FIELD_WEIGHTS = Object.freeze({
   id: 8,
   title: 5,
-  appliesWhen: 3,
+  appliesWhen: 4,
   techStack: 2,
   stage: 1,
-  antiPatterns: 1,
-  body: 1,
+  antiPatterns: 2,
+  body: 0.5,
 });
 
 const FTS5_BM25_WEIGHTS = [
@@ -187,7 +187,7 @@ export function openKeywordIndex(database: Database): KeywordIndex {
       if (!Number.isSafeInteger(limit) || limit <= 0) {
         throw new KeywordIndexError("Keyword result limit must be a positive safe integer");
       }
-      const match = encodeKeywordMatch(tokenizeKeywordText(text));
+      const match = encodeKeywordMatch(filterKeywordQueryTokens(tokenizeKeywordText(text)));
       if (match === undefined) return Object.freeze([]);
       try {
         return Object.freeze(searchDocuments.all(match, limit).map(candidateFromRow));
