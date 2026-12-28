@@ -28,20 +28,19 @@ lore query "How should I start reviewing a large mixed pull request diff safely?
 3. **保持不变的部分**：
    - 已安装的 canonical Pack 数据、用户配置 `config.yaml`、`single-vector` 模式以及离线 `keyword` 不连 Backend、不加载模型、不联网的边界全部不变。
 
-### 升级后的首次语义查询（真实可遇状态）
+### 升级后的首次语义查询（零重建热切换）
 
-由于本变更更新了 `multi-view-vector` 的查询视图版本（`queryVersion`）与评分版本（`scoringVersion`），对应的语义 `profileId` 会变更以隔离新旧检索算法：
+本变更仅更新 `multi-view-vector` 的纯查询期视图版本（`queryVersion`）与评分版本（`scoringVersion`），保持文档投影（`multi-view-vector` v6）不变。由于语义索引 `profileId` 与共享向量缓存已在底层与纯查询/评分配方解耦：
 
-- **用户看到什么**：升级后首次执行默认 `lore query` 时，若在 `--max-wait-ms`（默认 3000 ms）内完成新 Profile 索引构建，直接返回 `coverage: "complete"`（exit code 0）；若语料较大未在 3000 ms 内建完，按既有机制返回 `data.state: "indexing"`（exit code 1）或满足覆盖率的 `coverage: "partial"`（exit code 0），后台继续完成构建。
-- **已有数据是否受损**：canonical Pack、旧 Profile 缓存目录与 `single-vector` 缓存均不被删除或破坏，离线 `--mode keyword` 随时立即可用。
-- **恢复操作**：若返回 `indexing`，等待片刻后直接重试同一条 `lore query` 命令即可，无需手工清理缓存或执行额外迁移。
+- **用户看到什么**：升级后既有 `active.sqlite` 语义索引保持 `ready`，首次执行默认 `lore query` 直接复用已有索引并返回 `coverage: "complete"`（exit code 0），**不触发索引重建或文档重新推理**。
+- **已有数据是否受损**：canonical Pack、已有语义索引与 `single-vector` 缓存均不被删除或破坏，离线 `--mode keyword` 随时立即可用。
 
 ### 真实失败与边界情形
 
 1. **纯停用词或极短查询（如 `lore query --mode keyword "to be or not to be"` 或 `"or"`）**：
    - 停用词过滤不会把合法查询变成空查询；当过滤后无剩余词元时，自动回退使用原始分词结果执行检索，保持既有结果或标准空结果说明。
-2. **BM25 所有命中均偏弱或无命中（如跨语言中文查询检索纯英文 Pack）**：
-   - 关键词分支按既有行为返回空候选集，默认融合查询无损回退到已加固的 `multi-view-vector` 排序结果，不报错也不返回假空结果。
+2. **关键词无命中或存在弱长尾命中（如跨语言中文查询检索纯英文 Pack，或长尾仅蹭泛词）**：
+   - 关键词分支无命中时，默认融合查询无损回退到已加固的 `multi-view-vector` 排序结果，不报错也不返回假空结果；存在命中时，低于 BM25 最高分相对置信度门槛的弱长尾条目会被过滤出融合池，同时保留高置信度关键词命中参与 RRF 加权。
 3. **未安装或未启用 Stage-2 Reranker（本阶段常态）**：
    - 系统使用内置透传精排，直接输出 Stage-1 排序结果，不产生额外模型下载、额外进程或显著延迟变化。
 

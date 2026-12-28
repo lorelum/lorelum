@@ -11,6 +11,7 @@
  *
  * Never reads the developer's default Store unless `LORELUM_BENCH_STORE_ROOT` is explicitly set.
  */
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -593,25 +594,37 @@ function runSyntheticDiagnostics(): void {
     const fusedUngated = fuseRrf60(vectorPool, keywordPool, 3);
     const fusedGated = fuseRrf60(vectorPool, keywordPool, 3, kwScores);
 
-    console.log(
-      JSON.stringify(
-        {
-          mode: "synthetic",
-          checks: {
-            keywordPathTop1: pathHits[0]?.practiceId,
-            keywordPrDecoyTop1: prHits[0]?.practiceId,
-            taskCardGatingPasses: strongCardScore > weakCardHotBodyScore,
-            strongCardScore: Number(strongCardScore.toFixed(4)),
-            weakCardHotBodyScore: Number(weakCardHotBodyScore.toFixed(4)),
-            confidenceGateDemotesWeakTail:
-              fusedUngated[1]?.practiceId === "pack-creator.authoring.choose-asset" &&
-              fusedGated[1]?.practiceId === "pr.write-cold-body",
-          },
-        },
-        null,
-        2,
-      ),
-    );
+    const checks = {
+      keywordPathTop1: pathHits[0]?.practiceId,
+      keywordPrDecoyTop1: prHits[0]?.practiceId,
+      taskCardGatingPasses: strongCardScore > weakCardHotBodyScore,
+      strongCardScore: Number(strongCardScore.toFixed(4)),
+      weakCardHotBodyScore: Number(weakCardHotBodyScore.toFixed(4)),
+      confidenceGateDemotesWeakTail:
+        fusedUngated[1]?.practiceId === "pack-creator.authoring.choose-asset" &&
+        fusedGated[1]?.practiceId === "pr.write-cold-body",
+    };
+
+    console.log(JSON.stringify({ mode: "synthetic", checks }, null, 2));
+
+    const failures: string[] = [];
+    if (checks.keywordPathTop1 !== "backend.storage.contain-paths") {
+      failures.push(`keywordPathTop1=${String(checks.keywordPathTop1)}`);
+    }
+    if (checks.keywordPrDecoyTop1 !== "pr.write-cold-body") {
+      failures.push(`keywordPrDecoyTop1=${String(checks.keywordPrDecoyTop1)}`);
+    }
+    if (!checks.taskCardGatingPasses) {
+      failures.push(
+        `taskCardGatingPasses=false (${checks.strongCardScore} <= ${checks.weakCardHotBodyScore})`,
+      );
+    }
+    if (!checks.confidenceGateDemotesWeakTail) {
+      failures.push("confidenceGateDemotesWeakTail=false");
+    }
+    if (failures.length > 0) {
+      throw new Error(`Synthetic multi-Pack retrieval invariants failed: ${failures.join(", ")}`);
+    }
   } finally {
     kw.close();
   }
@@ -653,7 +666,9 @@ async function runExternalStoreBenchmark(storePath: string): Promise<void> {
 
     const embedUrl = process.env.LORELUM_BENCH_EMBED_URL;
     if (embedUrl) {
-      const encodingId = process.env.LORELUM_BENCH_ENCODING_ID ?? "external-bench-embedding";
+      const encodingId =
+        process.env.LORELUM_BENCH_ENCODING_ID ??
+        createHash("sha256").update(`external-bench-embedding:${embedUrl}`).digest("hex");
       const dimensions = Number(process.env.LORELUM_BENCH_DIMENSIONS ?? "384");
       const embedding: EmbeddingPort = {
         maxBatchSize: 16,

@@ -38,7 +38,7 @@ test("gates weak tail keyword hits relative to the strongest BM25 hit before RRF
   const scores = new Map([
     ["target", 30],
     ["strong-kw", 20],
-    // 5 < 30 * 0.30 (9): weak incidental match must not boost noisy-tail above strong-vec.
+    // 5 < 30 * 0.35 (10.5): weak incidental match must not boost noisy-tail above strong-vec.
     ["noisy-tail", 5],
   ]);
   // Without score gating, noisy-tail combines vector #2 + keyword #3 and beats strong-vec.

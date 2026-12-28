@@ -2,7 +2,13 @@ import { expect, test } from "bun:test";
 
 import type { EffectivePractice } from "../local-store";
 import { canonicalizePractice } from "../local-store/model";
-import { blendRerankWithStage1, formatRerankCard, resolveRerankedSelection } from "./rerank";
+import { InvalidQueryRequestError } from "./errors";
+import {
+  DEFAULT_RERANK_CANDIDATE_WIDTH,
+  formatRerankCard,
+  resolveRerankCandidateWidth,
+  resolveRerankedSelection,
+} from "./rerank";
 import type { QueryPractice } from "./result";
 
 function effectiveFixture(
@@ -63,24 +69,13 @@ test("formatRerankCard emits compact structured applicability metadata without b
   expect(card).not.toContain("Long body prose");
 });
 
-test("blendRerankWithStage1 favors Stage-2 order while preserving Stage-1 recall signal deterministically", () => {
-  const make = (...ids: string[]) =>
-    ids.map((practiceId) => ({ practiceId, contentDigest: practiceId }));
-  const stage1 = make("noise", "target-a", "target-b", "other");
-  const reranked = make("target-b", "target-a", "other", "noise");
-
-  // target-b: 3/10 + 1/12 = 0.3833 (#1)
-  // target-a: 3/11 + 1/11 = 0.3636 (#2)
-  // noise:    3/13 + 1/10 = 0.3308 (#3, Stage-1 #1 breaks above Stage-2 #3/Stage-1 #4 other=0.3269)
-  expect(blendRerankWithStage1(stage1, reranked, 3).map((item) => item.practiceId)).toEqual([
-    "target-b",
-    "target-a",
-    "noise",
-  ]);
-  expect(blendRerankWithStage1(stage1, [], 2).map((item) => item.practiceId)).toEqual([
-    "noise",
-    "target-a",
-  ]);
+test("resolveRerankCandidateWidth defaults cleanly and rejects invalid widths", () => {
+  expect(resolveRerankCandidateWidth()).toBe(DEFAULT_RERANK_CANDIDATE_WIDTH);
+  expect(resolveRerankCandidateWidth(1)).toBe(1);
+  expect(resolveRerankCandidateWidth(25)).toBe(25);
+  for (const invalid of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    expect(() => resolveRerankCandidateWidth(invalid)).toThrow(InvalidQueryRequestError);
+  }
 });
 
 test("resolveRerankedSelection enforces canonical Stage-1 snapshot ownership, deduplicates, and falls back on empty or partial reranks", () => {
@@ -100,14 +95,21 @@ test("resolveRerankedSelection enforces canonical Stage-1 snapshot ownership, de
     "pack.first",
     "pack.second",
   ]);
+  expect(resolveRerankedSelection(stage1, [{ practiceId: "pack.second" }], 0)).toEqual([]);
 
-  // Ignores foreign IDs, deduplicates repeats, re-resolves canonical objects, and appends Stage-1 tail.
-  const tamperedSecond = { ...second, practice: { ...second.practice, title: "Stale Tampered" } };
+  // Ignores foreign IDs, deduplicates repeats, preserves canonical objects, and appends Stage-1 tail.
   const resolved = resolveRerankedSelection(
-    stage1,
-    [{ practiceId: "foreign.unvalidated", contentDigest: "bad" }, tamperedSecond, tamperedSecond],
+    [first, second],
+    [
+      { practiceId: "foreign.unvalidated", score: 0.99 },
+      { practiceId: "pack.third", score: 0.95 }, // out-of-width tail ID must not be promoted
+      { practiceId: "pack.second", score: 0.85 },
+      { practiceId: "pack.second", score: 0.85 },
+    ],
     3,
+    [third],
   );
   expect(resolved.map((p) => p.practiceId)).toEqual(["pack.second", "pack.first", "pack.third"]);
+  expect(resolved[0]).toBe(second);
   expect(resolved[0]!.practice.title).toBe("Canonical Second");
 });

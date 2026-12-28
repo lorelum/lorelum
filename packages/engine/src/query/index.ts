@@ -17,11 +17,11 @@ export * from "./artifacts";
 export { queryContentAddressedKeyword } from "./keyword/content-addressed-query";
 export {
   DEFAULT_RERANK_CANDIDATE_WIDTH,
-  blendRerankWithStage1,
   formatRerankCard,
   type QueryRerankerPort,
   type RerankCandidate,
   type RerankOptions,
   type RerankRequest,
+  type RerankResultItem,
 } from "./rerank";
 export * from "./semantic";

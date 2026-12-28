@@ -448,7 +448,10 @@ test("passes bounded structured Stage-1 candidates to an optional Stage-2 rerank
             return [...candidates]
               .reverse()
               .slice(0, limit)
-              .map((candidate) => candidate.practice);
+              .map((candidate, index) => ({
+                practiceId: candidate.practiceId,
+                score: 1 - index * 0.1,
+              }));
           },
         },
       },
@@ -473,7 +476,34 @@ test("passes bounded structured Stage-1 candidates to an optional Stage-2 rerank
       baseResult.results[1]!.practiceId,
     ]);
 
-    // Empty reranker response falls back to Stage-1 instead of returning a false empty success.
+    // Empty reranker response falls back to Stage-1 instead of returning a false empty success,
+    // and out-of-width Stage-1 tail IDs returned by a reranker cannot be promoted ahead of the prefix.
+    const outOfWidthReranker = createContentAddressedSemanticServices(
+      current,
+      cache,
+      execution,
+      embedding,
+      "rrf60",
+      undefined,
+      {
+        candidateWidth: 1,
+        reranker: {
+          async rerank({ candidates }) {
+            expect(candidates).toHaveLength(1);
+            // Attempting to promote the 2nd Stage-1 item (outside candidateWidth=1) must be ignored.
+            return [{ practiceId: baseResult.results[1]!.practiceId, score: 1 }];
+          },
+        },
+      },
+    );
+    const tailProtectedResult = await outOfWidthReranker.query.query(outOfWidthReranker.root, {
+      text: "React cache",
+      limit: 2,
+    });
+    expect(tailProtectedResult.results.map((hit) => hit.practiceId)).toEqual(
+      baseResult.results.map((hit) => hit.practiceId),
+    );
+
     const emptyReranker = createContentAddressedSemanticServices(
       current,
       cache,
@@ -499,4 +529,47 @@ test("passes bounded structured Stage-1 candidates to an optional Stage-2 rerank
     expect(fallbackResult.results.map((hit) => hit.practiceId)).toEqual(
       baseResult.results.map((hit) => hit.practiceId),
     );
+
+    // Invalid candidateWidth fails at service creation rather than silently truncating to [].
+    for (const invalidWidth of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() =>
+        createContentAddressedSemanticServices(
+          current,
+          cache,
+          execution,
+          embedding,
+          "rrf60",
+          undefined,
+          {
+            candidateWidth: invalidWidth,
+            reranker: {
+              async rerank() {
+                return [];
+              },
+            },
+          },
+        ),
+      ).toThrow("Rerank candidate width must be a positive safe integer");
+    }
+
+    // Exceptions thrown by a reranker propagate rather than being silently swallowed.
+    const failingReranker = createContentAddressedSemanticServices(
+      current,
+      cache,
+      execution,
+      embedding,
+      "rrf60",
+      undefined,
+      {
+        candidateWidth: 2,
+        reranker: {
+          async rerank() {
+            throw new Error("reranker boom");
+          },
+        },
+      },
+    );
+    await expect(
+      failingReranker.query.query(failingReranker.root, { text: "React cache", limit: 2 }),
+    ).rejects.toThrow("reranker boom");
   }));

@@ -36,7 +36,7 @@
 #### Scenario: Attached reranker receives bounded structured candidates and falls back cleanly
 
 - **WHEN** Engine 语义查询服务注入了可选的 Stage-2 精排适配器
-- **THEN** Stage-1 SHALL 向精排器传递不超过配置候选宽度的有序结构化候选集（包含来自 canonical 快照的 Pack 归属、技术栈、阶段、标题、适用条件与反模式名称），并按统一快照组装最终前 `top-k` 条摘要
+- **THEN** Stage-1 SHALL 向精排器传递不超过配置候选宽度的有序结构化候选集（包含来自 canonical 快照的结构化适用性候选摘要），并按统一快照组装最终前 `top-k` 条摘要；当精排器返回空集时 SHALL 无损回退至 Stage-1 排序
 
 ## MODIFIED Requirements
 

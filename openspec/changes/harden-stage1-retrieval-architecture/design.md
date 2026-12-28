@@ -7,12 +7,12 @@
 - **源码现状**：
   - [packages/engine/src/query/semantic/methods/multi-view/scoring.ts](../../../packages/engine/src/query/semantic/methods/multi-view/scoring.ts)：`task-card` 最大分与 `body` 聚合分（`0.5 * max + 0.5 * mean`）按 50/50 均分。
   - [packages/engine/src/query/semantic/methods/multi-view/query-views.ts](../../../packages/engine/src/query/semantic/methods/multi-view/query-views.ts)：存在多个标点分句时丢弃整句，只对分句等权平均。
-  - [packages/engine/src/query/semantic/methods/multi-view/method.ts](../../../packages/engine/src/query/semantic/methods/multi-view/method.ts) 与 [profile.ts](../../../packages/engine/src/query/semantic/profile.ts)：`profileId` 哈希包含 `documentVersion`（6）、`queryVersion`（2）与 `scoringVersion`（1）。
+  - [packages/engine/src/query/semantic/methods/multi-view/method.ts](../../../packages/engine/src/query/semantic/methods/multi-view/method.ts) 与 [profile.ts](../../../packages/engine/src/query/semantic/profile.ts)：`profileId` 仅绑定编码契约与文档投影（`multiViewDocumentProjection` v6），`multiViewQueryRecipe` 的 `queryVersion`（2）与 `scoringVersion`（1）为纯内存执行配方，不触发磁盘索引重建。
   - [packages/engine/src/query/keyword/tokenizer.ts](../../../packages/engine/src/query/keyword/tokenizer.ts) 与 [keyword-index.ts](../../../packages/engine/src/query/keyword/keyword-index.ts)：`encodeKeywordMatch` 将所有词元（含英文虚词）直接 `OR` 拼接；BM25 列权重为 `id:8, title:5, appliesWhen:3, techStack:2, stage:1, antiPatterns:1, body:1`。
   - [packages/engine/src/query/rank-fusion.ts](../../../packages/engine/src/query/rank-fusion.ts) 与 [semantic/query-service.ts](../../../packages/engine/src/query/semantic/query-service.ts)：`fuseRrf60` 对两路 Top-50 无条件等权融合并直接截断为 `request.limit`，未分离 Stage-1 候选池与 Stage-2 精排边界。
 - **32 题实证结论**：
-  - 现状基线 `S0`：All R@5 `88.0%`、MRR `0.880`、Recall@15 `96.4%`、纯症状 R@5 `83.3%`、诱饵反例 R@5 `86.7%`（Top1 `5/5`）。
-  - 加入 `task-card` 门控 + 查询停用词过滤后（`S6`）：All R@5 升至 `89.6%`、MRR 升至 `0.917`、Recall@15 升至 `97.4%`、纯症状 R@5 升至 `93.3%`；进一步结合整句+分句视图与列权重重平衡（`S8`），All R@5 达 `90.6%`、诱饵反例 R@5 达 `93.3%`（Top1 `5/5`）、Recall@25 达 `100%`。
+  - 现状基线 `S0`：All R@5 `88.0%`、MRR `0.880`、Recall@15 `96.4%`、Recall@20 `97.4%`、复现题污染率@5 `35.0%`、纯症状 R@5 `83.3%`、诱饵反例 Top-1 `5/5`。
+  - 锁定配置（`whole=0.5`、`ratio=0.35`）：All R@5 `87.0%`、MRR 升至 `0.917`（+0.037）、Recall@15 升至 `99.0%`（+2.6pp）、Recall@20 达 `100.0%`（+2.6pp）、复现题污染率@5 降至 `20.0%`（-15.0pp）、纯症状 R@5 `83.3%`、诱饵反例 Top-1 保持 `5/5`。
   - 实测否决的方案（不采纳）：在 97M 双塔文档 chunk 中硬塞 `tech_stack`（会把“PR fixes React cache bug”反例从 `#1` 砸到 `#4`）、ABTT / CSLS 向量后处理（多 Pack 规模不均衡下反噬大 Pack，污染率反升至 `55%–65%`）、以及将 FTS5 全局替换为 Porter 词干化（229 条语料下纯 BM25 R@5 从 `86.1%` 跌至 `75.5%`）。
 
 ## Goals / Non-Goals
@@ -36,9 +36,8 @@
 - **查询视图（`query-views.ts`，`queryVersion: 2 → 3`）**：
   - 原子单句查询仍产生 1 个视图（`whole:0000` 或 `clause:0000`，权重 `1`）。
   - 多分句查询保留完整压缩原句作为 `whole:0000` 视图，与 `clause:0000..N` 共同参与打分；整句权重为 `0.5`、各分句权重为 `1`（由 `prepareMultiViewScorer` 按 `totalWeight` 自动归一化），在避免整句压过动作分句（守住背景词反例 Top-1）的同时，为脱离主语的碎片分句提供全局锚定。
-- **Profile 版本与缓存影响（显式取舍）**：
-  - 依据 `packages/engine/src/query/semantic/profile.ts`，递增 `queryVersion` 与 `scoringVersion` 会生成新的 `profileId`。
-  - **为什么选择诚实递增而非复用旧 `profileId`**：`profileId` 契约明确绑定完整算法配方，诚实递增能防止新旧版本在同一缓存根下静默混用不同评分语义；老索引目录与 canonical Store 均不受影响，升级后首次语义查询按既有自动构建路径重建（229 条 Practice 本机耗时约数秒至十余秒）。`documentVersion` 维持 `6` 不变。
+- **Profile 版本与缓存影响**：
+  - `profileId` 仅绑定编码契约与文档投影（`multi-view-vector` v6），递增 `multiViewQueryRecipe` 的 `queryVersion`（`2 → 3`）与 `scoringVersion`（`1 → 2`）**不改变 `profileId`**，既有 `active.sqlite` 与 `vector-cache.sqlite` 零重建直接复用。
 
 ### 2. 关键词检索：查询期停用词过滤与列权重重平衡
 
@@ -58,11 +57,11 @@
   - 若关键词结果为空，沿用既有“直接返回向量前缀”的零开销路径。
 - **两阶段内部接口（新增 `packages/engine/src/query/rerank.ts`）**：
   - 定义最小化的、不依赖任何模型或 HTTP 细节的 Engine 内部契约：
-    - `RerankCandidate`：`QueryPractice` + `stage1Rank`（0-based）与紧凑结构化文本视图构造辅助（`formatRerankCard(effective)`：`Pack / tech_stack / stage / title / applies_when / anti_patterns` 名称）；
-    - `QueryRerankerPort`：`rerank(input: { query: string; candidates: readonly RerankCandidate[]; limit: number }): Promise<readonly QueryPractice[]>`；
-    - 阶段 2 融合辅助 `blendRerankWithStage1`（供后续 Cross-Encoder 复用实测最优的 3:1 RRF 轻量融合）。
-  - 在 `createSemanticQueryService` 与 `createContentAddressedSemanticServices` 中支持可选注入 `reranker?: QueryRerankerPort` 与有界候选宽度 `candidateWidth`（默认 `15`，严格作为传递给 Stage-2 的候选上限；若 `request.limit > candidateWidth`，Stage-2 只重排前 `candidateWidth` 条，Engine 将重排结果按 canonical 快照去重还原后，补齐剩余 Stage-1 尾部至 `request.limit`；若 Stage-2 返回空集则无损回退至 Stage-1）。
-  - **阶段 1 不向 Backend/CLI 暴露任何新配置或协议字段**，默认不传 `reranker` 即保持零额外开销。
+    - `RerankCandidate`：不可变候选 DTO（`practiceId`、`stage1Rank` 与 `formatRerankCard(effective)` 生成的 `cardText`，不向外部适配器暴露可变 canonical 对象）；
+    - `RerankResultItem`：`{ readonly practiceId: string; readonly score?: number }`（由类型约束保证 Engine 对 canonical `QueryPractice` 对象的独占所有权，同时保留精排模型分数供阶段 2 扩展使用）；
+    - `QueryRerankerPort`：`rerank(request: RerankRequest): Promise<readonly RerankResultItem[]>`；约定可恢复降级（如模型未就绪/超时）由实现返回 `[]` 以触发 Engine 无损回退至 Stage-1，抛出异常按查询失败透传。
+  - 在 `createSemanticQueryService` 与 `createContentAddressedSemanticServices` 中支持可选注入 `reranker?: QueryRerankerPort` 与经正安全整数校验的有界候选宽度 `candidateWidth`（默认 `15`，严格作为传递给 Stage-2 的候选上限；若 `request.limit > candidateWidth`，Stage-2 只重排前 `candidateWidth` 条，Engine 将重排结果按 canonical 快照去重还原后，补齐剩余 Stage-1 尾部至 `request.limit`；若 Stage-2 返回空集则无损回退至 Stage-1）。
+  - **阶段 1 不向 Backend/CLI 暴露任何新配置或协议字段**，也不提前固化阶段 2 的融合权重常数，默认不传 `reranker` 即保持零额外开销。
 
 ### 4. 可复现的多 Pack 离线评测基准
 
@@ -80,6 +79,5 @@
 
 ## Risks / Trade-offs
 
-- **Profile 变更带来一次自动重建**：升级后首次默认语义查询会按新 `profileId` 构建索引；可通过现有增量 progress 与 `maxWaitMs` 平滑处理，不破坏用户数据，但需在发布说明中如实说明。
-- **关键词置信度门槛的保守度**：门槛过高可能误滤掉召回率高的次优词搜命中，门槛过低则无法拦截泛词噪声；需在实现前用 32 题真实 11-Pack 语料 + 现有全部单测校验 `0.35`（或对比 `0.25 / 0.30 / 0.35`）后锁定默认值。
-- **阶段 1 的质量预期管理**：在未接入阶段 2 Reranker 前，Issue #377 的部分跨栈串台仍会存在（这是 97M 双塔的实测上限），验收以整体 Recall@5 / MRR / Recall@15 / 纯症状与反例提升、及无退步为准。
+- **关键词置信度门槛的保守度**：门槛过高可能误滤掉召回率高的次优词搜命中，门槛过低则无法拦截泛词噪声；已在 32 题真实 11-Pack 语料上对比 `0.00 / 0.25 / 0.30 / 0.35` 后锁定 `0.35`。
+- **阶段 1 的质量预期管理**：在未接入阶段 2 Reranker 前，Issue #377 的部分跨栈串台仍会存在（这是 97M 双塔的实测上限）；阶段 1 重点抬高 MRR、Recall@15/20 候选池覆盖率并压降复现题跨栈污染，同时守住 5/5 诱饵反例 Top-1。

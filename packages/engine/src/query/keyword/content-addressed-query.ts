@@ -63,7 +63,7 @@ function searchAndClose(
  * Lock-free readonly fast path for warm content-addressed keyword hits with BM25 scores.
  * Takes the writer lock and records the advisory catalog only when building a missing/corrupt file.
  */
-export async function readContentAddressedKeywordScoredCandidates(
+export async function readContentAddressedKeywordCandidates(
   corpus: ContentAddressedCorpus,
   cacheRoot: string,
   input: Required<QueryRequest>,
@@ -130,21 +130,6 @@ export async function readContentAddressedKeywordScoredCandidates(
   }
 }
 
-/**
- * Lock-free readonly fast path for warm content-addressed keyword hits.
- */
-export async function readContentAddressedKeywordCandidates(
-  corpus: ContentAddressedCorpus,
-  cacheRoot: string,
-  input: Required<QueryRequest>,
-  byId: ReadonlyMap<string, EffectivePractice>,
-  sourceSlotId?: string,
-): Promise<readonly QueryPractice[]> {
-  return (
-    await readContentAddressedKeywordScoredCandidates(corpus, cacheRoot, input, byId, sourceSlotId)
-  ).candidates;
-}
-
 /** Query a complete content-addressed artifact and read summaries from the current corpus. */
 export async function queryContentAddressedKeyword(
   corpus: ContentAddressedCorpus,
@@ -153,7 +138,7 @@ export async function queryContentAddressedKeyword(
   options: { readonly sourceSlotId?: string } = {},
 ): Promise<QueryResult> {
   const input = parseQueryRequest(request);
-  const candidates = await readContentAddressedKeywordCandidates(
+  const { candidates } = await readContentAddressedKeywordCandidates(
     corpus,
     cacheRoot,
     input,

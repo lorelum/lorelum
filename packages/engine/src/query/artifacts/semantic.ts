@@ -1,7 +1,7 @@
 import type { StorageRoot } from "../../local-store";
 import { projectSemanticIndexDatabaseDefinition } from "../../persistence/definitions";
 import { InvalidQueryRequestError } from "../errors";
-import { readContentAddressedKeywordScoredCandidates } from "../keyword/content-addressed-query";
+import { readContentAddressedKeywordCandidates } from "../keyword/content-addressed-query";
 import type { RerankOptions } from "../rerank";
 import type { EmbeddingPort, VectorExecution } from "../semantic";
 import {
@@ -60,13 +60,7 @@ export function createContentAddressedSemanticServices(
     deps,
     ranking === "rrf60"
       ? (request, byId) =>
-          readContentAddressedKeywordScoredCandidates(
-            snapshot,
-            cacheRoot,
-            request,
-            byId,
-            sourceSlotId,
-          )
+          readContentAddressedKeywordCandidates(snapshot, cacheRoot, request, byId, sourceSlotId)
       : undefined,
     rerankOptions,
   );

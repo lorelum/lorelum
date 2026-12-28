@@ -3,8 +3,8 @@ import { InvalidQueryRequestError } from "../errors";
 import { FUSION_BRANCH_LIMIT, fuseRrf60 } from "../rank-fusion";
 import { parseQueryRequest } from "../request";
 import {
-  DEFAULT_RERANK_CANDIDATE_WIDTH,
   formatRerankCard,
+  resolveRerankCandidateWidth,
   resolveRerankedSelection,
   type RerankOptions,
 } from "../rerank";
@@ -51,7 +51,7 @@ export interface CompleteKeywordCandidates {
 type ReadCompleteKeywordCandidates = (
   request: Required<QueryRequest>,
   byId: ReadonlyMap<string, EffectivePractice>,
-) => Promise<readonly QueryPractice[] | CompleteKeywordCandidates>;
+) => Promise<CompleteKeywordCandidates>;
 
 interface SemanticQueryExecution {
   readonly result: SemanticQueryResult;
@@ -104,9 +104,7 @@ async function executeSemanticQuery(
     const byId = queryPracticesById(practices);
     const fuse = readKeyword !== undefined;
     const rerankWidth =
-      rerankOptions === undefined
-        ? 0
-        : Math.max(1, rerankOptions.candidateWidth ?? DEFAULT_RERANK_CANDIDATE_WIDTH);
+      rerankOptions === undefined ? 0 : resolveRerankCandidateWidth(rerankOptions.candidateWidth);
     const stage1Limit =
       rerankOptions === undefined ? request.limit : Math.max(request.limit, rerankWidth);
     const resolveLimit = Math.max(fuse ? FUSION_BRANCH_LIMIT : stage1Limit, candidateCap ?? 0);
@@ -122,17 +120,20 @@ async function executeSemanticQuery(
         { text: request.text, limit: FUSION_BRANCH_LIMIT },
         byId,
       );
-      const isScored = "candidates" in keywordResult;
-      const keyword = isScored ? keywordResult.candidates : keywordResult;
-      const keywordScores = isScored ? keywordResult.scores : undefined;
-      stage1 = fuseRrf60(vector.slice(0, FUSION_BRANCH_LIMIT), keyword, stage1Limit, keywordScores);
+      stage1 = fuseRrf60(
+        vector.slice(0, FUSION_BRANCH_LIMIT),
+        keywordResult.candidates,
+        stage1Limit,
+        keywordResult.scores,
+      );
     }
     let selected: readonly QueryPractice[] = stage1.slice(0, request.limit);
     if (rerankOptions !== undefined && stage1.length > 1) {
       const boundedPool = stage1.slice(0, rerankWidth);
+      const stage1Tail = stage1.slice(rerankWidth);
       const rerankCandidates = boundedPool.map((practice, stage1Rank) =>
         Object.freeze({
-          practice,
+          practiceId: practice.practiceId,
           stage1Rank,
           cardText: formatRerankCard(practice),
         }),
@@ -142,7 +143,7 @@ async function executeSemanticQuery(
         candidates: rerankCandidates,
         limit: Math.min(request.limit, boundedPool.length),
       });
-      selected = resolveRerankedSelection(stage1, reranked, request.limit);
+      selected = resolveRerankedSelection(boundedPool, reranked, request.limit, stage1Tail);
     }
     const result: SemanticQueryResult = {
       mode: "semantic",
@@ -162,6 +163,9 @@ export function createSemanticQueryService(
   readKeyword?: ReadCompleteKeywordCandidates,
   rerankOptions?: RerankOptions,
 ): SemanticQueryService {
+  if (rerankOptions !== undefined) {
+    resolveRerankCandidateWidth(rerankOptions.candidateWidth);
+  }
   return {
     async query(root: StorageRoot, request: QueryRequest): Promise<SemanticQueryResult> {
       const parsed = parseQueryRequest(request);
