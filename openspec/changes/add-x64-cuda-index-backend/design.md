@@ -32,7 +32,7 @@
   - Linux：`dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL)` + `dlsym`。
 - 准入门禁（`CudaBackend::init` 严格前置校验，任一不满足即返回 `false` 并附清晰诊断原因）：
   1. 动态库加载及全部必需符号解析成功；
-  2. `cuInit(0) == CUDA_SUCCESS` 且 `cuDriverGetVersion >= 11020`（CUDA 11.2+，完整支持 `sm_75` PTX 6.5+ 与 `mma.sync.aligned.m16n8k16`）；
+  2. `cuInit(0) == CUDA_SUCCESS` 且 `cuDriverGetVersion >= 11080`（CUDA 11.8+ / R520+，完整支持 `sm_75` PTX 7.8 与 `mma.sync.aligned.m16n8k16`）；
   3. 遍历可用 GPU，选择最高可用计算能力且满足 **Compute Capability ≥ 7.5**（`major > 7 || (major == 7 && minor >= 5)`）与 **空闲显存 ≥ 512 MB**（通过 `cuMemGetInfo_v2` 检查）的设备；
   4. 模型超参数满足 ModernBERT `d=384, h=12, hd=32, ff=1536` 且 `token_embd` 为 `Q4_0 / Q8_0 / F16`。
 - 任何失败在 `LORE_EMBED_DEVICE_AUTO` 模式下安全释放已申请资源并静默回落 `CpuX64Backend`；在 `LORE_EMBED_DEVICE_CUDA` 模式下向上返回明确错误原因。

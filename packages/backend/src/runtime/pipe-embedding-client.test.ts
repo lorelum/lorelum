@@ -208,3 +208,35 @@ test("pipe client decodes OP_READY cuda device code and rejects unknown codes", 
   expect(((caught as Error).cause as Error).message).toBe(detail);
   errClient.dispose();
 });
+
+test("pipe client preserves native backend error detail as Error.cause during encodeBatch", async () => {
+  const toChild = new PassThrough();
+  const fromChild = new PassThrough();
+  const client = createPipeEmbeddingClient(toChild, fromChild, 384);
+  const detail = "cuStreamSynchronize failed: CUDA_ERROR_OUT_OF_MEMORY";
+
+  toChild.once("data", (raw: Buffer) => {
+    const reqId = raw.readUInt32LE(8);
+    const bytes = Buffer.byteLength(detail, "utf8");
+    const errPayload = Buffer.alloc(12 + bytes);
+    errPayload.writeUInt32LE(reqId, 0);
+    errPayload.writeUInt32LE(4, 4); // LORE_EMBED_ERR_BACKEND
+    errPayload.writeUInt32LE(bytes, 8);
+    errPayload.write(detail, 12, "utf8");
+    fromChild.write(frame(4, errPayload));
+  });
+
+  let caught: unknown;
+  try {
+    await client.encodeBatch("document", ["alpha"], new AbortController().signal);
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toMatchObject({
+    code: "embedding.failed",
+    message: "The embedding runtime failed; explicitly load it again after cleanup.",
+  });
+  expect((caught as Error).cause).toBeInstanceOf(Error);
+  expect(((caught as Error).cause as Error).message).toBe(detail);
+  client.dispose();
+});

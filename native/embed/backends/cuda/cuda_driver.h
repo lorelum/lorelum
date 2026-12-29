@@ -6,6 +6,7 @@
 #include <cstdio>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #if defined(_WIN32)
@@ -36,21 +37,17 @@ using CUmodule   = CUmod_st *;
 using CUfunction = CUfunc_st *;
 using CUstream   = CUstream_st *;
 
-constexpr CUresult CUDA_SUCCESS = 0;
-
+constexpr CUresult     CUDA_SUCCESS           = 0;
 constexpr unsigned int CU_CTX_SCHED_AUTO      = 0x00u;
 constexpr unsigned int CU_STREAM_NON_BLOCKING = 0x01u;
 
 enum CUdevice_attribute : int {
-    CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK = 8,
-    CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT        = 16,
-    CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR    = 75,
-    CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR    = 76,
+    CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT     = 16,
+    CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR = 75,
+    CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR = 76,
 };
 
 enum CUjit_option : int {
-    CU_JIT_INFO_LOG_BUFFER             = 3,
-    CU_JIT_INFO_LOG_BUFFER_SIZE_BYTES  = 4,
     CU_JIT_ERROR_LOG_BUFFER            = 5,
     CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES = 6,
 };
@@ -66,6 +63,32 @@ inline bool is_compute_capability_supported(int major, int minor) {
            (major == kMinComputeCapMajor && minor >= kMinComputeCapMinor);
 }
 
+inline std::string format_driver_version_error(int driver_version) {
+    char buf[128];
+    std::snprintf(buf, sizeof(buf),
+                  "CUDA driver version %d.%d is older than required %d.%d",
+                  driver_version / 1000, (driver_version % 1000) / 10,
+                  kMinCudaDriverVersion / 1000, (kMinCudaDriverVersion % 1000) / 10);
+    return std::string(buf);
+}
+
+inline std::string format_compute_cap_error(int cc_major, int cc_minor) {
+    char buf[128];
+    std::snprintf(buf, sizeof(buf),
+                  "CUDA compute capability %d.%d is below required %d.%d (sm_75)",
+                  cc_major, cc_minor, kMinComputeCapMajor, kMinComputeCapMinor);
+    return std::string(buf);
+}
+
+inline std::string format_free_vram_error(size_t free_vram_bytes) {
+    char buf[128];
+    std::snprintf(buf, sizeof(buf),
+                  "CUDA free VRAM (%zu MiB) is below required %zu MiB",
+                  free_vram_bytes / (1024ull * 1024ull),
+                  kMinFreeVramBytes / (1024ull * 1024ull));
+    return std::string(buf);
+}
+
 inline bool evaluate_cuda_device_eligibility(
     int           driver_version,
     int           cc_major,
@@ -73,99 +96,61 @@ inline bool evaluate_cuda_device_eligibility(
     size_t        free_vram_bytes,
     std::string & reason) {
     if (driver_version < kMinCudaDriverVersion) {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf),
-                      "CUDA driver version %d.%d is older than required %d.%d",
-                      driver_version / 1000, (driver_version % 1000) / 10,
-                      kMinCudaDriverVersion / 1000, (kMinCudaDriverVersion % 1000) / 10);
-        reason = buf;
+        reason = format_driver_version_error(driver_version);
         return false;
     }
     if (!is_compute_capability_supported(cc_major, cc_minor)) {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf),
-                      "CUDA compute capability %d.%d is below required %d.%d (sm_75)",
-                      cc_major, cc_minor, kMinComputeCapMajor, kMinComputeCapMinor);
-        reason = buf;
+        reason = format_compute_cap_error(cc_major, cc_minor);
         return false;
     }
     if (free_vram_bytes < kMinFreeVramBytes) {
-        char buf[128];
-        std::snprintf(buf, sizeof(buf),
-                      "CUDA free VRAM (%zu MiB) is below required %zu MiB",
-                      free_vram_bytes / (1024ull * 1024ull),
-                      kMinFreeVramBytes / (1024ull * 1024ull));
-        reason = buf;
+        reason = format_free_vram_error(free_vram_bytes);
         return false;
     }
     reason.clear();
     return true;
 }
 
+#define LORE_CUDA_REQUIRED_SYMBOLS(X)                                                                           \
+    X(cuInit,               "cuInit",               (unsigned int))                                             \
+    X(cuDriverGetVersion,   "cuDriverGetVersion",   (int *))                                                    \
+    X(cuDeviceGetCount,     "cuDeviceGetCount",     (int *))                                                    \
+    X(cuDeviceGet,          "cuDeviceGet",          (CUdevice *, int))                                          \
+    X(cuDeviceGetName,      "cuDeviceGetName",      (char *, int, CUdevice))                                    \
+    X(cuDeviceGetAttribute, "cuDeviceGetAttribute", (int *, CUdevice_attribute, CUdevice))                      \
+    X(cuMemGetInfo,         "cuMemGetInfo_v2",      (size_t *, size_t *))                                       \
+    X(cuCtxCreate,          "cuCtxCreate_v2",       (CUcontext *, unsigned int, CUdevice))                      \
+    X(cuCtxDestroy,         "cuCtxDestroy_v2",      (CUcontext))                                                \
+    X(cuCtxPushCurrent,     "cuCtxPushCurrent_v2",  (CUcontext))                                                \
+    X(cuCtxPopCurrent,      "cuCtxPopCurrent_v2",   (CUcontext *))                                              \
+    X(cuModuleLoadDataEx,   "cuModuleLoadDataEx",   (CUmodule *, const void *, unsigned int, CUjit_option *, void **)) \
+    X(cuModuleUnload,       "cuModuleUnload",       (CUmodule))                                                 \
+    X(cuModuleGetFunction,  "cuModuleGetFunction",  (CUfunction *, CUmodule, const char *))                     \
+    X(cuMemAlloc,           "cuMemAlloc_v2",        (CUdeviceptr *, size_t))                                    \
+    X(cuMemFree,            "cuMemFree_v2",         (CUdeviceptr))                                              \
+    X(cuMemAllocHost,       "cuMemAllocHost_v2",    (void **, size_t))                                          \
+    X(cuMemFreeHost,        "cuMemFreeHost",        (void *))                                                   \
+    X(cuMemcpyHtoD,         "cuMemcpyHtoD_v2",      (CUdeviceptr, const void *, size_t))                        \
+    X(cuMemcpyHtoDAsync,    "cuMemcpyHtoDAsync_v2", (CUdeviceptr, const void *, size_t, CUstream))              \
+    X(cuMemcpyDtoHAsync,    "cuMemcpyDtoHAsync_v2", (void *, CUdeviceptr, size_t, CUstream))                    \
+    X(cuStreamCreate,       "cuStreamCreate",       (CUstream *, unsigned int))                                 \
+    X(cuStreamSynchronize,  "cuStreamSynchronize",  (CUstream))                                                 \
+    X(cuStreamDestroy,      "cuStreamDestroy_v2",   (CUstream))                                                 \
+    X(cuLaunchKernel,       "cuLaunchKernel",       (CUfunction, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int, CUstream, void **, void **))
+
+#define LORE_CUDA_OPTIONAL_SYMBOLS(X)                                                                           \
+    X(cuGetErrorName,   "cuGetErrorName",   (CUresult, const char **))                                          \
+    X(cuGetErrorString, "cuGetErrorString", (CUresult, const char **))
+
 struct CudaDriverApi {
-    using FnCuInit                = CUresult(LORE_CUDAAPI *)(unsigned int);
-    using FnCuDriverGetVersion    = CUresult(LORE_CUDAAPI *)(int *);
-    using FnCuGetErrorName        = CUresult(LORE_CUDAAPI *)(CUresult, const char **);
-    using FnCuGetErrorString      = CUresult(LORE_CUDAAPI *)(CUresult, const char **);
-    using FnCuDeviceGetCount      = CUresult(LORE_CUDAAPI *)(int *);
-    using FnCuDeviceGet           = CUresult(LORE_CUDAAPI *)(CUdevice *, int);
-    using FnCuDeviceGetName       = CUresult(LORE_CUDAAPI *)(char *, int, CUdevice);
-    using FnCuDeviceGetAttribute  = CUresult(LORE_CUDAAPI *)(int *, CUdevice_attribute, CUdevice);
-    using FnCuMemGetInfo          = CUresult(LORE_CUDAAPI *)(size_t *, size_t *);
-    using FnCuCtxCreate           = CUresult(LORE_CUDAAPI *)(CUcontext *, unsigned int, CUdevice);
-    using FnCuCtxDestroy          = CUresult(LORE_CUDAAPI *)(CUcontext);
-    using FnCuCtxPushCurrent      = CUresult(LORE_CUDAAPI *)(CUcontext);
-    using FnCuCtxPopCurrent       = CUresult(LORE_CUDAAPI *)(CUcontext *);
-    using FnCuModuleLoadDataEx    = CUresult(LORE_CUDAAPI *)(CUmodule *, const void *, unsigned int, CUjit_option *, void **);
-    using FnCuModuleUnload        = CUresult(LORE_CUDAAPI *)(CUmodule);
-    using FnCuModuleGetFunction   = CUresult(LORE_CUDAAPI *)(CUfunction *, CUmodule, const char *);
-    using FnCuMemAlloc            = CUresult(LORE_CUDAAPI *)(CUdeviceptr *, size_t);
-    using FnCuMemFree             = CUresult(LORE_CUDAAPI *)(CUdeviceptr);
-    using FnCuMemAllocHost        = CUresult(LORE_CUDAAPI *)(void **, size_t);
-    using FnCuMemFreeHost         = CUresult(LORE_CUDAAPI *)(void *);
-    using FnCuMemcpyHtoD          = CUresult(LORE_CUDAAPI *)(CUdeviceptr, const void *, size_t);
-    using FnCuMemcpyHtoDAsync     = CUresult(LORE_CUDAAPI *)(CUdeviceptr, const void *, size_t, CUstream);
-    using FnCuMemcpyDtoHAsync     = CUresult(LORE_CUDAAPI *)(void *, CUdeviceptr, size_t, CUstream);
-    using FnCuStreamCreate        = CUresult(LORE_CUDAAPI *)(CUstream *, unsigned int);
-    using FnCuStreamSynchronize   = CUresult(LORE_CUDAAPI *)(CUstream);
-    using FnCuStreamDestroy       = CUresult(LORE_CUDAAPI *)(CUstream);
-    using FnCuLaunchKernel        = CUresult(LORE_CUDAAPI *)(
-        CUfunction,
-        unsigned int, unsigned int, unsigned int,
-        unsigned int, unsigned int, unsigned int,
-        unsigned int, CUstream, void **, void **);
+#define LORE_CUDA_DECLARE_FIELD(field, sym, params) \
+    using Fn_##field = CUresult(LORE_CUDAAPI *) params; \
+    Fn_##field field = nullptr;
+    LORE_CUDA_REQUIRED_SYMBOLS(LORE_CUDA_DECLARE_FIELD)
+    LORE_CUDA_OPTIONAL_SYMBOLS(LORE_CUDA_DECLARE_FIELD)
+#undef LORE_CUDA_DECLARE_FIELD
 
-    FnCuInit               cuInit               = nullptr;
-    FnCuDriverGetVersion   cuDriverGetVersion   = nullptr;
-    FnCuGetErrorName       cuGetErrorName       = nullptr;
-    FnCuGetErrorString     cuGetErrorString     = nullptr;
-    FnCuDeviceGetCount     cuDeviceGetCount     = nullptr;
-    FnCuDeviceGet          cuDeviceGet          = nullptr;
-    FnCuDeviceGetName      cuDeviceGetName      = nullptr;
-    FnCuDeviceGetAttribute cuDeviceGetAttribute = nullptr;
-    FnCuMemGetInfo         cuMemGetInfo         = nullptr;
-    FnCuCtxCreate          cuCtxCreate          = nullptr;
-    FnCuCtxDestroy         cuCtxDestroy         = nullptr;
-    FnCuCtxPushCurrent     cuCtxPushCurrent     = nullptr;
-    FnCuCtxPopCurrent      cuCtxPopCurrent      = nullptr;
-    FnCuModuleLoadDataEx   cuModuleLoadDataEx   = nullptr;
-    FnCuModuleUnload       cuModuleUnload       = nullptr;
-    FnCuModuleGetFunction  cuModuleGetFunction  = nullptr;
-    FnCuMemAlloc           cuMemAlloc           = nullptr;
-    FnCuMemFree            cuMemFree            = nullptr;
-    FnCuMemAllocHost       cuMemAllocHost       = nullptr;
-    FnCuMemFreeHost        cuMemFreeHost        = nullptr;
-    FnCuMemcpyHtoD         cuMemcpyHtoD         = nullptr;
-    FnCuMemcpyHtoDAsync    cuMemcpyHtoDAsync    = nullptr;
-    FnCuMemcpyDtoHAsync    cuMemcpyDtoHAsync    = nullptr;
-    FnCuStreamCreate       cuStreamCreate       = nullptr;
-    FnCuStreamSynchronize  cuStreamSynchronize  = nullptr;
-    FnCuStreamDestroy      cuStreamDestroy      = nullptr;
-    FnCuLaunchKernel       cuLaunchKernel       = nullptr;
-
-    bool        loaded         = false;
-    int         driver_version = 0;
-    std::string load_error;
+    int driver_version = 0;
 
     std::string format_error(const char * op, CUresult res) const {
         const char * name = nullptr;
@@ -183,92 +168,93 @@ struct CudaDriverApi {
         return std::string(buf);
     }
 
-    static const CudaDriverApi & instance() {
+    // Lazily loads the driver library and verifies cuInit + minimum driver version.
+    // Transient failures release any uninitialized handle so later reloads can retry.
+    static const CudaDriverApi * acquire(std::string & err) {
+        static std::mutex mu;
         static CudaDriverApi api;
-        static std::once_flag once;
-        std::call_once(once, [&]() { api.init_once(); });
-        return api;
+        static bool ready = false;
+
+        std::lock_guard<std::mutex> lk(mu);
+        if (ready) return &api;
+        if (!api.try_init_locked(err)) return nullptr;
+        ready = true;
+        return &api;
     }
 
 private:
-    void init_once() {
+    bool try_init_locked(std::string & err) {
 #if defined(_WIN32)
         HMODULE lib = LoadLibraryA("nvcuda.dll");
         if (!lib) {
-            load_error = "NVIDIA CUDA driver library (nvcuda.dll) not found";
-            return;
+            err = "NVIDIA CUDA driver library (nvcuda.dll) not found";
+            return false;
         }
         auto load_sym = [&](const char * name) -> void * {
             return reinterpret_cast<void *>(GetProcAddress(lib, name));
         };
+        auto unload_lib = [&]() { FreeLibrary(lib); };
 #else
         void * lib = dlopen("libcuda.so.1", RTLD_NOW | RTLD_LOCAL);
         if (!lib) {
-            load_error = "NVIDIA CUDA driver library (libcuda.so.1) not found";
-            return;
+            err = "NVIDIA CUDA driver library (libcuda.so.1) not found";
+            return false;
         }
         auto load_sym = [&](const char * name) -> void * {
             return dlsym(lib, name);
         };
+        auto unload_lib = [&]() { dlclose(lib); };
 #endif
 
-#define LORE_LOAD_REQUIRED(field, sym)                                           \
-    do {                                                                         \
-        field = reinterpret_cast<decltype(field)>(load_sym(sym));                \
-        if (!field) {                                                            \
-            load_error = std::string("missing CUDA driver symbol: ") + (sym);    \
-            return;                                                              \
-        }                                                                        \
-    } while (0)
+        auto clear_syms = [&]() {
+#define LORE_CUDA_CLEAR_FIELD(field, sym, sig) field = nullptr;
+            LORE_CUDA_REQUIRED_SYMBOLS(LORE_CUDA_CLEAR_FIELD)
+            LORE_CUDA_OPTIONAL_SYMBOLS(LORE_CUDA_CLEAR_FIELD)
+#undef LORE_CUDA_CLEAR_FIELD
+            driver_version = 0;
+        };
 
-        LORE_LOAD_REQUIRED(cuInit,               "cuInit");
-        LORE_LOAD_REQUIRED(cuDriverGetVersion,   "cuDriverGetVersion");
-        cuGetErrorName   = reinterpret_cast<FnCuGetErrorName>(load_sym("cuGetErrorName"));
-        cuGetErrorString = reinterpret_cast<FnCuGetErrorString>(load_sym("cuGetErrorString"));
-        LORE_LOAD_REQUIRED(cuDeviceGetCount,     "cuDeviceGetCount");
-        LORE_LOAD_REQUIRED(cuDeviceGet,          "cuDeviceGet");
-        LORE_LOAD_REQUIRED(cuDeviceGetName,      "cuDeviceGetName");
-        LORE_LOAD_REQUIRED(cuDeviceGetAttribute, "cuDeviceGetAttribute");
-        LORE_LOAD_REQUIRED(cuMemGetInfo,         "cuMemGetInfo_v2");
-        LORE_LOAD_REQUIRED(cuCtxCreate,          "cuCtxCreate_v2");
-        LORE_LOAD_REQUIRED(cuCtxDestroy,         "cuCtxDestroy_v2");
-        LORE_LOAD_REQUIRED(cuCtxPushCurrent,     "cuCtxPushCurrent_v2");
-        LORE_LOAD_REQUIRED(cuCtxPopCurrent,      "cuCtxPopCurrent_v2");
-        LORE_LOAD_REQUIRED(cuModuleLoadDataEx,   "cuModuleLoadDataEx");
-        LORE_LOAD_REQUIRED(cuModuleUnload,       "cuModuleUnload");
-        LORE_LOAD_REQUIRED(cuModuleGetFunction,  "cuModuleGetFunction");
-        LORE_LOAD_REQUIRED(cuMemAlloc,           "cuMemAlloc_v2");
-        LORE_LOAD_REQUIRED(cuMemFree,            "cuMemFree_v2");
-        LORE_LOAD_REQUIRED(cuMemAllocHost,       "cuMemAllocHost_v2");
-        LORE_LOAD_REQUIRED(cuMemFreeHost,        "cuMemFreeHost");
-        LORE_LOAD_REQUIRED(cuMemcpyHtoD,         "cuMemcpyHtoD_v2");
-        LORE_LOAD_REQUIRED(cuMemcpyHtoDAsync,    "cuMemcpyHtoDAsync_v2");
-        LORE_LOAD_REQUIRED(cuMemcpyDtoHAsync,    "cuMemcpyDtoHAsync_v2");
-        LORE_LOAD_REQUIRED(cuStreamCreate,       "cuStreamCreate");
-        LORE_LOAD_REQUIRED(cuStreamSynchronize,  "cuStreamSynchronize");
-        LORE_LOAD_REQUIRED(cuStreamDestroy,      "cuStreamDestroy_v2");
-        LORE_LOAD_REQUIRED(cuLaunchKernel,       "cuLaunchKernel");
+#define LORE_CUDA_LOAD_OPT(field, sym, params) field = reinterpret_cast<Fn_##field>(load_sym(sym));
+        LORE_CUDA_OPTIONAL_SYMBOLS(LORE_CUDA_LOAD_OPT)
+#undef LORE_CUDA_LOAD_OPT
 
-#undef LORE_LOAD_REQUIRED
+#define LORE_CUDA_LOAD_REQ(field, sym, params)                                      \
+    do {                                                                            \
+        field = reinterpret_cast<Fn_##field>(load_sym(sym));                        \
+        if (!field) {                                                               \
+            err = std::string("missing CUDA driver symbol: ") + (sym);              \
+            clear_syms();                                                           \
+            unload_lib();                                                           \
+            return false;                                                           \
+        }                                                                           \
+    } while (0);
+        LORE_CUDA_REQUIRED_SYMBOLS(LORE_CUDA_LOAD_REQ)
+#undef LORE_CUDA_LOAD_REQ
 
         CUresult r = cuInit(0);
         if (r != CUDA_SUCCESS) {
-            load_error = format_error("cuInit", r);
-            return;
+            err = format_error("cuInit", r);
+            clear_syms();
+            unload_lib();
+            return false;
         }
-        r = cuDriverGetVersion(&driver_version);
+        int ver = 0;
+        r = cuDriverGetVersion(&ver);
         if (r != CUDA_SUCCESS) {
-            load_error = format_error("cuDriverGetVersion", r);
-            return;
+            err = format_error("cuDriverGetVersion", r);
+            clear_syms();
+            unload_lib();
+            return false;
         }
-        if (driver_version < kMinCudaDriverVersion) {
-            std::string reason;
-            evaluate_cuda_device_eligibility(driver_version, kMinComputeCapMajor, kMinComputeCapMinor,
-                                             kMinFreeVramBytes, reason);
-            load_error = reason;
-            return;
+        if (ver < kMinCudaDriverVersion) {
+            err = format_driver_version_error(ver);
+            clear_syms();
+            unload_lib();
+            return false;
         }
-        loaded = true;
+        driver_version = ver;
+        // Keep library resident after successful cuInit so NVIDIA driver internal threads stay valid.
+        return true;
     }
 };
 
@@ -296,132 +282,100 @@ private:
     bool                  pushed_ = false;
 };
 
-// RAII owner for device memory (must be freed while owning context is current).
-class DeviceBuffer {
-public:
-    DeviceBuffer() = default;
-    DeviceBuffer(const CudaDriverApi * api, CUdeviceptr ptr, size_t bytes)
-        : api_(api), ptr_(ptr), bytes_(bytes) {}
-    ~DeviceBuffer() { reset(); }
-
-    DeviceBuffer(const DeviceBuffer &) = delete;
-    DeviceBuffer & operator=(const DeviceBuffer &) = delete;
-
-    DeviceBuffer(DeviceBuffer && o) noexcept
-        : api_(o.api_), ptr_(o.ptr_), bytes_(o.bytes_) {
-        o.ptr_ = 0;
-        o.bytes_ = 0;
+struct DeviceAllocPolicy {
+    static CUresult alloc(const CudaDriverApi & api, CUdeviceptr * out, size_t n) {
+        return api.cuMemAlloc(out, n);
     }
-    DeviceBuffer & operator=(DeviceBuffer && o) noexcept {
+    static void free(const CudaDriverApi & api, CUdeviceptr h) { api.cuMemFree(h); }
+    static constexpr const char * op_name = "cuMemAlloc";
+};
+
+struct PinnedHostAllocPolicy {
+    static CUresult alloc(const CudaDriverApi & api, void ** out, size_t n) {
+        return api.cuMemAllocHost(out, n);
+    }
+    static void free(const CudaDriverApi & api, void * h) { api.cuMemFreeHost(h); }
+    static constexpr const char * op_name = "cuMemAllocHost";
+};
+
+// Generic RAII owner for CUDA device or page-locked host allocations.
+// Must be freed while the owning CUcontext is current (or detached if context was lost).
+template <typename Handle, Handle NullVal, typename Policy>
+class CudaBuffer {
+public:
+    CudaBuffer() = default;
+    ~CudaBuffer() { reset(); }
+
+    CudaBuffer(const CudaBuffer &) = delete;
+    CudaBuffer & operator=(const CudaBuffer &) = delete;
+
+    CudaBuffer(CudaBuffer && o) noexcept
+        : api_(o.api_), handle_(o.handle_), bytes_(o.bytes_) {
+        o.handle_ = NullVal;
+        o.bytes_  = 0;
+    }
+    CudaBuffer & operator=(CudaBuffer && o) noexcept {
         if (this != &o) {
             reset();
-            api_ = o.api_;
-            ptr_ = o.ptr_;
-            bytes_ = o.bytes_;
-            o.ptr_ = 0;
-            o.bytes_ = 0;
+            api_      = o.api_;
+            handle_   = o.handle_;
+            bytes_    = o.bytes_;
+            o.handle_ = NullVal;
+            o.bytes_  = 0;
         }
         return *this;
     }
 
     bool alloc(const CudaDriverApi & api, size_t bytes, std::string & err) {
         reset();
-        const size_t n = std::max<size_t>(bytes, 64);
-        CUdeviceptr p = 0;
-        CUresult r = api.cuMemAlloc(&p, n);
+        const size_t n = std::max<size_t>(bytes, 64u);
+        Handle h = NullVal;
+        CUresult r = Policy::alloc(api, &h, n);
         if (r != CUDA_SUCCESS) {
-            err = api.format_error("cuMemAlloc", r);
+            err = api.format_error(Policy::op_name, r);
             return false;
         }
-        api_ = &api;
-        ptr_ = p;
-        bytes_ = n;
+        api_    = &api;
+        handle_ = h;
+        bytes_  = n;
         return true;
     }
 
     void reset() {
-        if (ptr_ != 0 && api_ != nullptr) {
-            api_->cuMemFree(ptr_);
+        if (handle_ != NullVal && api_ != nullptr) {
+            Policy::free(*api_, handle_);
         }
-        ptr_ = 0;
-        bytes_ = 0;
+        handle_ = NullVal;
+        bytes_  = 0;
     }
 
-    CUdeviceptr ptr() const { return ptr_; }
-    size_t      bytes() const { return bytes_; }
-    explicit operator bool() const { return ptr_ != 0; }
+    // Drop ownership without invoking CUDA free (used when the owning context cannot be bound).
+    void detach() noexcept {
+        handle_ = NullVal;
+        bytes_  = 0;
+    }
+
+    Handle   handle() const { return handle_; }
+    Handle   ptr() const { return handle_; }
+    Handle   data() const { return handle_; }
+    size_t   bytes() const { return bytes_; }
+    explicit operator bool() const { return handle_ != NullVal; }
 
 private:
-    const CudaDriverApi * api_   = nullptr;
-    CUdeviceptr           ptr_   = 0;
-    size_t                bytes_ = 0;
+    const CudaDriverApi * api_    = nullptr;
+    Handle                handle_ = NullVal;
+    size_t                bytes_  = 0;
 };
 
-// RAII owner for page-locked host memory (must be freed while owning context is current).
-class PinnedHostBuffer {
-public:
-    PinnedHostBuffer() = default;
-    ~PinnedHostBuffer() { reset(); }
-
-    PinnedHostBuffer(const PinnedHostBuffer &) = delete;
-    PinnedHostBuffer & operator=(const PinnedHostBuffer &) = delete;
-
-    PinnedHostBuffer(PinnedHostBuffer && o) noexcept
-        : api_(o.api_), ptr_(o.ptr_), bytes_(o.bytes_) {
-        o.ptr_ = nullptr;
-        o.bytes_ = 0;
-    }
-    PinnedHostBuffer & operator=(PinnedHostBuffer && o) noexcept {
-        if (this != &o) {
-            reset();
-            api_ = o.api_;
-            ptr_ = o.ptr_;
-            bytes_ = o.bytes_;
-            o.ptr_ = nullptr;
-            o.bytes_ = 0;
-        }
-        return *this;
-    }
-
-    bool alloc(const CudaDriverApi & api, size_t bytes, std::string & err) {
-        reset();
-        const size_t n = std::max<size_t>(bytes, 64);
-        void * p = nullptr;
-        CUresult r = api.cuMemAllocHost(&p, n);
-        if (r != CUDA_SUCCESS) {
-            err = api.format_error("cuMemAllocHost", r);
-            return false;
-        }
-        api_ = &api;
-        ptr_ = p;
-        bytes_ = n;
-        return true;
-    }
-
-    void reset() {
-        if (ptr_ != nullptr && api_ != nullptr) {
-            api_->cuMemFreeHost(ptr_);
-        }
-        ptr_ = nullptr;
-        bytes_ = 0;
-    }
-
-    void * data() const { return ptr_; }
-    size_t bytes() const { return bytes_; }
-    explicit operator bool() const { return ptr_ != nullptr; }
-
-private:
-    const CudaDriverApi * api_   = nullptr;
-    void *                ptr_   = nullptr;
-    size_t                bytes_ = 0;
-};
+using DeviceBuffer     = CudaBuffer<CUdeviceptr, 0, DeviceAllocPolicy>;
+using PinnedHostBuffer = CudaBuffer<void *, nullptr, PinnedHostAllocPolicy>;
 
 struct SelectedCudaDevice {
-    CUdevice    device          = 0;
-    CUcontext   context         = nullptr; // Created and popped off calling thread.
-    int         cc_major        = 0;
-    int         cc_minor        = 0;
-    size_t      free_vram_bytes = 0;
+    CUdevice    device           = 0;
+    CUcontext   context          = nullptr; // Created and popped off calling thread.
+    int         cc_major         = 0;
+    int         cc_minor         = 0;
+    size_t      free_vram_bytes  = 0;
     size_t      total_vram_bytes = 0;
     std::string name;
 };
@@ -430,11 +384,6 @@ inline bool select_and_create_cuda_context(
     const CudaDriverApi & api,
     SelectedCudaDevice &  out,
     std::string &         err) {
-    if (!api.loaded) {
-        err = api.load_error.empty() ? "CUDA driver unavailable" : api.load_error;
-        return false;
-    }
-
     int count = 0;
     CUresult r = api.cuDeviceGetCount(&count);
     if (r != CUDA_SUCCESS) {
@@ -469,8 +418,7 @@ inline bool select_and_create_cuda_context(
         api.cuDeviceGetName(name_buf, sizeof(name_buf), dev);
 
         if (!is_compute_capability_supported(major, minor)) {
-            evaluate_cuda_device_eligibility(api.driver_version, major, minor,
-                                             kMinFreeVramBytes, last_reject_reason);
+            last_reject_reason = format_compute_cap_error(major, minor);
             continue;
         }
         eligible_arch.push_back({dev, major, minor, sm_count, std::string(name_buf)});

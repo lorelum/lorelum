@@ -1,5 +1,6 @@
 import { isAbsolute } from "node:path";
 import { z } from "zod";
+import { parseModelDeviceOverride } from "../modules/embedding/model";
 import { BackendError } from "../protocol/errors";
 import type { Environment } from "./model";
 
@@ -55,13 +56,8 @@ export function platformEnvironment(environment: Environment = process.env): Nod
   ]) {
     if (environment[key] !== undefined) selected[key] = environment[key];
   }
-  const embedDevice = environment.LORE_EMBED_DEVICE;
-  if (
-    embedDevice === "auto" ||
-    embedDevice === "metal" ||
-    embedDevice === "cuda" ||
-    embedDevice === "cpu"
-  ) {
+  const embedDevice = parseModelDeviceOverride(environment.LORE_EMBED_DEVICE);
+  if (embedDevice !== undefined) {
     selected.LORE_EMBED_DEVICE = embedDevice;
   }
   const embedCpuLevel = environment.LORE_EMBED_CPU_LEVEL;

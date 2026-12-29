@@ -8,6 +8,7 @@ import win32Trusted from "../../packages/backend/src/runtime/native/embedding/wi
 import { stableSha256 } from "./cache-paths";
 import {
   computeKernelsCuSha256,
+  findMisalignedWmmaSharedBuffers,
   isPtxIsaCompatible,
   parsePtxIsaVersion,
   readEmbeddedPtxSourceSha256,
@@ -65,7 +66,7 @@ test("all targets use lore-embed and x64 recipes stay portable baseline x86-64",
   }
 });
 
-test("embedded CUDA sm_75 PTX stays in sync with kernels.cu and within PTX 7.8 ceiling", () => {
+test("embedded CUDA sm_75 PTX stays in sync with kernels.cu, within PTX 7.8, and 16B shared-aligned", () => {
   expect(readEmbeddedPtxSourceSha256()).toBe(computeKernelsCuSha256());
   const ptx = readFileSync(
     resolve(repositoryRoot, "native/embed/backends/cuda/kernels_sm75.ptx"),
@@ -74,4 +75,5 @@ test("embedded CUDA sm_75 PTX stays in sync with kernels.cu and within PTX 7.8 c
   const version = parsePtxIsaVersion(ptx);
   expect(version).toBeDefined();
   expect(isPtxIsaCompatible(version!)).toBe(true);
+  expect(findMisalignedWmmaSharedBuffers(ptx)).toEqual([]);
 });

@@ -350,72 +350,86 @@ void test_cuda_eligibility_and_gemm() {
 
     // When a supported NVIDIA GPU is present on the host, also verify embedded PTX loading
     // and Tensor Core FP16 GEMM accuracy across unaligned M and beta=0/1 residual adds.
-    const auto & api = CudaDriverApi::instance();
-    SelectedCudaDevice dev;
     std::string err;
-    if (!select_and_create_cuda_context(api, dev, err)) {
+    const auto * api_ptr = CudaDriverApi::acquire(err);
+    if (!api_ptr) {
         return; // Headless / non-NVIDIA host: eligibility tests above still ran.
+    }
+    const auto & api = *api_ptr;
+    SelectedCudaDevice dev;
+    if (!select_and_create_cuda_context(api, dev, err)) {
+        return;
     }
 
     {
         ScopedCudaContext guard(api, dev.context);
         EXPECT_TRUE(guard.ok());
-
-        CUmodule mod = nullptr;
-        CUresult r = api.cuModuleLoadDataEx(&mod, kCudaKernelsPtx, 0, nullptr, nullptr);
-        EXPECT_EQ(r, CUDA_SUCCESS);
-        CUfunction gemm_fn = nullptr;
-        r = api.cuModuleGetFunction(&gemm_fn, mod, "gemm_f16_nt_tc");
-        EXPECT_EQ(r, CUDA_SUCCESS);
-
-        const uint32_t test_ms[] = {1u, 17u, 65u};
-        const uint32_t N = 384u;
-        const uint32_t K = 384u;
-        for (uint32_t M : test_ms) {
-            std::vector<uint16_t> hA(M * K), hB(N * K), hC0(M * N), hC_out(M * N);
-            for (size_t i = 0; i < hA.size(); ++i) hA[i] = f32_to_fp16_bits(std::sin(static_cast<float>(i) * 0.031f) * 0.5f);
-            for (size_t i = 0; i < hB.size(); ++i) hB[i] = f32_to_fp16_bits(std::cos(static_cast<float>(i) * 0.017f) * 0.5f);
-            for (size_t i = 0; i < hC0.size(); ++i) hC0[i] = f32_to_fp16_bits(std::sin(static_cast<float>(i) * 0.07f) * 0.25f);
-
-            DeviceBuffer dA, dB, dC;
-            EXPECT_TRUE(dA.alloc(api, hA.size() * 2, err));
-            EXPECT_TRUE(dB.alloc(api, hB.size() * 2, err));
-            EXPECT_TRUE(dC.alloc(api, hC0.size() * 2, err));
-            EXPECT_EQ(api.cuMemcpyHtoD(dA.ptr(), hA.data(), hA.size() * 2), CUDA_SUCCESS);
-            EXPECT_EQ(api.cuMemcpyHtoD(dB.ptr(), hB.data(), hB.size() * 2), CUDA_SUCCESS);
-
-            for (int add_c = 0; add_c <= 1; ++add_c) {
-                EXPECT_EQ(api.cuMemcpyHtoD(dC.ptr(), hC0.data(), hC0.size() * 2), CUDA_SUCCESS);
-                CUdeviceptr pA = dA.ptr(), pB = dB.ptr(), pC = dC.ptr();
-                uint32_t aM = M, aN = N, aK = K;
-                int aAdd = add_c;
-                void * params[7] = {&pA, &pB, &pC, &aM, &aN, &aK, &aAdd};
-                r = api.cuLaunchKernel(
-                    gemm_fn,
-                    (N + 63u) / 64u, (M + 63u) / 64u, 1u,
-                    128u, 1u, 1u,
-                    0u, nullptr, params, nullptr);
+        if (guard.ok()) {
+            CUmodule mod = nullptr;
+            CUresult r = api.cuModuleLoadDataEx(&mod, kCudaKernelsPtx, 0, nullptr, nullptr);
+            EXPECT_EQ(r, CUDA_SUCCESS);
+            CUfunction gemm_fn = nullptr;
+            if (r == CUDA_SUCCESS && mod != nullptr) {
+                r = api.cuModuleGetFunction(&gemm_fn, mod, "gemm_f16_nt_tc");
                 EXPECT_EQ(r, CUDA_SUCCESS);
-                EXPECT_EQ(api.cuMemcpyDtoHAsync(hC_out.data(), dC.ptr(), hC_out.size() * 2, nullptr), CUDA_SUCCESS);
-                EXPECT_EQ(api.cuStreamSynchronize(nullptr), CUDA_SUCCESS);
+            }
 
-                double max_abs_err = 0.0;
-                for (uint32_t m = 0; m < M; ++m) {
-                    for (uint32_t n = 0; n < N; ++n) {
-                        double ref = add_c ? static_cast<double>(fp16_bits_to_f32(hC0[m * N + n])) : 0.0;
-                        for (uint32_t k = 0; k < K; ++k) {
-                            ref += static_cast<double>(fp16_bits_to_f32(hA[m * K + k])) *
-                                   static_cast<double>(fp16_bits_to_f32(hB[n * K + k]));
+            if (r == CUDA_SUCCESS && mod != nullptr && gemm_fn != nullptr) {
+                const uint32_t test_ms[] = {1u, 17u, 65u};
+                const uint32_t N = 384u;
+                const uint32_t K = 384u;
+                for (uint32_t M : test_ms) {
+                    std::vector<uint16_t> hA(M * K), hB(N * K), hC0(M * N), hC_out(M * N);
+                    for (size_t i = 0; i < hA.size(); ++i) hA[i] = f32_to_fp16_bits(std::sin(static_cast<float>(i) * 0.031f) * 0.5f);
+                    for (size_t i = 0; i < hB.size(); ++i) hB[i] = f32_to_fp16_bits(std::cos(static_cast<float>(i) * 0.017f) * 0.5f);
+                    for (size_t i = 0; i < hC0.size(); ++i) hC0[i] = f32_to_fp16_bits(std::sin(static_cast<float>(i) * 0.07f) * 0.25f);
+
+                    DeviceBuffer dA, dB, dC;
+                    const bool alloc_ok = dA.alloc(api, hA.size() * 2, err) &&
+                                          dB.alloc(api, hB.size() * 2, err) &&
+                                          dC.alloc(api, hC0.size() * 2, err);
+                    EXPECT_TRUE(alloc_ok);
+                    if (!alloc_ok) break;
+                    EXPECT_EQ(api.cuMemcpyHtoD(dA.ptr(), hA.data(), hA.size() * 2), CUDA_SUCCESS);
+                    EXPECT_EQ(api.cuMemcpyHtoD(dB.ptr(), hB.data(), hB.size() * 2), CUDA_SUCCESS);
+
+                    for (int add_c = 0; add_c <= 1; ++add_c) {
+                        EXPECT_EQ(api.cuMemcpyHtoD(dC.ptr(), hC0.data(), hC0.size() * 2), CUDA_SUCCESS);
+                        CUdeviceptr pA = dA.ptr(), pB = dB.ptr(), pC = dC.ptr();
+                        uint32_t aM = M, aN = N, aK = K;
+                        int aAdd = add_c;
+                        void * params[7] = {&pA, &pB, &pC, &aM, &aN, &aK, &aAdd};
+                        r = api.cuLaunchKernel(
+                            gemm_fn,
+                            (N + 63u) / 64u, (M + 63u) / 64u, 1u,
+                            128u, 1u, 1u,
+                            0u, nullptr, params, nullptr);
+                        EXPECT_EQ(r, CUDA_SUCCESS);
+                        if (r != CUDA_SUCCESS) break;
+                        EXPECT_EQ(api.cuMemcpyDtoHAsync(hC_out.data(), dC.ptr(), hC_out.size() * 2, nullptr), CUDA_SUCCESS);
+                        EXPECT_EQ(api.cuStreamSynchronize(nullptr), CUDA_SUCCESS);
+
+                        double max_abs_err = 0.0;
+                        for (uint32_t m = 0; m < M; ++m) {
+                            for (uint32_t n = 0; n < N; ++n) {
+                                double ref = add_c ? static_cast<double>(fp16_bits_to_f32(hC0[m * N + n])) : 0.0;
+                                for (uint32_t k = 0; k < K; ++k) {
+                                    ref += static_cast<double>(fp16_bits_to_f32(hA[m * K + k])) *
+                                           static_cast<double>(fp16_bits_to_f32(hB[n * K + k]));
+                                }
+                                double got = static_cast<double>(fp16_bits_to_f32(hC_out[m * N + n]));
+                                EXPECT_TRUE(std::isfinite(got));
+                                max_abs_err = std::max(max_abs_err, std::fabs(got - ref));
+                            }
                         }
-                        double got = static_cast<double>(fp16_bits_to_f32(hC_out[m * N + n]));
-                        EXPECT_TRUE(std::isfinite(got));
-                        max_abs_err = std::max(max_abs_err, std::fabs(got - ref));
+                        EXPECT_TRUE(max_abs_err < 0.05);
                     }
                 }
-                EXPECT_TRUE(max_abs_err < 0.05);
+            }
+            if (mod != nullptr) {
+                api.cuModuleUnload(mod);
             }
         }
-        api.cuModuleUnload(mod);
     }
     api.cuCtxDestroy(dev.context);
 }

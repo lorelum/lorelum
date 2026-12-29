@@ -25,6 +25,19 @@ __device__ __forceinline__ float warp_max(float v) {
     return v;
 }
 
+// Center 12 per-lane elements (32 lanes * 12 = 384) in place and return 1 / sqrt(var + eps).
+__device__ __forceinline__ float warp_layernorm_384(float (&vals)[12], float sum, float eps) {
+    const float mean = warp_sum(sum) * (1.0f / 384.0f);
+    float var_sum = 0.0f;
+#pragma unroll
+    for (unsigned int b = 0; b < 12u; ++b) {
+        const float d = vals[b] - mean;
+        vals[b] = d;
+        var_sum += d * d;
+    }
+    return rsqrtf(warp_sum(var_sum) * (1.0f / 384.0f) + eps);
+}
+
 } // namespace
 
 // ============================================================================
@@ -91,15 +104,7 @@ extern "C" __global__ void fused_embd_layernorm(
         }
     }
 
-    const float mean = warp_sum(sum) * (1.0f / 384.0f);
-    float var_sum = 0.0f;
-#pragma unroll
-    for (unsigned int b = 0; b < 12u; ++b) {
-        const float diff = vals[b] - mean;
-        vals[b] = diff;
-        var_sum += diff * diff;
-    }
-    const float inv_std = rsqrtf(warp_sum(var_sum) * (1.0f / 384.0f) + eps);
+    const float inv_std = warp_layernorm_384(vals, sum, eps);
 
     __half * dst = out + static_cast<unsigned long long>(row) * 384ull;
 #pragma unroll
@@ -135,15 +140,7 @@ extern "C" __global__ void layernorm_f16_384(
         sum += v;
     }
 
-    const float mean = warp_sum(sum) * (1.0f / 384.0f);
-    float var_sum = 0.0f;
-#pragma unroll
-    for (unsigned int b = 0; b < 12u; ++b) {
-        const float d = vals[b] - mean;
-        vals[b] = d;
-        var_sum += d * d;
-    }
-    const float inv_std = rsqrtf(warp_sum(var_sum) * (1.0f / 384.0f) + eps);
+    const float inv_std = warp_layernorm_384(vals, sum, eps);
 
     __half * yr = y + static_cast<unsigned long long>(row) * 384ull;
 #pragma unroll
@@ -189,7 +186,7 @@ extern "C" __global__ void varlen_rope_split(
     __half *       __restrict__ V,
     unsigned int                total_kv,
     float                       freq_base) {
-    const unsigned int local_t = threadIdx.x >> 4; // 0..3
+    const unsigned int local_t = threadIdx.x >> 4;  // 0..3
     const unsigned int i       = threadIdx.x & 15u; // 0..15
     const unsigned int t       = blockIdx.x * 4u + local_t;
     const unsigned int head    = blockIdx.y;
@@ -261,19 +258,20 @@ extern "C" __global__ void tiled_fa_hd32(
         k_tile_hi = hi < doc_kv_len ? hi : doc_kv_len;
     }
 
-    // Padded stride 40 (32 + 8 halfs = 80 bytes) eliminates shared-memory bank conflicts.
-    __shared__ __half Q_s[32][40];
-    __shared__ __half KV_s[32][40]; // Holds K for QK^T, then reused for P in PV
-    __shared__ __half V_s[32][40];
-    __shared__ float  S_s[32][32];
-    __shared__ float  O_s[32][32];
-    __shared__ float  m_row[32];
-    __shared__ float  l_row[32];
+    // Explicit 16-byte alignment is required by PTX ISA for st.shared.v4.u32 and wmma.load.sync.aligned.
+    // Padded stride 40 (32 + 8 halfs = 80 bytes = 5 * 16B) preserves 16B row alignment & avoids bank conflicts.
+    __shared__ alignas(16) __half Q_s[32][40];
+    __shared__ alignas(16) __half KV_s[32][40]; // Holds K for QK^T, then reused for P in PV
+    __shared__ alignas(16) __half V_s[32][40];
+    __shared__ alignas(16) float  S_s[32][32];
+    __shared__ alignas(16) float  O_s[32][32];
+    __shared__ float              m_row[32];
+    __shared__ float              l_row[32];
 
     const float scale = 0.1767766952966369f; // 1 / sqrt(32)
     {
-        const unsigned int r_base = tid >> 2;         // 0..31
-        const unsigned int c_base = (tid & 3u) * 8u;  // 0, 8, 16, 24
+        const unsigned int r_base = tid >> 2;        // 0..31
+        const unsigned int c_base = (tid & 3u) * 8u; // 0, 8, 16, 24
         if (static_cast<int>(r_base) < q_len) {
             const __half * qp = Q + (static_cast<unsigned long long>(q_g0 + r_base) * 12ull + head) * 32ull + c_base;
 #pragma unroll
@@ -458,15 +456,7 @@ extern "C" __global__ void cls_final_norm_l2(
         sum += v;
     }
 
-    const float mean = warp_sum(sum) * (1.0f / 384.0f);
-    float var_sum = 0.0f;
-#pragma unroll
-    for (unsigned int b = 0; b < 12u; ++b) {
-        const float d = vals[b] - mean;
-        vals[b] = d;
-        var_sum += d * d;
-    }
-    const float inv_std = rsqrtf(warp_sum(var_sum) * (1.0f / 384.0f) + eps);
+    const float inv_std = warp_layernorm_384(vals, sum, eps);
 
     float norm_sq = 0.0f;
 #pragma unroll
@@ -505,14 +495,15 @@ extern "C" __global__ void gemm_f16_nt_tc(
     const unsigned int block_n = blockIdx.x * 64u;
     const unsigned int block_m = blockIdx.y * 64u;
     const unsigned int tid     = threadIdx.x;
-    const unsigned int warp    = tid >> 5; // 0..3
+    const unsigned int warp    = tid >> 5;          // 0..3
     const unsigned int wm      = (warp >> 1) * 32u; // 0 or 32
     const unsigned int wn      = (warp & 1u) * 32u; // 0 or 32
 
+    // Explicit 16-byte alignment for st.shared.v4.u32 & wmma.load.sync.aligned.
     // Union keeps total shared memory at 16 KB/block for high SM occupancy.
-    __shared__ union {
+    __shared__ alignas(16) union {
         struct {
-            __half As[64][40]; // 64 x 32 (+8 pad = 16B aligned, bank-conflict-free)
+            __half As[64][40]; // 64 x 32 (+8 pad = 80B/row, 16B aligned, bank-conflict-free)
             __half Bs[64][40]; // 64 x 32 (+8 pad)
         } ab;
         float Cs[64][64];

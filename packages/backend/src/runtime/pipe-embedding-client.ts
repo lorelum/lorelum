@@ -12,6 +12,17 @@ const OP_ENCODE = 2;
 const OP_VECTORS = 3;
 const OP_ERROR = 4;
 
+// Wire device codes emitted in OP_READY[0] by native/embed/cli/main.cpp.
+const DEVICE_BY_CODE: readonly ModelDevice[] = ["cpu", "metal", "cuda"];
+
+function readPipeErrorDetail(payload: Buffer): Error | undefined {
+  if (payload.length < 12 || payload.readUInt32LE(8) !== payload.length - 12) {
+    return undefined;
+  }
+  const detail = payload.toString("utf8", 12).trim();
+  return detail.length > 0 ? new Error(detail) : undefined;
+}
+
 export interface PipeReadyInfo {
   readonly device: ModelDevice;
   readonly dimensions: number;
@@ -184,30 +195,20 @@ export function createPipeEmbeddingClient(
     async waitReady(signal: AbortSignal): Promise<PipeReadyInfo> {
       const frame = await readFrame(signal);
       if (frame.op === OP_ERROR) {
-        let cause: Error | undefined;
-        if (
-          frame.payload.length >= 12 &&
-          frame.payload.readUInt32LE(8) === frame.payload.length - 12
-        ) {
-          const detail = frame.payload.toString("utf8", 12).trim();
-          if (detail.length > 0) cause = new Error(detail);
-        }
+        const cause = readPipeErrorDetail(frame.payload);
         throw new EmbeddingError("embedding.failed", cause ? { cause } : undefined);
       }
       if (frame.op !== OP_READY || frame.payload.length !== 9) {
         throw new EmbeddingError("embedding.failed");
       }
-      const deviceCode = frame.payload[0];
+      const device = DEVICE_BY_CODE[frame.payload[0]!];
       const dimensions = frame.payload.readUInt32LE(1);
       const maxContext = frame.payload.readUInt32LE(5);
-      if (
-        (deviceCode !== 0 && deviceCode !== 1 && deviceCode !== 2) ||
-        dimensions !== expectedDimensions
-      ) {
+      if (device === undefined || dimensions !== expectedDimensions) {
         throw new EmbeddingError("embedding.failed");
       }
       return {
-        device: deviceCode === 1 ? "metal" : deviceCode === 2 ? "cuda" : "cpu",
+        device,
         dimensions,
         maxContext,
       };
@@ -271,7 +272,8 @@ export function createPipeEmbeddingClient(
             }
           }
         }
-        throw new EmbeddingError("embedding.failed");
+        const cause = readPipeErrorDetail(errorPayload);
+        throw new EmbeddingError("embedding.failed", cause ? { cause } : undefined);
       }
       if (response.op !== OP_VECTORS || response.payload.length < 12) {
         throw new EmbeddingError("embedding.failed");
