@@ -15,9 +15,6 @@ export const EMBEDDING_MODEL = Object.freeze({
  * operational setting so existing semantic indexes retain their Profile directory.
  */
 export const ENCODING_ID = "ed34b3105cb6c3ab217fdb7b7c926c05808bd47474468c2f74a5110a590a42de";
-export const HYBRID_ENCODING_ID = new Bun.CryptoHasher("sha256")
-  .update(`${ENCODING_ID}:intel-npu:fp16:129-320:v1`)
-  .digest("hex");
 export type ModelState = (typeof modelStates)[number];
 export interface EmbeddingResult {
   readonly encodingId: string;
@@ -34,12 +31,12 @@ export interface PreparedEmbeddingResources {
 /** The service owns admission/state; this handle owns one native process lifetime. */
 export interface EmbeddingRuntime {
   readonly npuReady?: boolean;
-  prepareNpu?(): Promise<boolean>;
+  prepareNpu?(): void;
   start(signal: AbortSignal, deadline: number): Promise<ModelDevice | void>;
   encodeBatch(
     inputs: readonly string[],
     signal: AbortSignal,
-    kind?: "query" | "document" | "hybrid",
+    kind?: "query" | "document",
   ): Promise<number[][]>;
   stop(deadline: number): Promise<void>;
   readonly exited: Promise<void>;

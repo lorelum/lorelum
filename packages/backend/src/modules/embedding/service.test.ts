@@ -49,44 +49,20 @@ function fixture(
   return { service, encoded, end, starts: () => starts, stops: () => stops };
 }
 
-test.each(["pipe", "exit", "device"])("hybrid failure, first signal: %s", async (first) => {
-  const exit = deferred<void>();
-  let starts = 0;
-  const service = createEmbeddingService({
-    settings: DEFAULT_BACKEND_SETTINGS,
-    intelNpuInstalled: true,
-    createRuntime: () => ({
-      npuReady: true,
-      exited: ++starts === 1 ? exit.promise : deferred<void>().promise,
-      async start() {},
-      async stop() {
-        exit.resolve();
-      },
-      async encodeBatch(inputs, _, kind) {
-        if (kind !== "hybrid") return inputs.map(() => [1, 0]);
-        if (first === "exit") {
-          exit.resolve();
-          await exit.promise;
-        }
-        throw new EmbeddingError(first === "device" ? "embedding.npu-failed" : "embedding.failed");
-      },
-    }),
+test("explicit load warms acceleration without changing the query encoding identity", async () => {
+  let ready = false;
+  const { service } = fixture({
+    prepareNpu() {
+      ready = true;
+    },
   });
-  await service.load();
-  const [batch, query] = await Promise.allSettled([
-    service.npu!.embed(["doc"]),
-    service.embedQuery(["queued"]),
-  ]);
-  expect(batch).toMatchObject({ status: "rejected", reason: { code: "embedding.npu-failed" } });
-  if (first === "device")
-    expect(query).toMatchObject({ status: "fulfilled", value: { vectors: [[1, 0]] } });
-  else
-    expect(query).toMatchObject({ status: "rejected", reason: { code: "embedding.not-loaded" } });
   const { preparationId } = service.beginModelPreparation();
-  await service.waitModelPreparation(preparationId);
-  expect(starts).toBe(first === "device" ? 1 : 2);
-  expect(service.npu!.available()).toBe(false);
-  expect((await service.embed("document", ["item"])).vectors).toEqual([[1, 0]]);
+  const initial = await service.waitModelPreparation(preparationId);
+  expect(ready).toBe(false);
+  service.beginLoad();
+  await service.load();
+  expect(ready).toBe(true);
+  expect((await service.embedQuery(["query"])).encodingId).toBe(initial.encodingId);
   await service.unload();
 });
 
@@ -663,10 +639,7 @@ test("thread setting does not affect encoding identity", async () => {
 });
 
 test("reports runtime metal device and delegates multi-input requests to encodeBatch", async () => {
-  const batches: Array<{
-    kind: Parameters<EmbeddingRuntime["encodeBatch"]>[2];
-    texts: readonly string[];
-  }> = [];
+  const batches: Array<{ kind: "query" | "document" | undefined; texts: readonly string[] }> = [];
   const f = fixture({
     async start() {
       return "metal";

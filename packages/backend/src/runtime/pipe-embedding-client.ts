@@ -26,7 +26,7 @@ export interface PipeEmbeddingClient {
   prepareNpu?(signal: AbortSignal): Promise<boolean>;
   waitReady(signal: AbortSignal): Promise<PipeReadyInfo>;
   encodeBatch(
-    kind: "query" | "document" | "hybrid",
+    kind: "query" | "document",
     inputs: readonly string[],
     signal: AbortSignal,
   ): Promise<number[][]>;
@@ -261,7 +261,7 @@ export function createPipeEmbeddingClient(
     },
 
     async encodeBatch(
-      kind: "query" | "document" | "hybrid",
+      kind: "query" | "document",
       inputs: readonly string[],
       signal: AbortSignal,
     ): Promise<number[][]> {
@@ -283,7 +283,7 @@ export function createPipeEmbeddingClient(
       frame[3] = 0;
       frame.writeUInt32LE(payloadBytes, 4);
       frame.writeUInt32LE(reqId, 8);
-      frame[12] = kind === "query" ? 0 : kind === "hybrid" ? 2 : 1;
+      frame[12] = kind === "query" ? 0 : 1;
       frame.writeUInt32LE(inputs.length, 13);
       let offset = 17;
       for (let i = 0; i < inputs.length; i++) {
@@ -304,8 +304,6 @@ export function createPipeEmbeddingClient(
           errorPayload.readUInt32LE(8) === errorPayload.length - 12
         ) {
           const errCode = errorPayload.readUInt32LE(4);
-          // Only a complete, correlated backend error proves the pipe is still synchronized.
-          if (kind === "hybrid" && errCode === 4) throw new EmbeddingError("embedding.npu-failed");
           // 1=INVALID_ARG, 5=TOKENIZE, 6=CONTEXT (lore_embed_status in lore_embed.h)
           if (errCode === 1 || errCode === 5) {
             throw new EmbeddingError("embedding.input-invalid");

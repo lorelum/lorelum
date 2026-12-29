@@ -17,8 +17,9 @@ struct lore_embed_engine {
     std::unique_ptr<lore_embed::Backend>     cpu_backend;
     std::unique_ptr<lore_embed::Backend>     active_backend;
     uint32_t                                 max_context = 32768;
-#if defined(_WIN32) && defined(__x86_64__)
+#ifdef LORE_INTEL_NPU
     lore_embed::IntelNpu npu;
+    bool use_npu = false;
 #endif
 };
 
@@ -43,9 +44,16 @@ lore_embed_device resolve_requested_device(lore_embed_device opt) {
 
 } // namespace
 
-#if defined(_WIN32) && defined(__x86_64__)
-bool prepare_intel_npu(lore_embed_engine * engine) {
-    return engine->npu.prepare(engine->model);
+#ifdef LORE_INTEL_NPU
+void prepare_intel_npu(lore_embed_engine * engine) {
+    if (engine->active_backend->device_type() == LORE_EMBED_DEVICE_CPU)
+        engine->npu.prepare(engine->model);
+}
+
+// Called by the request loop only after joining the compiler thread.
+bool activate_intel_npu(lore_embed_engine * engine) {
+    engine->use_npu = engine->npu.ready();
+    return engine->use_npu;
 }
 #endif
 
@@ -178,8 +186,8 @@ lore_embed_status lore_embed_encode_batch(
     }
 
     std::string err;
-#if defined(_WIN32) && defined(__x86_64__)
-    if (kind == LORE_EMBED_KIND_HYBRID_DOCUMENT) {
+#ifdef LORE_INTEL_NPU
+    if (kind == LORE_EMBED_KIND_DOCUMENT && engine->use_npu) {
         if (engine->npu.encode(*engine->active_backend, tokenized, out_vectors, err)) return LORE_EMBED_OK;
         copy_err(err, err_buf, err_buf_size);
         return LORE_EMBED_ERR_BACKEND;

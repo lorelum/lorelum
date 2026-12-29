@@ -159,7 +159,11 @@ add_executable(lore-model cli/main.cpp)
 target_link_libraries(lore-model PRIVATE lore_embed)
 if(WIN32)
     target_link_libraries(lore-model PRIVATE shell32)
+endif()
+if((WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux") AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(AMD64|amd64|x86_64)$")
+    target_compile_definitions(lore_embed PUBLIC LORE_INTEL_NPU)
     target_sources(lore_embed PRIVATE backends/intel_npu/hybrid.cpp)
+    target_link_libraries(lore_embed PRIVATE ${CMAKE_DL_LIBS})
 endif()
 target_compile_definitions(lore-model PRIVATE
     LORE_EMBED_VERSION="${LORE_EMBED_VERSION}"

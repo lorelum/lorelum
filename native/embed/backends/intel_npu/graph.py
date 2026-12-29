@@ -77,7 +77,7 @@ def emit(n, tmp, dest):
 
 
 if __name__ == '__main__':
-    assert ov.__version__.startswith('2026.5.1-')
+    if not ov.__version__.startswith('2026.5.1-'):
+        raise RuntimeError('Intel NPU staging requires OpenVINO 2026.5.1')
     with TemporaryDirectory(dir=sys.argv[1]) as tmp:
-        for length in (192, 256, 320):
-            emit(length, Path(tmp), Path(sys.argv[1]))
+        emit(320, Path(tmp), Path(sys.argv[1]))

@@ -4,11 +4,11 @@
 
 ### Requirement: 可选 Intel NPU 文档加速
 
-Windows x64 在默认设备选择下、已安装可信组件且 Intel NPU 可用时 SHALL 自动准备文档加速，不要求手动配置或额外命令。模型状态 MUST 仅在混合能力已就绪时报告 `acceleration: intel-npu`。
+Windows 和 Linux x64 在默认设备选择下、已安装可信组件且主设备为 CPU 时 SHALL 自动准备 Intel NPU 文档加速。模型状态 MUST 仅在设备已就绪时报告 `acceleration: intel-npu`。
 
-#### Scenario: 默认安装或尚未准备
-- **WHEN** 首次安装 Pack 需要文档推理且没有可用编译缓存
-- **THEN** Windows MUST 用 CPU 完成本次构建，之后自动异步准备，不阻塞安装、不额外下载模型或组件、不调整线程数
+#### Scenario: 首次准备或主动预热
+- **WHEN** 首次实际编码文档或用户主动执行 `lore model load`
+- **THEN** 运行时 SHALL 异步准备，不要求 CPU 等待，不额外下载模型或组件、不调整线程数；就绪后可参与同次构建后续批次
 
 #### Scenario: 不需要设备准备
 - **WHEN** 强制 CPU、仅查看状态、仅推理查询文本或文档向量全部命中
@@ -22,6 +22,6 @@ Windows x64 在默认设备选择下、已安装可信组件且 Intel NPU 可用
 - **WHEN** 设备、驱动或可选组件不可用，或本地编译失败
 - **THEN** 运行时 MUST 保持 CPU 可用，不宣称已加速，不循环重试或阻止用户卸载模型
 
-#### Scenario: 混合编码期间原生连接断开
-- **WHEN** 混合请求尚未完成而原生连接先于进程退出通知断开
-- **THEN** Backend MUST 在派发下一批前拒绝尚未执行的排队请求并回收失效进程，允许下一次构建重新加载 CPU；收到完整且匹配的设备错误响应时则 SHALL 保留健康的 CPU 进程
+#### Scenario: 运行中加速失败
+- **WHEN** 原生进程仍健康但可选推理失败
+- **THEN** 运行时 MUST 停用失败会话并由 CPU 补算；若原生连接中断或 CPU 失败，必须沿用原有模型错误恢复，不返回部分向量

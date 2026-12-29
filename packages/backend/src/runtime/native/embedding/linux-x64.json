@@ -1,24 +1,24 @@
 {
   "schemaVersion": 1,
-  "buildIdentity": "a5421ee4274bbbb14b5d1711f08f55420b7e0a682faeb368829e45a4ad86b860",
-  "recipeIdentity": "ec3e26d30de1f6b33b6b5776fe389eada8a14f7f3c6f6903e5ee82154aabb07c",
+  "buildIdentity": "40fd7b6e14a03ff7ba2e8e420bcd5025f9d7727e1ee608fa0869ed293dd8c6fd",
+  "recipeIdentity": "6c5e7c7cc1146e7953178e01f67d722a7042b7fc07b46cc735772c09b1c91a01",
   "platform": "linux",
   "arch": "x64",
   "executable": "lore-model",
   "source": {
     "tag": "lore-embed-0.1.0",
-    "commit": "2ce4ad749a835e4651d4c8500b572ed166aa446b",
-    "archiveSha256": "2ce4ad749a835e4651d4c8500b572ed166aa446b98719cebcbd18b7c2021a092"
+    "commit": "844fa419dad3c9422546bd79934f4d16978779c4",
+    "archiveSha256": "844fa419dad3c9422546bd79934f4d16978779c40c5cfcc8a5819e8c3bf4101f"
   },
   "patchSha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "toolchain": {
-    "cmake": "cmake version 3.31.6",
-    "compiler": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0"
+    "cmake": "cmake version 3.28.3",
+    "compiler": "c++ (Ubuntu 13.3.0-6ubuntu2~24.04.2) 13.3.0"
   },
   "cmakeFlags": [
     "-DCMAKE_BUILD_TYPE=Release",
     "-DLORE_EMBED_VERSION=0.1.0",
-    "-DLORE_EMBED_BUILD_COMMIT=2ce4ad749a83"
+    "-DLORE_EMBED_BUILD_COMMIT=844fa419dad3"
   ],
   "model": {
     "fileName": "granite-q4_0.gguf",
@@ -28,8 +28,8 @@
   "files": [
     {
       "path": "lore-model",
-      "bytes": 321840,
-      "sha256": "620c9a805985c3ce14fe08eb80334febccf3eba5b15b54a86656fdf018eab770"
+      "bytes": 366856,
+      "sha256": "8d9077789fc94077c30cbc2a6c8811c9f74931f411d486c42d507d088b5e63e1"
     },
     {
       "path": "THIRD_PARTY_NOTICES.txt",
@@ -37,6 +37,13 @@
       "sha256": "4076efc1888ccc0f5512ef46d0b19a3204bc3021115b841150299e78b1566ec1"
     }
   ],
-  "licenses": ["THIRD_PARTY_NOTICES.txt"],
-  "dynamicDependencies": ["libstdc++.so.6", "libm.so.6", "libgcc_s.so.1", "libc.so.6"]
+  "licenses": [
+    "THIRD_PARTY_NOTICES.txt"
+  ],
+  "dynamicDependencies": [
+    "libstdc++.so.6",
+    "libm.so.6",
+    "libgcc_s.so.1",
+    "libc.so.6"
+  ]
 }

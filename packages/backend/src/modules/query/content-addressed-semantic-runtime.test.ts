@@ -6,7 +6,6 @@ import { createTraceId, MemoryLogSink, SinkLogEmitter, TraceDetailLogEmitter } f
 
 import {
   contentKeywordIndexPaths,
-  contentArtifactVectorCachePaths,
   indexCorpusDigest,
   createVectorExecution,
   resolveVectorRetrievalMethod,
@@ -18,7 +17,6 @@ import { createIsolatedProjectSandbox } from "../../../../engine/src/project-con
 
 import { EmbeddingError } from "../embedding/errors";
 import { createEmbeddingService } from "../embedding/service";
-import { HYBRID_ENCODING_ID } from "../embedding/model";
 import type { IndexOperation } from "../index/model";
 import { createBackendApp } from "../../app";
 import { createBackendService } from "../backend/service";
@@ -164,117 +162,6 @@ function storePractice(id: string, body = id): EffectivePractice {
   });
   return Object.freeze({ practiceId: id, ...canonical, sources: Object.freeze([]) });
 }
-
-test.each(["retry", "restart", "unavailable"])(
-  "hybrid progress after interruption: %s",
-  async (scenario) => {
-    const cacheRoot = await mkdtemp(join(tmpdir(), "lore-hybrid-"));
-    const root = { rootPath: cacheRoot };
-    const target = { kind: "store" as const, cacheRoot, retrievalMethod: "single-vector" as const };
-    let revision = 1,
-      ready = false,
-      interrupt = true;
-    const cpu: string[] = [],
-      mixed: string[] = [];
-    const identity = () => ({
-      rootBinding: "test",
-      generation: revision,
-      effectiveRevision: revision,
-      manifestDigest: String(revision).repeat(64),
-    });
-    const port = {
-      maxBatchSize: 1,
-      async embed(inputs: readonly string[]) {
-        cpu.push(...inputs);
-        return { encodingId, vectors: [[1, 0]] };
-      },
-    };
-    function restart() {
-      return new ContentAddressedSemanticRuntime(
-        {
-          readSnapshotIdentity: async () => identity(),
-          readEffectivePracticeSnapshot: async () => ({
-            identity: identity(),
-            practices:
-              revision === 1
-                ? [storePractice("test.initial")]
-                : [storePractice("test.first"), storePractice("test.second")],
-          }),
-        },
-        { encodingId, dimensions: 2 },
-        port,
-        port,
-        {
-          status: () => ({ state: "ready" }),
-          npu: {
-            available: () => ready,
-            async prepare() {
-              ready = revision === 1 || scenario === "restart";
-              return ready;
-            },
-            async embed(inputs) {
-              if (!ready || (interrupt && mixed.length))
-                throw new EmbeddingError("embedding.npu-failed");
-              mixed.push(...inputs);
-              return { encodingId: HYBRID_ENCODING_ID, vectors: [[1, 0]] };
-            },
-          },
-          beginModelPreparation() {
-            throw new Error("already loaded");
-          },
-          async waitModelPreparation() {
-            throw new Error("already loaded");
-          },
-        },
-      );
-    }
-    let runtime = restart();
-    async function build(force = false) {
-      const op = await (force ? runtime.rebuild(root, target) : runtime.build(root, target));
-      await runtime.waitForIdle();
-      return runtime.indexOperation(op.operationId);
-    }
-    try {
-      await build();
-      const initial = await runtime.indexStatus(root, target);
-      expect(initial.state).toBe("ready");
-      expect(ready).toBe(true);
-      expect(cpu).toHaveLength(1);
-      cpu.length = 0;
-      revision++;
-      expect(await build()).toMatchObject({ state: "failed", error: "embedding.npu-failed" });
-      const partial = await runtime.indexStatus(root, target);
-      expect(partial.state).toBe("stale");
-      expect(partial.profileId).not.toBe(initial.profileId);
-      expect(mixed).toHaveLength(1);
-      ready = interrupt = false;
-      if (scenario !== "retry") runtime = restart();
-      const status = await runtime.indexStatus(root, target);
-      expect(status.state).toBe(scenario === "retry" ? "missing" : "stale");
-      expect(ready).toBe(false);
-      expect(await build()).toMatchObject({ state: "ready" });
-      if (scenario === "restart") {
-        expect(cpu).toHaveLength(0);
-        expect(mixed).toHaveLength(2);
-        expect(mixed[0]).not.toBe(mixed[1]);
-        ready = false;
-        expect(await runtime.indexStatus(root, target)).toMatchObject({
-          state: "ready",
-          profileId: partial.profileId,
-        });
-        await rm(contentArtifactVectorCachePaths(cacheRoot).database);
-        expect(await build(true)).toMatchObject({ state: "ready" });
-      } else expect(mixed).toHaveLength(1);
-      expect(cpu).toHaveLength(2);
-      expect(await runtime.indexStatus(root, target)).toMatchObject({
-        state: "ready",
-        profileId: initial.profileId,
-      });
-    } finally {
-      await rm(cacheRoot, { recursive: true, force: true });
-    }
-  },
-);
 
 test("project query starts indexing and reads the completed semantic artifact", async () => {
   const [root, cache] = await Promise.all([
@@ -593,144 +480,128 @@ test("uses the Store target when automatic semantic discovery reaches the select
   }
 });
 
-test.each([false, true])(
-  "coalesces rapid edits across NPU readiness change: %s",
-  async (switchDevice) => {
-    const [root, cache] = await Promise.all([
-      createIsolatedProjectSandbox("lorelum-backend-project-coalesce-"),
-      mkdtemp(join(tmpdir(), "lorelum-backend-project-coalesce-cache-")),
-    ]);
-    try {
-      const pack = join(root, ".lorelum", "packs", "platform");
-      const firstPath = join(pack, "practices", "first.md");
-      await mkdir(join(pack, "practices"), { recursive: true });
-      await writeFile(join(root, ".lorelum", "config.yaml"), "base: none\n");
-      await writeFile(join(pack, "pack.yaml"), "name: platform\nversion: 1.0.0\n");
-      await Promise.all(
-        [
-          ["first", "platform.first"],
-          ["second", "platform.second"],
-        ].map(([name, id]) =>
-          writeFile(
-            join(pack, "practices", `${name}.md`),
-            `---\nid: ${id}\ntitle: ${name}\nstage: implementation\ntech_stack:\n  - typescript\napplies_when: When coalescing a local target.\n---\n${name}\n`,
-          ),
+test("coalesces rapid edits for one directory to the latest semantic target", async () => {
+  const [root, cache] = await Promise.all([
+    createIsolatedProjectSandbox("lorelum-backend-project-coalesce-"),
+    mkdtemp(join(tmpdir(), "lorelum-backend-project-coalesce-cache-")),
+  ]);
+  try {
+    const pack = join(root, ".lorelum", "packs", "platform");
+    const firstPath = join(pack, "practices", "first.md");
+    await mkdir(join(pack, "practices"), { recursive: true });
+    await writeFile(join(root, ".lorelum", "config.yaml"), "base: none\n");
+    await writeFile(join(pack, "pack.yaml"), "name: platform\nversion: 1.0.0\n");
+    await Promise.all(
+      [
+        ["first", "platform.first"],
+        ["second", "platform.second"],
+      ].map(([name, id]) =>
+        writeFile(
+          join(pack, "practices", `${name}.md`),
+          `---\nid: ${id}\ntitle: ${name}\nstage: implementation\ntech_stack:\n  - typescript\napplies_when: When coalescing a local target.\n---\n${name}\n`,
         ),
-      );
-      const encoding = { encodingId, dimensions: 2 };
-      let documentCalls = 0;
-      let mixedCalls = 0;
-      let ready = false;
-      let markFirstDocumentStarted!: () => void;
-      const firstDocumentStarted = new Promise<void>((resolve) => {
-        markFirstDocumentStarted = resolve;
-      });
-      let releaseFirst!: () => void;
-      const firstBatch = new Promise<void>((resolve) => {
-        releaseFirst = resolve;
-      });
-      const runtime = new ContentAddressedSemanticRuntime(
-        {
-          async readSnapshotIdentity() {
-            return {
+      ),
+    );
+    const encoding = { encodingId, dimensions: 2 };
+    let documentCalls = 0;
+    let markFirstDocumentStarted!: () => void;
+    const firstDocumentStarted = new Promise<void>((resolve) => {
+      markFirstDocumentStarted = resolve;
+    });
+    let releaseFirst!: () => void;
+    const firstBatch = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const runtime = new ContentAddressedSemanticRuntime(
+      {
+        async readSnapshotIdentity() {
+          return {
+            rootBinding: "test-store",
+            generation: 0,
+            effectiveRevision: 0,
+            manifestDigest: "0".repeat(64),
+          };
+        },
+        async readEffectivePracticeSnapshot() {
+          return {
+            identity: {
               rootBinding: "test-store",
               generation: 0,
               effectiveRevision: 0,
               manifestDigest: "0".repeat(64),
-            };
-          },
-          async readEffectivePracticeSnapshot() {
-            return {
-              identity: {
-                rootBinding: "test-store",
-                generation: 0,
-                effectiveRevision: 0,
-                manifestDigest: "0".repeat(64),
-              },
-              practices: [],
-            };
-          },
-        },
-        encoding,
-        {
-          maxBatchSize: 1,
-          async embed(inputs) {
-            documentCalls += inputs.length;
-            if (inputs.some((text) => text.includes("first"))) {
-              markFirstDocumentStarted();
-              await firstBatch;
-            }
-            return { encodingId, vectors: inputs.map(() => [1, 0]) };
-          },
-        },
-        {
-          maxBatchSize: 1,
-          async embed(inputs) {
-            return { encodingId, vectors: inputs.map(() => [1, 0]) };
-          },
-        },
-        {
-          npu: {
-            available: () => ready,
-            async prepare() {
-              return ready;
             },
-            async embed(inputs) {
-              mixedCalls += inputs.length;
-              return { encodingId: HYBRID_ENCODING_ID, vectors: inputs.map(() => [1, 0]) };
-            },
-          },
-          beginModelPreparation() {
-            throw new Error("model preparation should not be needed");
-          },
-          async waitModelPreparation() {
-            throw new Error("model preparation should not be needed");
-          },
+            practices: [],
+          };
         },
-      );
-      const request = {
-        kind: "project" as const,
-        projectRoot: root,
-        cacheRoot: cache,
-        retrievalMethod: "multi-view-vector" as const,
-      };
-      await expect(
-        runtime.query(
-          { rootPath: join(root, "store") },
-          request,
-          { text: "coalesce" },
-          { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" },
-        ),
-      ).resolves.toMatchObject({ state: "indexing" });
-      await firstDocumentStarted;
-      const original = await Bun.file(firstPath).text();
-      ready = switchDevice;
-      await writeFile(
-        firstPath,
-        original.replace("stage: implementation", "stage: implementation\nseverity: critical"),
-      );
-      await expect(
-        runtime.query(
-          { rootPath: join(root, "store") },
-          request,
-          { text: "coalesce" },
-          { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" },
-        ),
-      ).resolves.toMatchObject({ state: "indexing" });
-      releaseFirst();
-      await runtime.waitForIdle();
-      // Supersession happens between Practices, after both views of the first one.
-      // Only the same profile can reuse those two inputs.
-      expect(documentCalls).toBe(switchDevice ? 2 : 4);
-      expect(mixedCalls).toBe(switchDevice ? 4 : 0);
-    } finally {
-      await Promise.all([
-        rm(root, { recursive: true, force: true }),
-        rm(cache, { recursive: true, force: true }),
-      ]);
-    }
-  },
-);
+      },
+      encoding,
+      {
+        maxBatchSize: 1,
+        async embed(inputs) {
+          documentCalls += inputs.length;
+          if (inputs.some((text) => text.includes("first"))) {
+            markFirstDocumentStarted();
+            await firstBatch;
+          }
+          return { encodingId, vectors: inputs.map(() => [1, 0]) };
+        },
+      },
+      {
+        maxBatchSize: 1,
+        async embed(inputs) {
+          return { encodingId, vectors: inputs.map(() => [1, 0]) };
+        },
+      },
+      {
+        beginModelPreparation() {
+          throw new Error("model preparation should not be needed");
+        },
+        async waitModelPreparation() {
+          throw new Error("model preparation should not be needed");
+        },
+      },
+    );
+    const request = {
+      kind: "project" as const,
+      projectRoot: root,
+      cacheRoot: cache,
+      retrievalMethod: "multi-view-vector" as const,
+    };
+    await expect(
+      runtime.query(
+        { rootPath: join(root, "store") },
+        request,
+        { text: "coalesce" },
+        { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" },
+      ),
+    ).resolves.toMatchObject({ state: "indexing" });
+    await firstDocumentStarted;
+    const original = await Bun.file(firstPath).text();
+    await writeFile(
+      firstPath,
+      original.replace("stage: implementation", "stage: implementation\nseverity: critical"),
+    );
+    await expect(
+      runtime.query(
+        { rootPath: join(root, "store") },
+        request,
+        { text: "coalesce" },
+        { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" },
+      ),
+    ).resolves.toMatchObject({ state: "indexing" });
+    releaseFirst();
+    await runtime.waitForIdle();
+    // The original target yields after its first batch. The severity edit is
+    // outside the projection, so nothing already embedded is redone: each
+    // Practice's task-card and body inputs are embedded exactly once.
+    expect(documentCalls).toBe(4);
+  } finally {
+    await Promise.all([
+      rm(root, { recursive: true, force: true }),
+      rm(cache, { recursive: true, force: true }),
+    ]);
+  }
+});
 
 test("persists each completed ProjectContext batch for restart-safe source reattachment", async () => {
   const [root, cache] = await Promise.all([

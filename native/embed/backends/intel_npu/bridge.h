@@ -18,4 +18,12 @@ struct NpuSession {
     bool (*encode)(void *, const NpuDocument *, size_t);
     void (*destroy)(void *);
 };
-using OpenNpu = NpuSession (*)(NpuModel, const wchar_t *, const char *);
+#ifdef _WIN32
+using NpuPathChar = wchar_t;
+#define NPU_EXPORT __declspec(dllexport)
+#else
+using NpuPathChar = char;
+#define NPU_EXPORT __attribute__((visibility("default")))
+#endif
+constexpr size_t kNpuTokens = 320;
+using OpenNpu = NpuSession (*)(NpuModel, const NpuPathChar *, const char *);

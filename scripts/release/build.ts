@@ -37,7 +37,8 @@ export async function buildReleaseStaging(): Promise<{
   // Bun's compiler appends ".exe" to the outfile on Windows targets.
   const cliOutfile = join(directory, process.platform === "win32" ? "lore.exe" : "lore");
   const compiled = await compileReleaseCli({
-    ...(artifact.id === "win32-x64" && process.env.LORE_BUILD_OPENVINO_PYTHON
+    ...((artifact.id === "win32-x64" || artifact.id === "linux-x64") &&
+    process.env.LORE_BUILD_OPENVINO_PYTHON
       ? { intelNpu: await stageIntelNpu(directory, process.env.LORE_BUILD_OPENVINO_PYTHON) }
       : {}),
     nativeManifest: manifest,

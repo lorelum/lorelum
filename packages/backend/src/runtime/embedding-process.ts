@@ -91,10 +91,9 @@ export function createEmbeddingProcess(
   let stopTask: Promise<void> | undefined;
   let client: PipeEmbeddingClient | undefined;
   const npu = npuPaths(config.executable);
-  let npuPreparation: Promise<boolean> | undefined;
-  async function prepareNpu(): Promise<boolean> {
-    if (!npu || !client?.prepareNpu || lifetime.signal.aborted) return false;
-    if (client.npuReady) return true;
+  let npuPreparation: Promise<void> | undefined;
+  function prepareNpu() {
+    if (!npu || !client?.prepareNpu || client.npuReady || lifetime.signal.aborted) return;
     const prepare = client.prepareNpu;
     // Share pending work and retain failure for this process. Only idle release
     // after success needs a new preparation.
@@ -103,7 +102,6 @@ export function createEmbeddingProcess(
       .then((ok) => {
         if (!ok) throw new Error("Intel NPU unavailable");
         npuPreparation = undefined;
-        return !lifetime.signal.aborted;
       })
       .catch((error) => {
         if (!lifetime.signal.aborted)
@@ -114,9 +112,7 @@ export function createEmbeddingProcess(
             level: "warn",
             error,
           });
-        return false;
       });
-    return npuPreparation;
   }
   const lifetime = new AbortController();
   let resolveExit!: () => void;
@@ -277,8 +273,9 @@ export function createEmbeddingProcess(
     },
     encodeBatch: async (inputs, signal, kind = "document") => {
       if (!client || lifetime.signal.aborted) throw new EmbeddingError("embedding.not-loaded");
-      if (kind === "hybrid" && !client.npuReady) throw new EmbeddingError("embedding.npu-failed");
-      return client.encodeBatch(kind, inputs, signal);
+      const batch = client.encodeBatch(kind, inputs, signal);
+      if (kind === "document") prepareNpu();
+      return batch;
     },
   };
 }

@@ -34,7 +34,6 @@ import { BackendError } from "../../protocol/errors";
 import { resolveRequestedRetrievalMethod } from "../../protocol/retrieval-method";
 import { EmbeddingError, embeddingErrorCodes } from "../embedding/errors";
 import type { PreparationDiagnosticContext } from "../embedding/service";
-import { HYBRID_ENCODING_ID as hybridEncodingId } from "../embedding/model";
 import type { CancellableEmbeddingPort } from "../index/embedding-adapter";
 import type { ModelPreparation, ModelStatus } from "../embedding/dto";
 import type { IndexOperation, IndexOperationErrorCode, IndexStatus } from "../index/model";
@@ -153,11 +152,6 @@ export interface ContentAddressedSemanticRuntimePort {
 export interface ContentAddressedSemanticModelPreparation {
   /** Read-only state lets a successful explicit model load clear an old terminal failure. */
   status?(): Pick<ModelStatus, "state">;
-  readonly npu?: {
-    available(): boolean;
-    prepare(): Promise<boolean>;
-    embed: EmbeddingPort["embed"];
-  };
   beginModelPreparation(): ModelPreparation;
   waitModelPreparation(preparationId: string): Promise<ModelStatus>;
 }
@@ -173,9 +167,7 @@ interface SemanticTarget {
   readonly sourceId: string;
   readonly targetSlotId: string;
   readonly cacheScopeId: string;
-  /** A single queue entry per corpus and projection; storage uses execution.profile. */
-  readonly queueArtifactId: string;
-  readonly fallback?: VectorExecution;
+  readonly artifactId: string;
   readonly corpus: ContentAddressedCorpus;
   readonly cacheRoot: string;
   readonly execution: VectorExecution;
@@ -184,10 +176,9 @@ interface SemanticTarget {
   readonly context?: QueryContextSummary;
   readonly isCurrent: () => Promise<boolean>;
 }
-interface SemanticOperation extends Pick<SemanticTarget, "corpus" | "cacheRoot"> {
+interface SemanticOperation {
   readonly operationId: string;
   readonly key: string;
-  execution: VectorExecution;
   readonly task: Promise<void>;
   readonly attachPreparationDiagnostics: (context?: PreparationDiagnosticContext) => void;
 }
@@ -195,7 +186,7 @@ interface OperationStateRecord {
   readonly operationId: string;
   readonly key: string;
   readonly targetSlotId: string;
-  profileId: string;
+  readonly profileId: string;
   state: "queued" | "preparing" | "building" | "superseded" | "ready" | "failed";
   preparationId?: string;
   error?: IndexOperationErrorCode;
@@ -257,8 +248,8 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       cacheScopeId,
     ]);
   }
-  private operationKey(target: Pick<SemanticTarget, "cacheScopeId" | "queueArtifactId">): string {
-    return `${target.cacheScopeId}:${target.queueArtifactId}`;
+  private operationKey(target: Pick<SemanticTarget, "cacheScopeId" | "artifactId">): string {
+    return `${target.cacheScopeId}:${target.artifactId}`;
   }
 
   private saveRecord(record: OperationStateRecord): void {
@@ -319,7 +310,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       sourceId: snapshot.projectRootId,
       targetSlotId,
       cacheScopeId,
-      queueArtifactId: artifactId,
+      artifactId,
       corpus,
       cacheRoot: request.cacheRoot,
       execution,
@@ -395,7 +386,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       sourceId,
       targetSlotId,
       cacheScopeId,
-      queueArtifactId: artifactId,
+      artifactId,
       corpus,
       cacheRoot: request.cacheRoot,
       execution,
@@ -421,58 +412,22 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
   private async resolveTarget(
     root: StorageRoot,
     request: ContentAddressedTargetRequest,
-    force = false,
   ): Promise<SemanticTarget> {
-    const cpu = await (request.kind === "project"
+    return request.kind === "project"
       ? this.projectTarget(root, request)
-      : this.storeTarget(root, request));
-    const npu = this.modelPreparation.npu;
-    if (!npu) return cpu;
-    const key = this.operationKey(cpu);
-    const live = this.operations.get(key) ?? (await this.starting.get(key));
-    if (live) return { ...cpu, execution: live.execution };
-    const available = npu.available();
-    if (force && !available) return cpu;
-    const hybrid = {
-      ...cpu,
-      execution: createVectorExecution(
-        { ...this.encoding, encodingId: hybridEncodingId },
-        cpu.execution.method,
-      ),
-    };
-    // Probe the alternative first. The common cold CPU path and warm mixed path
-    // don't need to open their own ready database before the actual query.
-    const other = await this.progress(available ? cpu : hybrid).status();
-    if (available) {
-      if (other.state === "ready" || (other.state === "indexing" && other.indexedPracticeCount > 0))
-        return cpu;
-      return hybrid;
-    }
-    if (other.state === "ready")
-      return (await this.progress(cpu).status()).state === "ready" ? cpu : hybrid;
-    if (other.state !== "indexing" || !other.indexedPracticeCount) return cpu;
-    const previous = this.latestRecordByKey.get(key);
-    if (previous?.state === "failed" && previous.error === "embedding.npu-failed") return cpu;
-    const current = await this.progress(cpu).status();
-    if (current.state === "ready" || current.indexedPracticeCount > 0) return cpu;
-    return { ...hybrid, fallback: cpu.execution };
+      : this.storeTarget(root, request);
   }
 
-  private queryEmbeddingFor(execution: VectorExecution, signal?: AbortSignal): EmbeddingPort {
-    const mixed = execution.profile.encodingId === hybridEncodingId;
-    if (!mixed && !signal) return this.queryEmbedding;
+  private queryEmbeddingFor(signal?: AbortSignal): EmbeddingPort {
+    if (signal === undefined) return this.queryEmbedding;
     return {
       maxBatchSize: this.queryEmbedding.maxBatchSize,
-      embed: async (inputs) => {
-        const batch = await this.queryEmbedding.embed(inputs, signal ? { signal } : undefined);
-        // Both profiles use CPU queries; validation expects the selected index identity.
-        return mixed ? { encodingId: hybridEncodingId, vectors: batch.vectors } : batch;
-      },
+      embed: (inputs) => this.queryEmbedding.embed(inputs, { signal }),
     };
   }
 
   private progress(
-    target: Pick<SemanticTarget, "corpus" | "cacheRoot" | "execution">,
+    target: SemanticTarget,
     queryEmbedding: EmbeddingPort = this.queryEmbedding,
   ): ContentAddressedSemanticProgressService {
     return new ContentAddressedSemanticProgressService(
@@ -610,89 +565,67 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
       count: target.corpus.practices.length,
     });
     const desired = () => this.desiredTargetBySlot.get(target.targetSlotId) === key;
-    const npu = this.modelPreparation.npu;
+    const progress = this.progress(target);
     const run = async (): Promise<"ready" | "superseded"> => {
       if (!desired()) return "superseded";
-      let encoded = false;
-      const build = async (): Promise<"ready" | "superseded"> => {
-        const { execution } = operation;
-        const mixed = execution.profile.encodingId === hybridEncodingId;
-        const tracked = new ContentAddressedSemanticProgressService(
-          target.corpus,
-          target.cacheRoot,
-          execution,
-          {
-            maxBatchSize: this.documentEmbedding.maxBatchSize,
-            embed: (inputs) => {
-              // Leave the writer before restoring a cold device, only on a cache miss.
-              if (mixed && target.fallback && !encoded && !npu!.available())
-                throw new EmbeddingError("embedding.not-loaded");
-              encoded = true;
-              return mixed ? npu!.embed(inputs) : this.documentEmbedding.embed(inputs);
-            },
-          },
-          desired,
-          async ({ indexedPracticeCount }) => {
-            record.state = "building";
-            record.indexedPracticeCount = indexedPracticeCount;
-          },
-          this.queryEmbedding,
-          {
-            sourceSlotId: target.targetSlotId,
-            ...(target.sourceRevision === undefined
-              ? {}
-              : { sourceRevision: target.sourceRevision }),
-          },
-        );
+      const tracked = new ContentAddressedSemanticProgressService(
+        target.corpus,
+        target.cacheRoot,
+        target.execution,
+        this.documentEmbedding,
+        desired,
+        async (status) => {
+          record.state = "building";
+          record.indexedPracticeCount = status.indexedPracticeCount;
+          record.totalPracticeCount = status.totalPracticeCount;
+        },
+        this.queryEmbedding,
+        {
+          sourceSlotId: target.targetSlotId,
+          ...(target.sourceRevision === undefined ? {} : { sourceRevision: target.sourceRevision }),
+        },
+      );
+      const build = () => tracked.build({ force });
+      try {
         record.state = "building";
         record.indexedPracticeCount = (await tracked.status()).indexedPracticeCount;
-        const result = await tracked.build({ force });
-        if (result.state !== "ready" || !desired()) return "superseded";
-        if (encoded && !mixed) void npu?.prepare();
-        return "ready";
-      };
-      try {
-        return await build();
+        const result = await build();
+        return !desired() || result.state !== "ready" ? "superseded" : "ready";
       } catch (error) {
         if (!(error instanceof EmbeddingError) || error.code !== "embedding.not-loaded")
           throw error;
-        if (!target.fallback || this.modelPreparation.status?.().state !== "ready") {
-          const preparation = this.modelPreparation.beginModelPreparation();
-          preparationId = preparation.preparationId;
-          for (const context of preparationObservers) recordPreparationAcceptance(context);
-          preparationObservers.length = 0;
-          record.state = "preparing";
-          record.preparationId = preparationId;
-          await this.modelPreparation.waitModelPreparation(preparationId);
-        }
-        if (!desired()) return "superseded";
-        if (target.fallback && !encoded && !(await npu!.prepare())) {
-          operation.execution = target.fallback;
-          record.profileId = target.fallback.profile.profileId;
-        }
-        return build();
+        const preparation = this.modelPreparation.beginModelPreparation();
+        preparationId = preparation.preparationId;
+        for (const context of preparationObservers) recordPreparationAcceptance(context);
+        preparationObservers.length = 0;
+        record.state = "preparing";
+        record.preparationId = preparation.preparationId;
+        record.indexedPracticeCount = (await tracked.status()).indexedPracticeCount;
+        await this.modelPreparation.waitModelPreparation(preparation.preparationId);
+        const result = await build();
+        return !desired() || result.state !== "ready" ? "superseded" : "ready";
       }
     };
     const task = this.queue
       .catch(() => undefined)
       .then(run)
-      .then((outcome) => {
-        record.state = outcome;
-        if (outcome === "ready") record.indexedPracticeCount = record.totalPracticeCount;
+      .then(async (outcome) => {
+        const status = await progress.status();
+        record.state = outcome === "ready" ? "ready" : "superseded";
+        record.indexedPracticeCount = status.indexedPracticeCount;
+        record.totalPracticeCount = target.corpus.practices.length;
         this.diagnostics.emit({
           time: new Date().toISOString(),
           level: "info",
           component: "backend",
           event: "backend.operation.completed",
           operationId,
-          count: record.indexedPracticeCount,
+          count: status.indexedPracticeCount,
           ...(outcome === "ready" ? {} : { code: "superseded" }),
         });
       })
       .catch(async (error: unknown) => {
-        const status = await this.progress(operation)
-          .status()
-          .catch(() => ({ indexedPracticeCount: 0 }));
+        const status = await progress.status().catch(() => ({ indexedPracticeCount: 0 }));
         const failureCode = publicFailureCode(error);
         record.state = "failed";
         record.error = failureCode;
@@ -714,9 +647,6 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     const operation: SemanticOperation = {
       operationId,
       key,
-      corpus: target.corpus,
-      cacheRoot: target.cacheRoot,
-      execution: target.execution,
       task,
       attachPreparationDiagnostics,
     };
@@ -740,14 +670,13 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     policy: QueryPolicy,
     diagnosticContext?: PreparationDiagnosticContext,
   ): Promise<ContentAddressedSemanticQueryResult> {
-    let execution = target.execution;
-    let queryEmbedding = this.queryEmbeddingFor(execution, policy.signal);
-    let progress = this.progress(target, queryEmbedding);
+    const queryEmbedding = this.queryEmbeddingFor(policy.signal);
+    const progress = this.progress(target, queryEmbedding);
     const complete = async () => {
       const services = createContentAddressedSemanticServices(
         target.corpus,
         target.cacheRoot,
-        execution,
+        target.execution,
         queryEmbedding,
         policy.ranking,
         target.targetSlotId,
@@ -797,11 +726,6 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
         operation.task.catch(() => undefined),
         Date.now() + policy.maxWaitMs,
       );
-    }
-    if (operation.execution.profile.profileId !== execution.profile.profileId) {
-      execution = operation.execution;
-      queryEmbedding = this.queryEmbeddingFor(execution, policy.signal);
-      progress = this.progress(operation, queryEmbedding);
     }
     const pending = async (): Promise<ContentAddressedSemanticQueryResult> => {
       const observed = await this.indexOperation(operation.operationId);
@@ -876,8 +800,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     target: SemanticTarget,
   ): Extract<IndexOperation, { readonly state: "failed" }> | undefined {
     const record = this.latestRecordByKey.get(this.operationKey(target));
-    if (record?.state !== "failed" || record.profileId !== target.execution.profile.profileId)
-      return undefined;
+    if (record?.state !== "failed") return undefined;
     const operation = this.toIndexOperation(record);
     if (operation.state !== "failed") return undefined;
     if (!embeddingErrorCodes.includes(operation.error as (typeof embeddingErrorCodes)[number])) {
@@ -969,14 +892,14 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     target: ContentAddressedTargetRequest,
     diagnosticContext?: PreparationDiagnosticContext,
   ): Promise<IndexOperation> {
-    return this.buildTarget(await this.resolveTarget(root, target, true), true, diagnosticContext);
+    return this.buildTarget(await this.resolveTarget(root, target), true, diagnosticContext);
   }
 
   async indexOperation(operationId: string): Promise<IndexOperation | undefined> {
     const record = this.recordsById.get(operationId);
     if (record === undefined) return undefined;
-    // The writer reports each committed batch. Opening progress.sqlite here can block its
-    // final rename on Windows while a client is observing the operation.
+    // The writer reports committed batches. Opening progress.sqlite here can block
+    // its atomic rename on Windows while the ready artifact is being published.
     return this.toIndexOperation(record);
   }
 

@@ -1,5 +1,4 @@
 import { prepareEmbeddingResources } from "./embedding-resources";
-import { intelNpuInstalled } from "./native/intel-npu";
 import { createEmbeddingService } from "../modules/embedding/service";
 import { createEmbeddingProcess } from "./embedding-process";
 import { consumeDaemonLaunch, resolveBackendSettings, resolveEmbeddingConfig } from "../config";
@@ -84,7 +83,6 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
   };
   const embeddingConfig = resolveEmbeddingConfig(record.embedding);
   const embedding = createEmbeddingService({
-    intelNpuInstalled,
     settings,
     diagnostics,
     onPreparationActivityChange: (active) => updateActivity("model-preparation", active),

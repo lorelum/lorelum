@@ -101,35 +101,29 @@ struct Request {
     }
 };
 
-struct Bucket {
-    Handle<ov_compiled_model_t, ov_compiled_model_free> compiled;
-    std::array<Request, 4> requests;
-};
 struct Session {
     NpuModel model;
     Handle<ov_core_t, ov_core_free> core;
-    std::array<Bucket, 3> buckets;
+    Handle<ov_compiled_model_t, ov_compiled_model_free> compiled;
+    std::array<Request, 4> requests;
 };
 bool encode(void * state, const NpuDocument * docs, size_t count) {
     auto & session = *static_cast<Session *>(state);
     try {
-        size_t next[3] = {};
-        for (size_t i = 0; i < count; ++i) {
-            size_t b = (docs[i].count - 129) / 64;
-            auto & queue = session.buckets.at(b).requests;
-            queue[next[b]++ % queue.size()].start(session.model, docs[i], 192 + 64 * b);
-        }
-        for (auto & bucket : session.buckets) for (auto & r : bucket.requests) r.finish();
+        auto & queue = session.requests;
+        for (size_t i = 0; i < count; ++i)
+            queue[i % queue.size()].start(session.model, docs[i], kNpuTokens);
+        for (auto & r : queue) r.finish();
         return true;
     } catch (const std::exception & error) {
-        for (auto & bucket : session.buckets) for (auto & r : bucket.requests) r.discard();
+        for (auto & r : session.requests) r.discard();
         std::fprintf(stderr, "Intel NPU inference: %.160s\n", error.what());
         return false;
     }
 }
 } // namespace
 
-extern "C" __declspec(dllexport) NpuSession open_npu(NpuModel model, const wchar_t * dir, const char * cache) {
+extern "C" NPU_EXPORT NpuSession open_npu(NpuModel model, const NpuPathChar * dir, const char * cache) {
     try {
         auto s = std::make_unique<Session>();
         s->model = model;
@@ -140,12 +134,9 @@ extern "C" __declspec(dllexport) NpuSession open_npu(NpuModel model, const wchar
         for (size_t i = 0; i < devices.size; ++i) found |= std::string_view(devices.devices[i]) == "NPU";
         ov_available_devices_free(&devices);
         if (!found) return {};
-        int n = 192;
-        for (auto & b : s->buckets) {
-            compile(s->core.ptr, model, dir, n, cache, &b.compiled.ptr);
-            for (auto & r : b.requests) check(ov_compiled_model_create_infer_request(b.compiled.ptr, &r.request.ptr));
-            n += 64;
-        }
+        compile(s->core.ptr, model, dir, kNpuTokens, cache, &s->compiled.ptr);
+        for (auto & r : s->requests)
+            check(ov_compiled_model_create_infer_request(s->compiled.ptr, &r.request.ptr));
         return {s.release(), encode, [](void * p) { delete static_cast<Session *>(p); }};
     } catch (const std::exception & error) {
         std::fprintf(stderr, "Intel NPU preparation: %.160s\n", error.what());

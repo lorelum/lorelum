@@ -7,13 +7,12 @@ import { sha256File } from "./embedding/manifest";
 declare const LORELUM_INTEL_NPU: string | undefined;
 type FileRecord = { name: string; bytes: number; sha256: string };
 const manifest: FileRecord[] | undefined =
-  process.platform === "win32" &&
+  (process.platform === "win32" || process.platform === "linux") &&
   process.arch === "x64" &&
   process.env.LORE_EMBED_DEVICE !== "cpu" &&
   typeof LORELUM_INTEL_NPU === "string"
     ? JSON.parse(LORELUM_INTEL_NPU)
     : undefined;
-export const intelNpuInstalled = manifest !== undefined;
 
 // The standard sidecar's path was already resolved against the real CLI installation.
 export function npuPaths(executable: string) {

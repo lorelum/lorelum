@@ -18,9 +18,6 @@ typedef enum lore_embed_device {
 typedef enum lore_embed_input_kind {
     LORE_EMBED_KIND_QUERY    = 0,
     LORE_EMBED_KIND_DOCUMENT = 1,
-#if defined(_WIN32) && defined(__x86_64__)
-    LORE_EMBED_KIND_HYBRID_DOCUMENT = 2,
-#endif
 } lore_embed_input_kind;
 
 typedef enum lore_embed_status {

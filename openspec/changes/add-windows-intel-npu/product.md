@@ -1,12 +1,8 @@
-# Windows Intel NPU 文档加速（提案）
+# Intel NPU 文档加速
 
-Windows x64 用户照常安装 Pack，不用修改 YAML、运行 `model load` 或安装 Python。没有合适设备或安装包未提供可信组件时，继续使用 CPU，不自动下载组件。
+在带可信组件的 Windows 或 Linux x64 安装上，照常执行 `lore pack install backend-engineering`。若需要编码，CPU 立即开始，设备准备好后可参与同一次构建的后续批次。首次编译可能耗时几十秒，小 Pack 可能全部由 CPU 完成。安装返回 `pending` 时仍用 `lore index operation <id>` 查看进度。
 
-```sh
-lore pack install backend-engineering
-```
-
-未准备好时先用 CPU 完成本次索引。安装返回 `pending` 时仍用 `lore index operation <id>` 查看进度。首次实际编码文档后，支持的设备自动在后台准备加速，本机实验编译约 57 秒、缓存估算约 170 MiB。退出可中断准备，不因此重建刚完成的索引。后续新建索引可自动使用混合编码。首次切换时不同编码的向量不能直接共用，新增小 Pack 不保证更快。
+`lore model load` 可主动预热，不等待 NPU。普通查询、只读状态及完整向量缓存命中不会触发预热。卸载或空闲释放后保留兼容的本地编译缓存，不承诺每次恢复都免编译。
 
 `lore model status --json` 只读。混合能力已就绪时示例节选：
 
@@ -16,6 +12,4 @@ lore pack install backend-engineering
 
 `device` 是主设备，`acceleration` 不表示每条输入都用 NPU。驱动或准备失败时不显示加速字段，继续使用 CPU；固定模型或必需制品损坏仍按原错误处理。设置 `LORE_EMBED_DEVICE=cpu` 后重启 Backend 可禁用加速。
 
-Backend 重启或模型空闲释放后，查询仍可读取完整混合索引。新语料先用当前可用设备，不等待首次编译。若上次构建中断，`lore index build` 可接着已保存的混合进度构建；设备恢复失败时改用独立的 CPU 索引。加速尚未就绪时，`lore index rebuild` 可直接用 CPU 强制重建。
-
-若运行中设备失效，提示 `Intel NPU indexing failed. Pack retained. Run lore index build to retry on CPU.` 不必重装 Pack 或删除缓存。本次 Backend 不再尝试加速，重启 Backend 后可重新尝试。
+设备切换不重建已有索引。NPU 推理失败时，健康的 CPU 会补算未确认结果。不修改驱动或设备权限。整个进程失效、模型损坏或 CPU 编码失败仍按普通模型错误处理，已提交进度可供 `lore index build` 复用。

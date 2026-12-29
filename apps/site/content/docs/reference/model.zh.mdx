@@ -32,11 +32,9 @@ lore model status
 
 结果中的 `state` 为 `unloaded`、`loading`、`ready`、`unloading` 或 `failed`，并包含 `encodingId`、`device`、`dimensions`、`threads`。加载时包含 `progress`；模型或 native 文件校验失败时包含错误码、恢复提示和受限的 `resource` 信息：逻辑文件名、检查项，以及可取得时的预期/实际大小或 digest，不暴露绝对路径。
 
-带 Intel NPU 组件的 Windows x64 安装包会在首次实际编码文档的 CPU 索引构建完成后自动准备加速，可能需要约一分钟和约 170 MiB 磁盘缓存。无需配置或下载第二份模型。出现 `acceleration: intel-npu` 时，新索引可以由 CPU 与 NPU 协同编码文档。查询仍使用 CPU。切换编码后使用独立向量缓存，首次更新 Pack 可能更慢。
+带 Intel NPU 组件的 Windows 和 Linux x64 安装包会在编码文档或主动执行 `lore model load` 时后台准备加速。首次准备可能需要几十秒，CPU 无需等待。驱动兼容且有设备访问权限时，出现 `acceleration: intel-npu` 表示 NPU 可以参与同次构建的后续批次。查询仍使用 CPU。
 
-Backend 重启或模型空闲释放后，已有混合索引仍可查询。`lore index build` 可以继续中断的混合构建；若加速尚未就绪，`lore index rebuild` 可直接用 CPU 强制重建。
-
-若构建中加速失败，已安装的 Pack 仍会保留，可用 `lore index build` 在 CPU 上重试。要重新尝试加速，请重启 Backend。要强制使用 CPU，请设置 `LORE_EMBED_DEVICE=cpu` 后重启 Backend。
+无需额外配置或下载第二份模型。加速不可用或推理失败时由 CPU 完成计算。要强制使用 CPU 进行新计算，请设置 `LORE_EMBED_DEVICE=cpu` 并重启 Backend。切换设备不影响已有向量，无需重建索引。
 
 `ready` 表示 runtime 可接受编码请求，不表示模型持续驻留内存。status 不唤醒空闲模型、不启动 Backend，也不下载模型。Backend 停止时返回 `backend.unavailable`。
 

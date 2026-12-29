@@ -4,7 +4,7 @@
 
 ### Requirement: 可选加速制品的信任边界
 
-Windows 标准安装 MUST 能独立运行，不要求安装额外 SDK、Python 或第二份模型。Intel NPU 加速 SHALL 仅使用与当前构建及平台匹配且通过完整性验证的可选组件和同一固定模型。
+Windows 与 Linux x64 标准安装 MUST 能独立运行，不要求安装额外 SDK、Python 或第二份模型。Intel NPU 加速 SHALL 仅使用与当前构建及平台匹配且通过完整性验证的可选组件和同一固定模型。
 
 #### Scenario: 组件缺失或被替换
 - **WHEN** 自动选择设备时安装包未提供匹配组件或组件完整性校验失败
