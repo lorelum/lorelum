@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EMBEDDING_MODEL, modelDevices, modelStates } from "./model";
+import { rerankerStates } from "../reranker/model";
 import { embeddingErrorCodes, resourceFailureSchema } from "./errors";
 
 export const emptyModelRequestSchema = z.strictObject({});
@@ -10,6 +11,16 @@ export const modelProgressSchema = z.strictObject({
   attempt: z.int().positive().optional(),
 });
 export type ModelProgress = z.infer<typeof modelProgressSchema>;
+export const rerankerStatusSchema = z.strictObject({
+  enabled: z.boolean(),
+  state: z.enum(rerankerStates),
+  device: z.enum(modelDevices),
+  threads: z.int().min(1).max(64),
+  progress: modelProgressSchema.optional(),
+  error: z.enum(embeddingErrorCodes).optional(),
+  resource: resourceFailureSchema.optional(),
+});
+export type RerankerStatus = z.infer<typeof rerankerStatusSchema>;
 const encodingIdSchema = z.string().regex(/^[a-f0-9]{64}$/);
 export const modelStatusSchema = z.strictObject({
   state: z.enum(modelStates),
@@ -20,6 +31,7 @@ export const modelStatusSchema = z.strictObject({
   resource: resourceFailureSchema.optional(),
   threads: z.int().min(1).max(64),
   progress: modelProgressSchema.optional(),
+  reranker: rerankerStatusSchema.optional(),
 });
 export type ModelStatus = z.infer<typeof modelStatusSchema>;
 export const modelPreparationParamsSchema = z.strictObject({ preparationId: z.string().uuid() });

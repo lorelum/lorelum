@@ -5,6 +5,11 @@
     "bytes": 66345216,
     "sha256": "18e8ce8ce834790618e90d26bed465cca87362076f3042eb0d8eee0732596f59"
   },
+  "rerankerModel": {
+    "fileName": "bge-reranker-v2-m3-Q4_0.gguf",
+    "bytes": 422156704,
+    "sha256": "6d9e23b0765d4e250b697657ddaef1ca0b1fd7d150d910940eb35f673590e267"
+  },
   "targets": {
     "darwin-arm64": {
       "engine": "lore-embed",

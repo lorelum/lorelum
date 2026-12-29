@@ -13,26 +13,46 @@ import {
 } from "./dto";
 import { EmbeddingError, isEmbeddingInputError } from "./errors";
 import type { EmbeddingService } from "./service";
+import type { RerankerService } from "../reranker/service";
 
 const modelMutation = { body: emptyModelRequestSchema };
 
-export function embeddingController(service: EmbeddingService, available: () => boolean) {
+export function embeddingController(
+  service: EmbeddingService,
+  available: () => boolean,
+  reranker?: RerankerService,
+) {
+  const withReranker = <T extends object>(base: T) =>
+    reranker === undefined ? base : { ...base, reranker: reranker.status() };
   return new Elysia({ normalize: false })
     .onBeforeHandle(({ request }) => {
       if (!available()) return reject(503, "backend.busy");
       if (request.method === "POST") return requireJson(request);
     })
-    .get(BACKEND_ROUTES.modelStatus, () => service.status())
+    .get(BACKEND_ROUTES.modelStatus, () => withReranker(service.status()))
     .post(
       BACKEND_ROUTES.modelLoad,
       ({ request }) =>
         invoke(async () => {
           const result = service.beginLoad(preparationDiagnosticContext(request));
-          return status(result.state === "ready" ? 200 : 202, result);
+          if (reranker?.enabled) reranker.beginLoad();
+          const combined = withReranker(result);
+          const ready =
+            result.state === "ready" &&
+            (!reranker?.enabled || reranker.status().state !== "loading");
+          return status(ready ? 200 : 202, combined);
         }),
       modelMutation,
     )
-    .post(BACKEND_ROUTES.modelUnload, () => invoke(() => service.unload()), modelMutation)
+    .post(
+      BACKEND_ROUTES.modelUnload,
+      () =>
+        invoke(async () => {
+          const [unloaded] = await Promise.all([service.unload(), reranker?.unload()]);
+          return withReranker(unloaded);
+        }),
+      modelMutation,
+    )
     .post(
       BACKEND_ROUTES.modelPrepare,
       ({ request }) =>

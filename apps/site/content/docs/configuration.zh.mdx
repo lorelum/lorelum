@@ -17,7 +17,8 @@ Lorelum 开箱即用，无需先建配置文件。需要自定义时，编辑用
 | 切换默认向量检索方法 | `query.retrievalMethod` | `multi-view-vector` | 下次 query/index |
 | 控制 `lore query` 文本视图 | `query.textView` | `summary` | 下次 query |
 | 控制查询等待时间与部分覆盖率 | `query.maxWaitMs`、`query.minCoveragePercent` | `3000`、`0` | 下次 query |
-| 指定本地模型路径或下载镜像 | `embedding.*` | 自动下载 | 重启 Backend |
+| 指定本地 embedding 模型路径或下载镜像 | `embedding.*` | 自动下载 | 重启 Backend |
+| 关闭或配置本地精排（reranker）模型 | `reranker.*` | 启用（自动下载） | 重启 Backend |
 | 调整 Backend 超时 | `backend.*` 或 `LORELUM_BACKEND_*_MS` | `10000` / `5000` / `5000` | 重启 Backend |
 | 设置持久日志级别 | `logging.level` | `info` | 下次调用 / 重启 Backend |
 | 关闭过宽触发路径的校验提醒 | `validate.warnBroadTriggerPaths` | `true` | 下次 `lore validate` |
@@ -113,8 +114,8 @@ query:
 
 ```yaml
 query:
-  maxWaitMs: 3000          # 0–120000 毫秒
-  minCoveragePercent: 0    # 0–100 百分比
+  maxWaitMs: 3000 # 0–120000 毫秒
+  minCoveragePercent: 0 # 0–100 百分比
 ```
 
 索引构建超过 `maxWaitMs` 时，后台构建会继续；若已完成进度达到 `minCoveragePercent`，`query` 可先返回 `partial` 结果（传 `--require-complete` 会在等待预算内拒绝部分结果；若仍未完成则返回 `preparing` 或 `indexing`）。
@@ -144,15 +145,44 @@ embedding:
 | `embedding.download.stallTimeoutSeconds` | `60` | 持续无字节到达的超时秒数。 |
 | `embedding.download.maxAttempts` | `3` | 临时网络错误重试次数。 |
 
-修改 `embedding.*` 或 `backend.*` 后，运行 `lore backend stop && lore backend start` 重启 Backend 生效。
+修改 `embedding.*`、`reranker.*` 或 `backend.*` 后，运行 `lore backend stop && lore backend start` 重启 Backend 生效。
+
+## 精排模型设置
+
+默认完整的语义查询（`rrf60`）会使用固定的本地多语言 cross-encoder 精排模型对 Stage-1 头部候选重排（`bge-reranker-v2-m3` Q4_0，缓存在 `~/.lorelum/models/`，大小 422,156,704 字节，SHA-256 `6d9e23b0765d4e250b697657ddaef1ca0b1fd7d150d910940eb35f673590e267`）。精排模型运行在独立的受控 native 子进程中，独立享有 60 秒空闲内存回收与故障隔离；当精排被关闭、正在后台下载、单次超时或不可用时，`lore query` 会立即无损返回 Stage-1 结果，不会阻塞查询，也不会干扰 embedding 与索引构建。
+
+```yaml
+reranker:
+  enabled: true
+  threads: 4
+  timeoutMs: 8000
+  download:
+    enabled: true
+    connectTimeoutSeconds: 30
+    stallTimeoutSeconds: 60
+    maxAttempts: 3
+```
+
+| 字段 | 默认值 | 用途 |
+| --- | --- | --- |
+| `reranker.enabled` | `true` | 是否启用 Stage-2 本地精排；设为 `false` 则不下载精排模型，仅使用 Stage-1 排序。 |
+| `reranker.modelPath` | 未设置 | 预先放置的固定精排 GGUF 文件绝对路径（只校验，不覆盖）。 |
+| `reranker.cacheDirectory` | `~/.lorelum/models` | 未设置 `modelPath` 时的缓存目录。 |
+| `reranker.threads` | `4` | CPU 线程数（`1–64`）。 |
+| `reranker.timeoutMs` | `8000` | 单次精排超时时间（`500–60000` 毫秒）；超时后本次查询无损退回 Stage-1。 |
+| `reranker.download.enabled` | `true` | 缺失精排模型时是否允许自动下载。 |
+| `reranker.download.url` | 内置来源 | 同一固定精排 GGUF 文件的 HTTPS 镜像（需支持断点续传）。 |
+| `reranker.download.connectTimeoutSeconds` | `30` | 单次连接超时秒数。 |
+| `reranker.download.stallTimeoutSeconds` | `60` | 持续无字节到达的超时秒数。 |
+| `reranker.download.maxAttempts` | `3` | 临时网络错误重试次数。 |
 
 ## 服务设置
 
 ```yaml
 backend:
-  startupTimeoutMs: 10000   # 1–120000 毫秒
-  requestTimeoutMs: 5000    # 1–120000 毫秒
-  shutdownTimeoutMs: 5000   # 1–120000 毫秒
+  startupTimeoutMs: 10000 # 1–120000 毫秒
+  requestTimeoutMs: 5000 # 1–120000 毫秒
+  shutdownTimeoutMs: 5000 # 1–120000 毫秒
 ```
 
 也可用同名环境变量覆盖 YAML：`LORELUM_BACKEND_STARTUP_TIMEOUT_MS`、`LORELUM_BACKEND_REQUEST_TIMEOUT_MS`、`LORELUM_BACKEND_SHUTDOWN_TIMEOUT_MS`。Backend 仅在启动时读取一次。
@@ -185,14 +215,14 @@ validate:
 
 ```yaml
 triggers:
-  mode: off                # off（默认）| hint | inject | auto
+  mode: off # off（默认）| hint | inject | auto
   events:
-    before_commit: auto    # off | hint | inject | gate | auto
+    before_commit: auto # off | hint | inject | gate | auto
     before_push: gate
     before_delivery:
-      scope: read-only     # read-only（默认）| all
-      mode: hint           # hint（默认）| gate
-  paths: off               # off | hint | inject | auto
+      scope: read-only # read-only（默认）| all
+      mode: hint # hint（默认）| gate
+  paths: off # off | hint | inject | auto
   packs:
     some-noisy-pack: off
   practices:

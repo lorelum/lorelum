@@ -4,6 +4,7 @@ import type { EffectivePractice } from "../local-store";
 import { canonicalizePractice } from "../local-store/model";
 import { InvalidQueryRequestError } from "./errors";
 import {
+  blendRerankWithStage1,
   DEFAULT_RERANK_CANDIDATE_WIDTH,
   formatRerankCard,
   resolveRerankCandidateWidth,
@@ -112,4 +113,28 @@ test("resolveRerankedSelection enforces canonical Stage-1 snapshot ownership, de
   expect(resolved.map((p) => p.practiceId)).toEqual(["pack.second", "pack.first", "pack.third"]);
   expect(resolved[0]).toBe(second);
   expect(resolved[0]!.practice.title).toBe("Canonical Second");
+});
+
+test("blendRerankWithStage1 combines Stage-2 scores with Stage-1 rank via deterministic 3:1 RRF", () => {
+  const candidates = [
+    { practiceId: "frontend.decoy", stage1Rank: 0, cardText: "card 0" },
+    { practiceId: "backend.primary", stage1Rank: 3, cardText: "card 3" },
+    { practiceId: "backend.secondary", stage1Rank: 1, cardText: "card 1" },
+  ];
+  const blended = blendRerankWithStage1(candidates, [-8.5, 2.4, 0.9]);
+  expect(blended.map((item) => item.practiceId)).toEqual([
+    "backend.primary",
+    "backend.secondary",
+    "frontend.decoy",
+  ]);
+  expect(blended[0]!.score).toBeCloseTo(3 / 60 + 1 / 63, 10);
+  expect(blended[1]!.score).toBeCloseTo(3 / 61 + 1 / 61, 10);
+  expect(blended[2]!.score).toBeCloseTo(3 / 62 + 1 / 60, 10);
+
+  // Reject mismatched length or non-finite scores cleanly.
+  expect(() => blendRerankWithStage1(candidates, [1, 2])).toThrow(InvalidQueryRequestError);
+  expect(() => blendRerankWithStage1(candidates, [1, Number.NaN, 0])).toThrow(
+    InvalidQueryRequestError,
+  );
+  expect(blendRerankWithStage1([], [])).toEqual([]);
 });

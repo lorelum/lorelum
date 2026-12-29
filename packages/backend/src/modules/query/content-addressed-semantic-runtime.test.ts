@@ -1490,3 +1490,111 @@ test.each(
     }
   },
 );
+
+test("complete rrf60 queries invoke the optional reranker while vector-only queries skip it", async () => {
+  const cacheRoot = await mkdtemp(join(tmpdir(), "lorelum-reranker-wiring-"));
+  const identity = {
+    rootBinding: "reranker-wiring",
+    generation: 1,
+    effectiveRevision: 1,
+    manifestDigest: "3".repeat(64),
+  };
+  const practices: readonly EffectivePractice[] = [
+    storePractice("backend.first"),
+    storePractice("backend.second"),
+  ];
+  let rerankCalls = 0;
+  let reverseOrder = true;
+  const runtime = new ContentAddressedSemanticRuntime(
+    {
+      readSnapshotIdentity: async () => identity,
+      readEffectivePracticeSnapshot: async () => ({ identity, practices }),
+    },
+    { encodingId, dimensions: 2 },
+    {
+      maxBatchSize: 8,
+      async embed(inputs) {
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    },
+    {
+      maxBatchSize: 8,
+      async embed(inputs) {
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    },
+    {
+      beginModelPreparation() {
+        throw new Error("Unexpected model preparation");
+      },
+      async waitModelPreparation() {
+        throw new Error("Unexpected model preparation");
+      },
+    },
+    undefined,
+    undefined,
+    {
+      candidateWidth: 12,
+      createQueryRerankerPort: () => ({
+        async rerank({ candidates }) {
+          rerankCalls += 1;
+          if (!reverseOrder) return [];
+          return [...candidates].reverse().map((c) => ({ practiceId: c.practiceId }));
+        },
+      }),
+    },
+  );
+  const root = { rootPath: "/isolated/reranker-wiring" };
+  const target = {
+    kind: "store" as const,
+    cacheRoot,
+    retrievalMethod: "multi-view-vector" as const,
+  };
+  try {
+    await runtime.build(root, target);
+    await runtime.waitForIdle();
+
+    // Vector-only ranking must bypass the reranker completely.
+    const vectorResult = await runtime.query(
+      root,
+      target,
+      { text: "backend guidance" },
+      { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" },
+    );
+    expect(rerankCalls).toBe(0);
+    expect("results" in vectorResult && vectorResult.results.map((r) => r.practiceId)).toEqual([
+      "backend.first",
+      "backend.second",
+    ]);
+
+    // Complete rrf60 invokes the reranker and reflects its ordering.
+    const rrfResult = await runtime.query(
+      root,
+      target,
+      { text: "backend guidance" },
+      { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" },
+    );
+    expect(rerankCalls).toBe(1);
+    expect("results" in rrfResult && rrfResult.results.map((r) => r.practiceId)).toEqual([
+      "backend.second",
+      "backend.first",
+    ]);
+
+    // Empty reranker return degrades losslessly to Stage-1 ordering.
+    reverseOrder = false;
+    const fallbackResult = await runtime.query(
+      root,
+      target,
+      { text: "backend guidance" },
+      { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" },
+    );
+    expect(rerankCalls).toBe(2);
+    expect("results" in fallbackResult && fallbackResult.results.map((r) => r.practiceId)).toEqual([
+      "backend.first",
+      "backend.second",
+    ]);
+  } finally {
+    await runtime.waitForIdle();
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});

@@ -4,9 +4,10 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import { backendSettingsSchema } from "../config/model";
 import { embeddingConfigSchema } from "../config/embedding";
+import { rerankerConfigSchema } from "../config/reranker";
 import { BackendError } from "../protocol/errors";
 
-const MAX_RUNTIME_RECORD_BYTES = 4_096;
+export const MAX_RUNTIME_RECORD_BYTES = 6_144;
 
 const runtimeRecordStructureSchema = z.strictObject({
   instanceId: z.string().regex(/^[a-f0-9-]{36}$/),
@@ -17,6 +18,7 @@ const runtimeRecordStructureSchema = z.strictObject({
   startedAt: z.string().min(1),
   settings: backendSettingsSchema.optional(),
   embedding: embeddingConfigSchema.optional(),
+  reranker: rerankerConfigSchema.optional(),
 });
 export const runtimeRecordSchema = runtimeRecordStructureSchema.refine(
   (record) => Buffer.byteLength(JSON.stringify(record), "utf8") <= MAX_RUNTIME_RECORD_BYTES,

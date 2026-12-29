@@ -14,3 +14,9 @@ export {
   modelStates,
   type EmbeddingResult,
 } from "../modules/embedding/model";
+export {
+  DEFAULT_RERANKER_CANDIDATE_WIDTH,
+  RERANKER_MODEL,
+  rerankerStates,
+  type RerankerState,
+} from "../modules/reranker/model";

@@ -23,7 +23,7 @@ export const resourceFailureSchema = z.strictObject({
   file: z
     .string()
     .regex(
-      /^(?:native\/(?:darwin-arm64|linux-x64|win32-x64)\/[A-Za-z0-9_.-]+|model\.gguf(?:\.part)?|embedding\.modelPath)$/,
+      /^(?:native\/(?:darwin-arm64|linux-x64|win32-x64)\/[A-Za-z0-9_.-]+|model\.gguf(?:\.part)?|(?:embedding|reranker)\.modelPath)$/,
     ),
   check: z.enum(["missing", "invalid", "size-mismatch", "sha256-mismatch", "manifest-mismatch"]),
   expected: z
@@ -94,8 +94,17 @@ export function embeddingInputTooLongError(
   return error;
 }
 
-function resourceMessage(code: EmbeddingErrorCode, resource: ResourceFailure): string {
-  const subject = resource.kind === "native" ? "Native runtime file" : "Fixed model file";
+function resourceMessage(
+  code: EmbeddingErrorCode,
+  resource: ResourceFailure,
+  subjectKind: "embedding" | "reranker" = "embedding",
+): string {
+  const subject =
+    resource.kind === "native"
+      ? "Native runtime file"
+      : subjectKind === "reranker"
+        ? "Fixed reranker model file"
+        : "Fixed model file";
   const detail =
     resource.check === "missing"
       ? "is missing"
@@ -109,11 +118,47 @@ function resourceMessage(code: EmbeddingErrorCode, resource: ResourceFailure): s
   const recovery =
     code === "embedding.native-resource-invalid"
       ? "Reinstall the matching complete CLI build; reloading the model will not repair it."
-      : resource.file === "embedding.modelPath"
-        ? "Correct embedding.modelPath and retry `lore model load`."
-        : "Replace the invalid fixed model file and retry `lore model load`.";
+      : resource.file === "embedding.modelPath" || resource.file === "reranker.modelPath"
+        ? `Correct ${resource.file} and retry \`lore model load\`.`
+        : subjectKind === "reranker"
+          ? "Replace the invalid fixed reranker model file and retry `lore model load`."
+          : "Replace the invalid fixed model file and retry `lore model load`.";
   return `${subject} ${resource.file} ${detail}. ${recovery}`;
 }
+
+const rerankerMessages: Partial<Record<EmbeddingErrorCode, string>> = {
+  "embedding.download-unavailable":
+    "No download source is configured for the fixed reranker model. Configure reranker.download.url or reranker.modelPath, or set reranker.enabled: false.",
+  "embedding.download-failed":
+    "The reranker model download failed. Partial data was retained; run `lore model load` to resume or set reranker.enabled: false.",
+  "embedding.download-stalled":
+    "The reranker model download stopped making progress. Partial data was retained; run `lore model load` to resume.",
+  "embedding.not-configured":
+    "Configure reranker.modelPath, enable reranker.download.enabled, or set reranker.enabled: false and restart the backend.",
+  "embedding.resource-invalid":
+    "The fixed reranker model is invalid. Correct reranker.modelPath or cache, then retry `lore model load`.",
+  "embedding.not-loaded": "Load the reranker model before reranking candidates.",
+  "embedding.busy":
+    "The reranker model is busy; wait for the current preparation, unload, or reranking operation to finish.",
+  "embedding.deadline-exceeded": "The reranker operation exceeded its deadline.",
+  "embedding.failed": "The reranker runtime failed; explicitly load it again after cleanup.",
+};
+
+export function rerankerErrorMessage(code: EmbeddingErrorCode, resource?: ResourceFailure): string {
+  if (resource !== undefined) return resourceMessage(code, resource, "reranker");
+  return rerankerMessages[code] ?? messages[code];
+}
+
+export function createRerankerError(
+  code: EmbeddingErrorCode,
+  resource?: ResourceFailure,
+  options?: ErrorOptions,
+): EmbeddingError {
+  const error = new EmbeddingError(code, options, resource);
+  error.message = rerankerErrorMessage(code, resource);
+  return error;
+}
+
 export function embeddingFailure(error: unknown): EmbeddingError {
   return error instanceof EmbeddingError
     ? error

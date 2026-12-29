@@ -3,8 +3,10 @@ import { realpath } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { noopEmitter, type LogEmitter } from "@lorelum/log";
 import type { ResolvedEmbeddingConfig } from "../config/embedding";
+import type { ResolvedRerankerConfig } from "../config/reranker";
 import { prepareModel } from "../models/prepare";
 import type { ModelProgress } from "../modules/embedding/dto";
+import { RERANKER_MODEL, type PreparedRerankerResources } from "../modules/reranker/model";
 import {
   developmentEmbeddingArtifactDirectory,
   installedEmbeddingArtifactDirectory,
@@ -36,6 +38,28 @@ export async function prepareEmbeddingResources(
   const native = await verifyNativeEmbeddingResources(signal, options);
   const modelPath = await prepareModel(config, signal, progress, {
     ...options.model,
+    diagnostics: options.diagnostics ?? options.model?.diagnostics ?? noopEmitter,
+  });
+  return { modelPath, ...native };
+}
+
+/** Validate the shared native runtime binary and prepare the fixed reranker GGUF artifact. */
+export async function prepareRerankerResources(
+  config: ResolvedRerankerConfig,
+  signal: AbortSignal,
+  progress: (value: ModelProgress) => void,
+  options: {
+    readonly compiledRoot?: string;
+    readonly developmentDirectory?: string;
+    readonly model?: Parameters<typeof prepareModel>[3];
+    readonly diagnostics?: LogEmitter;
+  } = {},
+): Promise<PreparedRerankerResources> {
+  const native = await verifyNativeEmbeddingResources(signal, options);
+  const modelPath = await prepareModel(config, signal, progress, {
+    ...options.model,
+    artifact: options.model?.artifact ?? RERANKER_MODEL,
+    modelPathLabel: "reranker.modelPath",
     diagnostics: options.diagnostics ?? options.model?.diagnostics ?? noopEmitter,
   });
   return { modelPath, ...native };

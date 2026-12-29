@@ -8,6 +8,7 @@ import {
   defaultRuntimeDirectory,
   resolveBackendSettings,
   resolveEmbeddingConfig,
+  resolveRerankerConfig,
   daemonEnvironment,
   type BackendConfig,
 } from "../config";
@@ -93,6 +94,7 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
     throw new BackendError("backend.invalid-request");
   const settings = resolveBackendSettings(options.config?.settings);
   const embedding = resolveEmbeddingConfig(options.config?.embedding);
+  const reranker = resolveRerankerConfig(options.config?.reranker);
   const timeoutMs = options.timeoutMs ?? settings.startupTimeoutMs;
   const expectedProtocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
   const client = (record: RuntimeRecord, deadline?: number) =>
@@ -307,6 +309,7 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
         ...process,
         settings,
         embedding,
+        reranker,
         instanceId,
         secret: randomBytes(32).toString("hex"),
         buildIdentity: options.buildIdentity,

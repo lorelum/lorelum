@@ -45,6 +45,7 @@ const supervisor = createBackendSupervisor({
   config: {
     runtimeDirectory,
     embedding: { modelPath },
+    reranker: { enabled: false },
     settings,
   },
   command,
@@ -193,6 +194,7 @@ function oldProtocolSupervisor() {
     config: {
       runtimeDirectory,
       embedding: { modelPath },
+      reranker: { enabled: false },
       settings,
     },
     command,

@@ -6,6 +6,7 @@ import { chmod, link, mkdtemp, readFile, realpath, rm, symlink, writeFile } from
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  MAX_RUNTIME_RECORD_BYTES,
   assertPrivateFile,
   checkDirectory,
   readRecord,
@@ -97,16 +98,22 @@ test("cleanup cannot delete a replacement instance record", async () =>
     expect((await readRecord(directory))?.instanceId).toBe(replacement.instanceId);
   }));
 
-test("runtime records carry the optional embedding snapshot", async () =>
+test("runtime records carry the optional embedding and reranker snapshots", async () =>
   fixture(async (directory) => {
-    const value = { ...(await record()), embedding: { modelPath: "/models/granite.gguf" } };
+    const value = {
+      ...(await record()),
+      embedding: { modelPath: "/models/granite.gguf" },
+      reranker: { enabled: true, modelPath: "/models/reranker.gguf" },
+    };
     await writeRecord(directory, value);
-    expect((await readRecord(directory))?.embedding).toMatchObject(value.embedding);
+    const loaded = await readRecord(directory);
+    expect(loaded?.embedding).toMatchObject(value.embedding);
+    expect(loaded?.reranker).toMatchObject(value.reranker);
   }));
 
-test("runtime record writes reject serialized records over 4096 UTF-8 bytes", async () =>
+test(`runtime record writes reject serialized records over ${MAX_RUNTIME_RECORD_BYTES} UTF-8 bytes`, async () =>
   fixture(async (directory) => {
-    const value = { ...(await record()), startedAt: "模型".repeat(1_000) };
+    const value = { ...(await record()), startedAt: "模型".repeat(1_200) };
     await expect(writeRecord(directory, value)).rejects.toMatchObject({
       code: "backend.state-invalid",
     });
@@ -115,7 +122,7 @@ test("runtime record writes reject serialized records over 4096 UTF-8 bytes", as
 test("runtime record schema and writes enforce the exact UTF-8 size boundary", async () =>
   fixture(async (directory) => {
     const value = { ...(await record()), startedAt: "" };
-    const remaining = 4_096 - Buffer.byteLength(JSON.stringify(value), "utf8");
+    const remaining = MAX_RUNTIME_RECORD_BYTES - Buffer.byteLength(JSON.stringify(value), "utf8");
     value.startedAt = `${"模".repeat(Math.floor(remaining / 3))}${"x".repeat(remaining % 3)}`;
     expect(runtimeRecordSchema.safeParse(value).success).toBe(true);
     await writeRecord(directory, value);
@@ -137,7 +144,9 @@ test("runtime updates reject partial embedding defaults that expand beyond the r
     const current = await record();
     await writeRecord(directory, current);
     const value = { ...current, startedAt: "", embedding: { modelPath: "/models/test.gguf" } };
-    value.startedAt = "x".repeat(4_096 - Buffer.byteLength(JSON.stringify(value), "utf8"));
+    value.startedAt = "x".repeat(
+      MAX_RUNTIME_RECORD_BYTES - Buffer.byteLength(JSON.stringify(value), "utf8"),
+    );
     expect(runtimeRecordSchema.safeParse(value).success).toBe(false);
     await expect(writeRecord(directory, value)).rejects.toMatchObject({
       code: "backend.state-invalid",

@@ -9,6 +9,8 @@ import {
   embeddingErrorCodes,
   EmbeddingError,
   modelStatusSchema,
+  rerankerErrorMessage,
+  rerankerStatusSchema,
   type ModelStatus,
 } from "@lorelum/backend/protocol";
 import type { JsonSchema, JsonValue } from "../output/protocol";
@@ -57,6 +59,44 @@ const modelStatusResultSchema: JsonSchema = {
     device: { enum: modelStatusSchema.shape.device.options },
     dimensions: { const: modelStatusSchema.shape.dimensions.value },
     error: { enum: embeddingErrorCodes },
+    reranker: {
+      type: "object",
+      additionalProperties: false,
+      required: ["enabled", "state", "device", "threads"],
+      properties: {
+        enabled: { type: "boolean" },
+        state: { enum: rerankerStatusSchema.shape.state.options },
+        device: { enum: rerankerStatusSchema.shape.device.options },
+        threads: { type: "integer" },
+        progress: {
+          type: "object",
+          additionalProperties: false,
+          required: ["phase"],
+          properties: {
+            phase: { enum: ["resolving", "downloading", "verifying", "starting"] },
+            downloadedBytes: { type: "integer" },
+            totalBytes: { type: "integer" },
+            attempt: { type: "integer" },
+          },
+        },
+        error: { enum: embeddingErrorCodes },
+        message: { type: "string" },
+        resource: {
+          type: "object",
+          additionalProperties: false,
+          required: ["kind", "file", "check"],
+          properties: {
+            kind: { enum: ["model", "native"] },
+            file: { type: "string" },
+            check: {
+              enum: ["missing", "invalid", "size-mismatch", "sha256-mismatch", "manifest-mismatch"],
+            },
+            expected: { type: "string" },
+            actual: { type: "string" },
+          },
+        },
+      },
+    },
   },
 };
 
@@ -65,6 +105,10 @@ function toResult(status: ModelStatus): JsonValue {
     status.error === undefined
       ? undefined
       : new EmbeddingError(status.error, undefined, status.resource).message;
+  const rerankerMessage =
+    status.reranker?.error === undefined
+      ? undefined
+      : rerankerErrorMessage(status.reranker.error, status.reranker.resource);
   return {
     state: status.state,
     encodingId: status.encodingId,
@@ -75,6 +119,22 @@ function toResult(status: ModelStatus): JsonValue {
     ...(status.error === undefined ? {} : { error: status.error }),
     ...(message === undefined ? {} : { message }),
     ...(status.resource === undefined ? {} : { resource: status.resource }),
+    ...(status.reranker === undefined
+      ? {}
+      : {
+          reranker: {
+            enabled: status.reranker.enabled,
+            state: status.reranker.state,
+            device: status.reranker.device,
+            threads: status.reranker.threads,
+            ...(status.reranker.progress ? { progress: status.reranker.progress } : {}),
+            ...(status.reranker.error === undefined ? {} : { error: status.reranker.error }),
+            ...(rerankerMessage === undefined ? {} : { message: rerankerMessage }),
+            ...(status.reranker.resource === undefined
+              ? {}
+              : { resource: status.reranker.resource }),
+          },
+        }),
   };
 }
 

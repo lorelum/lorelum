@@ -14,22 +14,30 @@ interface ModelArtifact {
   readonly bytes: number;
   readonly sha256: string;
 }
+export interface PreparableModelConfig {
+  readonly modelPath?: string | undefined;
+  readonly cacheDirectory: string;
+  readonly download: ResolvedEmbeddingConfig["download"];
+}
+
 /** Owns the fixed model cache; transport does not choose paths, trust or lifecycle state. */
 export async function prepareModel(
-  config: ResolvedEmbeddingConfig,
+  config: PreparableModelConfig,
   signal: AbortSignal,
   progress: (value: ModelProgress) => void,
   dependencies: {
     artifact?: ModelArtifact;
     download?: typeof downloadFile;
     diagnostics?: LogEmitter;
+    modelPathLabel?: "embedding.modelPath" | "reranker.modelPath";
   } = {},
 ): Promise<string> {
   const artifact = dependencies.artifact ?? EMBEDDING_MODEL;
+  const modelPathLabel = dependencies.modelPathLabel ?? "embedding.modelPath";
   const verify = async (path: string) => {
     progress({ phase: "verifying" });
     const file = config.modelPath
-      ? "embedding.modelPath"
+      ? modelPathLabel
       : path.endsWith(".part")
         ? "model.gguf.part"
         : "model.gguf";

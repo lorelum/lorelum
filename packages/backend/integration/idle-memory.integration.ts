@@ -30,6 +30,7 @@ const supervisor = createBackendSupervisor({
   config: {
     runtimeDirectory,
     embedding: { modelPath, cacheDirectory: join(home, "models"), download: { enabled: false } },
+    reranker: { enabled: false },
     settings: DEFAULT_BACKEND_SETTINGS,
   },
   command: [process.execPath, join(import.meta.dir, "daemon.ts")],

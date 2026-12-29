@@ -4,6 +4,7 @@ import {
   ENCODING_ID,
   EmbeddingError,
   PROTOCOL_VERSION,
+  rerankerErrorMessage,
   type ModelStatus,
 } from "@lorelum/backend/protocol";
 import { expect, test } from "bun:test";
@@ -206,4 +207,59 @@ test("model status and load preserve structured resource failures", async () => 
   expect(loadText.stderr).toContain(`message: ${message}`);
   expect(loadText.stderr).toContain("resource:");
   expect(loadText.stderr).toContain("file: native/darwin-arm64/lore-model");
+});
+
+test("model status includes optional reranker status and failure message", async () => {
+  const resource = {
+    kind: "model",
+    file: "reranker.modelPath",
+    check: "sha256-mismatch",
+  } as const;
+  const withReranker: ModelStatus = {
+    ...ready,
+    reranker: {
+      enabled: true,
+      state: "failed",
+      device: "cpu",
+      threads: 4,
+      error: "embedding.resource-invalid",
+      resource,
+    },
+  };
+  const status = await invoke("model.status", {
+    createClient: async () => ({
+      ...fakeClient([]),
+      statusModel: async () => withReranker,
+    }),
+  });
+  expect(status.exitCode).toBe(0);
+  expect(status.response.data.reranker).toMatchObject({
+    enabled: true,
+    state: "failed",
+    device: "cpu",
+    threads: 4,
+    error: "embedding.resource-invalid",
+    message: rerankerErrorMessage("embedding.resource-invalid", resource),
+    resource,
+  });
+
+  // Unconfigured reranker points to reranker.* settings rather than embedding.modelPath.
+  const unconfigured = await invoke("model.status", {
+    createClient: async () => ({
+      ...fakeClient([]),
+      statusModel: async () => ({
+        ...ready,
+        reranker: {
+          enabled: true,
+          state: "failed",
+          device: "cpu",
+          threads: 4,
+          error: "embedding.not-configured",
+        },
+      }),
+    }),
+  });
+  expect(unconfigured.exitCode).toBe(0);
+  expect(unconfigured.response.data.reranker.message).toContain("reranker.modelPath");
+  expect(unconfigured.response.data.reranker.message).not.toContain("embedding.modelPath");
 });

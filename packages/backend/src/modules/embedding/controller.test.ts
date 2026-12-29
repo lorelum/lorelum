@@ -13,6 +13,7 @@ import { DEFAULT_BACKEND_SETTINGS } from "../../config/model";
 import { DIAGNOSTIC_LEVEL_HEADER, TRACE_ID_HEADER } from "../../protocol/constants";
 import { createBackendService } from "../backend/service";
 import { createEmbeddingService } from "./service";
+import { createRerankerService, type RerankerService } from "../reranker/service";
 import { EmbeddingError } from "./errors";
 import { EMBEDDING_MODEL } from "./model";
 import { embeddingController } from "./controller";
@@ -21,6 +22,7 @@ import { createContentAddressedSemanticRuntimeStub } from "../query/content-addr
 function fixture(
   overrides: Partial<Parameters<typeof createEmbeddingService>[0]> = {},
   diagnostics: LogEmitter = noopEmitter,
+  reranker?: RerankerService,
 ) {
   const embedding = createEmbeddingService({
     settings: DEFAULT_BACKEND_SETTINGS,
@@ -51,6 +53,7 @@ function fixture(
   const app = createBackendApp({
     backend,
     embedding,
+    ...(reranker === undefined ? {} : { reranker }),
     keywordQueryService,
     semanticRuntime: createContentAddressedSemanticRuntimeStub(),
     diagnostics,
@@ -420,4 +423,80 @@ test("concurrent /embeddings HTTP requests queue cleanly and client abort evicts
   expect(res2.status).toBe(200);
   expect(dispatched).toEqual(["first", "second"]);
   await f.embedding.unload();
+});
+
+test("/model/status, /model/load, and /model/unload coordinate reranker lifecycle", async () => {
+  let rerankerStopped = false;
+  let releaseRerankerPrep!: () => void;
+  const rerankerPrepGate = new Promise<void>((resolve) => {
+    releaseRerankerPrep = resolve;
+  });
+  const reranker = createRerankerService({
+    settings: DEFAULT_BACKEND_SETTINGS,
+    prepareModel: async () => {
+      await rerankerPrepGate;
+      return {
+        modelPath: "/models/reranker.gguf",
+        executable: "/native/lore-model",
+        buildIdentity: "test-build",
+      };
+    },
+    createRuntime: () => ({
+      start: async () => "cpu",
+      stop: async () => {
+        rerankerStopped = true;
+      },
+      exited: new Promise(() => {}),
+      scoreBatch: async (_query, documents) => documents.map(() => 0),
+    }),
+  });
+  const f = fixture(
+    {
+      createRuntime: () => ({
+        start: async () => "cpu",
+        stop: async () => {},
+        exited: new Promise(() => {}),
+        encodeBatch: async (inputs) => inputs.map(() => [1, ...Array<number>(383).fill(0)]),
+      }),
+    },
+    noopEmitter,
+    reranker,
+  );
+
+  // Before load: status reports both unloaded without triggering preparation.
+  const initial = await (await f.request("/model/status")).json();
+  expect(initial).toMatchObject({
+    state: "unloaded",
+    reranker: { enabled: true, state: "unloaded" },
+  });
+
+  // Load triggers both; while reranker is still preparing, /model/load returns 202.
+  const loadAccepted = await f.request("/model/load", "POST", {});
+  expect(loadAccepted.status).toBe(202);
+  await f.embedding.load();
+  const stillLoading = await f.request("/model/load", "POST", {});
+  expect(stillLoading.status).toBe(202);
+  expect(await stillLoading.json()).toMatchObject({
+    state: "ready",
+    reranker: { enabled: true, state: "loading" },
+  });
+
+  // Once reranker finishes, /model/load returns 200 and /model/status reports both ready.
+  releaseRerankerPrep();
+  await reranker.load();
+  const readyLoad = await f.request("/model/load", "POST", {});
+  expect(readyLoad.status).toBe(200);
+  expect(await readyLoad.json()).toMatchObject({
+    state: "ready",
+    reranker: { enabled: true, state: "ready" },
+  });
+
+  // Explicit unload stops both embedding and reranker runtimes.
+  const unloadRes = await f.request("/model/unload", "POST", {});
+  expect(unloadRes.status).toBe(200);
+  expect(await unloadRes.json()).toMatchObject({
+    state: "unloaded",
+    reranker: { enabled: true, state: "unloaded" },
+  });
+  expect(rerankerStopped).toBe(true);
 });

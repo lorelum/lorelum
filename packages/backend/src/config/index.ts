@@ -25,4 +25,15 @@ export {
   type EmbeddingConfig,
   type ResolvedEmbeddingConfig,
 } from "./embedding";
+export {
+  DEFAULT_RERANKER_CONFIG,
+  DEFAULT_RERANKER_DOWNLOAD_URL,
+  DEFAULT_RERANKER_SETTINGS,
+  MAX_SERIALIZED_RERANKER_BYTES,
+  RERANKER_LIMITS,
+  rerankerConfigSchema,
+  resolveRerankerConfig,
+  type RerankerConfig,
+  type ResolvedRerankerConfig,
+} from "./reranker";
 export { defaultBackendConfigSections } from "./defaults";

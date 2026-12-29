@@ -1,5 +1,6 @@
 import { embeddingController } from "./modules/embedding/controller";
 import type { EmbeddingService } from "./modules/embedding/service";
+import type { RerankerService } from "./modules/reranker/service";
 import type { QueryService } from "@lorelum/engine";
 import { Elysia } from "elysia";
 import { backendController } from "./modules/backend/controller";
@@ -16,6 +17,7 @@ import { noopEmitter, type LogEmitter } from "@lorelum/log";
 export interface CreateBackendAppOptions {
   readonly backend: BackendService;
   readonly embedding?: EmbeddingService;
+  readonly reranker?: RerankerService;
   readonly keywordQueryService: QueryService;
   readonly semanticRuntime: ContentAddressedSemanticRuntimePort;
   readonly practiceHints?: PracticeHintService;
@@ -80,7 +82,9 @@ export function createBackendApp(options: CreateBackendAppOptions) {
     })
     .use(backendController(backend))
     .use(
-      options.embedding ? embeddingController(options.embedding, backend.available) : new Elysia(),
+      options.embedding
+        ? embeddingController(options.embedding, backend.available, options.reranker)
+        : new Elysia(),
     )
     .use(indexController(options.semanticRuntime, backend.available, diagnostics))
     .use(

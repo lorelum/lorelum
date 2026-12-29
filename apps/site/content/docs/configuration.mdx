@@ -17,7 +17,8 @@ Lorelum works out of the box with no config file. User-level settings live in `~
 | Switch default vector method | `query.retrievalMethod` | `multi-view-vector` | Next query/index |
 | Control `lore query` text view | `query.textView` | `summary` | Next query |
 | Bound query wait / allow partial results | `query.maxWaitMs`, `query.minCoveragePercent` | `3000`, `0` | Next query |
-| Use a local model file or HTTPS mirror | `embedding.*` | Auto-download | Restart Backend |
+| Use a local embedding model file or HTTPS mirror | `embedding.*` | Auto-download | Restart Backend |
+| Disable or configure the local cross-encoder reranker | `reranker.*` | Enabled (auto-download) | Restart Backend |
 | Adjust Backend timeouts | `backend.*` or `LORELUM_BACKEND_*_MS` | `10000` / `5000` / `5000` | Restart Backend |
 | Set persistent log level | `logging.level` | `info` (effective) | Next call / restart Backend |
 | Silence broad trigger-path validation warnings | `validate.warnBroadTriggerPaths` | `true` | Next `lore validate` |
@@ -113,8 +114,8 @@ Derived query caches live under `~/.lorelum/cache` (override per command with `-
 
 ```yaml
 query:
-  maxWaitMs: 3000          # 0–120000 ms
-  minCoveragePercent: 0    # 0–100 %
+  maxWaitMs: 3000 # 0–120000 ms
+  minCoveragePercent: 0 # 0–100 %
 ```
 
 If indexing exceeds `maxWaitMs`, background indexing continues; when indexed progress meets `minCoveragePercent`, `query` may return a `partial` result (pass `--require-complete` to reject partial results within the wait budget—if still incomplete, `query` returns `preparing` or `indexing`).
@@ -144,15 +145,44 @@ embedding:
 | `embedding.download.stallTimeoutSeconds` | `60` | Stall timeout with zero bytes received. |
 | `embedding.download.maxAttempts` | `3` | Retries for transient network errors. |
 
-Restart the Backend (`lore backend stop && lore backend start`) after changing `embedding.*` or `backend.*`.
+Restart the Backend (`lore backend stop && lore backend start`) after changing `embedding.*`, `reranker.*`, or `backend.*`.
+
+## Reranker settings
+
+Complete default semantic queries (`rrf60`) refine Stage-1 top candidates with a pinned local multilingual cross-encoder reranker (`bge-reranker-v2-m3` Q4_0, cached in `~/.lorelum/models/`, 422,156,704 bytes, SHA-256 `6d9e23b0765d4e250b697657ddaef1ca0b1fd7d150d910940eb35f673590e267`). The reranker runs in an independent managed native process with its own 60-second idle memory reclamation. When the reranker is disabled, still downloading, timed out, or unavailable, `lore query` immediately returns Stage-1 results without blocking or disrupting embedding/indexing.
+
+```yaml
+reranker:
+  enabled: true
+  threads: 4
+  timeoutMs: 8000
+  download:
+    enabled: true
+    connectTimeoutSeconds: 30
+    stallTimeoutSeconds: 60
+    maxAttempts: 3
+```
+
+| Key | Default | Purpose |
+| --- | --- | --- |
+| `reranker.enabled` | `true` | Enable Stage-2 local cross-encoder reranking. Set `false` to skip downloading and stay on Stage-1 only. |
+| `reranker.modelPath` | Unset | Absolute path to a pre-placed copy of the pinned reranker GGUF file (validated, never overwritten). |
+| `reranker.cacheDirectory` | `~/.lorelum/models` | Cache directory when `modelPath` is unset. |
+| `reranker.threads` | `4` | CPU thread count (`1–64`). |
+| `reranker.timeoutMs` | `8000` | Per-query reranking timeout (`500–60000` ms); exceeding it falls back to Stage-1 results. |
+| `reranker.download.enabled` | `true` | Allow automatic download when the reranker model is missing. |
+| `reranker.download.url` | Built-in source | HTTPS mirror serving the exact same pinned reranker GGUF (must support range resume). |
+| `reranker.download.connectTimeoutSeconds` | `30` | Connection timeout per attempt. |
+| `reranker.download.stallTimeoutSeconds` | `60` | Stall timeout with zero bytes received. |
+| `reranker.download.maxAttempts` | `3` | Retries for transient network errors. |
 
 ## Backend timeouts
 
 ```yaml
 backend:
-  startupTimeoutMs: 10000   # 1–120000 ms
-  requestTimeoutMs: 5000    # 1–120000 ms
-  shutdownTimeoutMs: 5000   # 1–120000 ms
+  startupTimeoutMs: 10000 # 1–120000 ms
+  requestTimeoutMs: 5000 # 1–120000 ms
+  shutdownTimeoutMs: 5000 # 1–120000 ms
 ```
 
 Equivalent environment variables override YAML values: `LORELUM_BACKEND_STARTUP_TIMEOUT_MS`, `LORELUM_BACKEND_REQUEST_TIMEOUT_MS`, and `LORELUM_BACKEND_SHUTDOWN_TIMEOUT_MS`. Read once at Backend startup.
@@ -185,14 +215,14 @@ Automatic deterministic triggers are configured exclusively in user-level `~/.lo
 
 ```yaml
 triggers:
-  mode: off                # off (default) | hint | inject | auto
+  mode: off # off (default) | hint | inject | auto
   events:
-    before_commit: auto    # off | hint | inject | gate | auto
+    before_commit: auto # off | hint | inject | gate | auto
     before_push: gate
     before_delivery:
-      scope: read-only     # read-only (default) | all
-      mode: hint           # hint (default) | gate
-  paths: off               # off | hint | inject | auto
+      scope: read-only # read-only (default) | all
+      mode: hint # hint (default) | gate
+  paths: off # off | hint | inject | auto
   packs:
     some-noisy-pack: off
   practices:

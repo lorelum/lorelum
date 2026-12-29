@@ -4,6 +4,7 @@ import { isTraceId, type TraceId } from "@lorelum/log";
 import { randomBytes } from "node:crypto";
 
 import { DEFAULT_BACKEND_SETTINGS } from "../config/model";
+import { DEFAULT_RERANKER_SETTINGS } from "../config/reranker";
 import { readBoundedJson } from "../http/read-json";
 import { createTimeoutSignal } from "../lifecycle/timeout";
 import {
@@ -14,6 +15,7 @@ import {
 } from "../modules/backend/model";
 import type { ModelPreparation, ModelStatus } from "../modules/embedding/dto";
 import {
+  createRerankerError,
   EmbeddingError,
   embeddingErrorCodes,
   embeddingInputTooLongError,
@@ -78,6 +80,8 @@ export interface CreateBackendClientOptions {
   readonly baseUrl?: string;
   /** Timeout for ordinary control and embedding requests. */
   readonly timeoutMs?: number;
+  /** Additional timeout headroom for Stage-2 local reranking on semantic queries (0 when disabled). */
+  readonly rerankerTimeoutMs?: number;
   /** Timeout budget for unloading the embedding model. */
   readonly shutdownTimeoutMs?: number;
   /** Internal compatibility-test override; released clients always use PROTOCOL_VERSION. */
@@ -207,12 +211,15 @@ function protocolMismatchMessage(
 export function createBackendClient(options: CreateBackendClientOptions): BackendClient {
   if (options.secret.length === 0) throw new TypeError("Backend secret must not be empty");
   const timeoutMs = options.timeoutMs ?? DEFAULT_BACKEND_SETTINGS.requestTimeoutMs;
+  const rerankerTimeoutMs = options.rerankerTimeoutMs ?? DEFAULT_RERANKER_SETTINGS.timeoutMs;
   const shutdownTimeoutMs = options.shutdownTimeoutMs ?? DEFAULT_BACKEND_SETTINGS.shutdownTimeoutMs;
   const protocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
   for (const timeout of [timeoutMs, shutdownTimeoutMs]) {
     if (!Number.isInteger(timeout) || timeout < 1)
       throw new TypeError("Timeout must be a positive integer");
   }
+  if (!Number.isInteger(rerankerTimeoutMs) || rerankerTimeoutMs < 0)
+    throw new TypeError("Reranker timeout must be a non-negative integer");
   if (!Number.isSafeInteger(protocolVersion) || protocolVersion < 1)
     throw new TypeError("Protocol version must be a positive integer");
   if (options.traceId !== undefined && !isTraceId(options.traceId)) {
@@ -441,6 +448,33 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
       if (result.state === "failed")
         throw new EmbeddingError(result.error ?? "embedding.failed", undefined, result.resource);
       if (result.state !== "ready") throw new EmbeddingError("embedding.not-loaded");
+      // `/model/preparation/:id` returns embedding-only status; refresh combined status so
+      // an enabled reranker triggered by `/model/load` is observed to completion.
+      if (preparation !== undefined && result.reranker === undefined) {
+        result = await modelRequest(BACKEND_ROUTES.modelStatus);
+        if (result.state === "failed")
+          throw new EmbeddingError(result.error ?? "embedding.failed", undefined, result.resource);
+        if (result.state !== "ready") throw new EmbeddingError("embedding.not-loaded");
+      }
+      while (result.reranker?.enabled && result.reranker.state === "loading") {
+        onProgress?.(result);
+        await Bun.sleep(250);
+        result = await modelRequest(BACKEND_ROUTES.modelStatus);
+        if (result.state === "failed")
+          throw new EmbeddingError(result.error ?? "embedding.failed", undefined, result.resource);
+        if (result.state !== "ready") throw new EmbeddingError("embedding.not-loaded");
+      }
+      if (result.reranker?.enabled) {
+        if (result.reranker.state === "failed") {
+          throw createRerankerError(
+            result.reranker.error ?? "embedding.failed",
+            result.reranker.resource,
+          );
+        }
+        if (result.reranker.state !== "ready") {
+          throw createRerankerError("embedding.not-loaded");
+        }
+      }
       return result;
     },
     statusModel: () => modelRequest(BACKEND_ROUTES.modelStatus),
@@ -483,11 +517,19 @@ export function createBackendClient(options: CreateBackendClientOptions): Backen
         });
       return result;
     },
-    query: (root, query, requestOptions) =>
-      request<BackendQueryResult>(BACKEND_ROUTES.query, {
+    query: (root, query, requestOptions) => {
+      const semanticBudgetMs =
+        query.mode === "keyword" || requestOptions?.deadline !== undefined
+          ? undefined
+          : timeoutMs +
+            Math.max(0, query.maxWaitMs ?? 0) +
+            (query.ranking === "vector" ? 0 : rerankerTimeoutMs);
+      return request<BackendQueryResult>(BACKEND_ROUTES.query, {
         payload: { storageRoot: root.rootPath, query },
+        ...(semanticBudgetMs === undefined ? {} : { timeout: semanticBudgetMs }),
         ...requestOptions,
-      }),
+      });
+    },
     indexStatus(root, requestOptions) {
       const search = new URLSearchParams({ storageRoot: root.rootPath });
       if (requestOptions?.retrievalMethod !== undefined) {

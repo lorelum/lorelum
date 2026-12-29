@@ -1242,3 +1242,117 @@ test("round-trips per-request retrieval methods for queries and every index targ
     }),
   ).rejects.toMatchObject({ code: "usage.invalid" });
 });
+
+test("cold loadModel polls reranker after embedding preparation and surfaces reranker failures", async () => {
+  const prepId = crypto.randomUUID();
+  let statusPolls = 0;
+  let rerankerOutcome: "ready" | "failed" = "ready";
+  const baseModel = {
+    encodingId: ENCODING_ID,
+    device: "cpu",
+    dimensions: EMBEDDING_MODEL.dimensions,
+    threads: 4,
+  };
+  await withLoopbackServer(
+    (request) => {
+      const url = new URL(request.url);
+      if (url.pathname === BACKEND_ROUTES.identity) return identityResponse(request);
+      if (url.pathname === BACKEND_ROUTES.modelLoad) {
+        return Response.json(
+          {
+            ...baseModel,
+            state: "loading",
+            reranker: { enabled: true, state: "loading", device: "cpu", threads: 4 },
+          },
+          { status: 202 },
+        );
+      }
+      if (url.pathname === BACKEND_ROUTES.modelPrepare) {
+        // Preparation endpoints return embedding-only status without `reranker`.
+        return Response.json({
+          preparationId: prepId,
+          status: { ...baseModel, state: "ready" },
+        });
+      }
+      if (url.pathname === BACKEND_ROUTES.modelStatus) {
+        statusPolls += 1;
+        if (statusPolls === 1) {
+          return Response.json({
+            ...baseModel,
+            state: "ready",
+            reranker: {
+              enabled: true,
+              state: "loading",
+              device: "cpu",
+              threads: 4,
+              progress: { phase: "downloading", downloadedBytes: 100, totalBytes: 200 },
+            },
+          });
+        }
+        return Response.json({
+          ...baseModel,
+          state: "ready",
+          reranker:
+            rerankerOutcome === "ready"
+              ? { enabled: true, state: "ready", device: "cpu", threads: 4 }
+              : {
+                  enabled: true,
+                  state: "failed",
+                  device: "cpu",
+                  threads: 4,
+                  error: "embedding.not-configured",
+                },
+        });
+      }
+      return new Response(null, { status: 404 });
+    },
+    async (url) => {
+      const client = createBackendClient({ identity, secret, baseUrl: url });
+      const loaded = await client.loadModel();
+      expect(statusPolls).toBe(2);
+      expect(loaded.reranker).toMatchObject({ enabled: true, state: "ready" });
+
+      statusPolls = 0;
+      rerankerOutcome = "failed";
+      await expect(client.loadModel()).rejects.toMatchObject({
+        code: "embedding.not-configured",
+        message: expect.stringContaining("reranker.modelPath"),
+      });
+    },
+  );
+});
+
+test("semantic rrf60 query extends HTTP deadline by rerankerTimeoutMs headroom", async () => {
+  await withLoopbackServer(
+    async (request) => {
+      const url = new URL(request.url);
+      if (url.pathname === BACKEND_ROUTES.identity) return identityResponse(request);
+      if (url.pathname === BACKEND_ROUTES.query) {
+        await Bun.sleep(150);
+        return Response.json({
+          mode: "semantic",
+          profileId: "a".repeat(64),
+          coverage: "complete",
+          ranking: "rrf60",
+          results: [],
+        });
+      }
+      return new Response(null, { status: 404 });
+    },
+    async (url) => {
+      const client = createBackendClient({
+        identity,
+        secret,
+        baseUrl: url,
+        timeoutMs: 80,
+        rerankerTimeoutMs: 400,
+      });
+      await expect(
+        client.query(
+          { rootPath: "/tmp/reranker-timeout-headroom" },
+          { text: "backend deadlock", mode: "semantic", ranking: "rrf60", maxWaitMs: 0 },
+        ),
+      ).resolves.toMatchObject({ coverage: "complete", ranking: "rrf60" });
+    },
+  );
+});

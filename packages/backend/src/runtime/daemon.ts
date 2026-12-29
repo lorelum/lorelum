@@ -1,7 +1,14 @@
-import { prepareEmbeddingResources } from "./embedding-resources";
+import { prepareEmbeddingResources, prepareRerankerResources } from "./embedding-resources";
 import { createEmbeddingService } from "../modules/embedding/service";
+import { createRerankerService } from "../modules/reranker/service";
 import { createEmbeddingProcess } from "./embedding-process";
-import { consumeDaemonLaunch, resolveBackendSettings, resolveEmbeddingConfig } from "../config";
+import { createRerankerProcess } from "./reranker-process";
+import {
+  consumeDaemonLaunch,
+  resolveBackendSettings,
+  resolveEmbeddingConfig,
+  resolveRerankerConfig,
+} from "../config";
 import { createLocalStore, createQueryService } from "@lorelum/engine";
 import { defaultLogDirectory, resolveLoggingSettings } from "@lorelum/config";
 import { SinkLogEmitter, TraceDetailLogEmitter } from "@lorelum/log";
@@ -82,10 +89,27 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
     );
   };
   const embeddingConfig = resolveEmbeddingConfig(record.embedding);
+  const rerankerConfig = resolveRerankerConfig(record.reranker);
+  let embeddingPreparing = false;
+  let rerankerPreparing = false;
+  let preparationActivityQueue: Promise<void> = Promise.resolve();
+  const updateModelPreparationActivity = (
+    source: "embedding" | "reranker",
+    active: boolean,
+  ): Promise<void> => {
+    if (source === "embedding") embeddingPreparing = active;
+    else rerankerPreparing = active;
+    const combined = embeddingPreparing || rerankerPreparing;
+    const next = preparationActivityQueue
+      .catch(() => undefined)
+      .then(() => updateActivity("model-preparation", combined));
+    preparationActivityQueue = next;
+    return next;
+  };
   const embedding = createEmbeddingService({
     settings,
     diagnostics,
-    onPreparationActivityChange: (active) => updateActivity("model-preparation", active),
+    onPreparationActivityChange: (active) => updateModelPreparationActivity("embedding", active),
     threads: embeddingConfig.threads,
     prepareModel: (signal, progress, preparationDiagnostics) =>
       prepareEmbeddingResources(embeddingConfig, signal, progress, {
@@ -94,6 +118,23 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
     createRuntime: (prepared, preparationId) =>
       createEmbeddingProcess(
         { ...prepared!, threads: embeddingConfig.threads },
+        { diagnostics, ...(preparationId === undefined ? {} : { preparationId }) },
+      ),
+  });
+  const reranker = createRerankerService({
+    enabled: rerankerConfig.enabled,
+    threads: rerankerConfig.threads,
+    timeoutMs: rerankerConfig.timeoutMs,
+    settings,
+    diagnostics,
+    onPreparationActivityChange: (active) => updateModelPreparationActivity("reranker", active),
+    prepareModel: (signal, progress, preparationDiagnostics) =>
+      prepareRerankerResources(rerankerConfig, signal, progress, {
+        diagnostics: preparationDiagnostics,
+      }),
+    createRuntime: (prepared, preparationId) =>
+      createRerankerProcess(
+        { ...prepared!, threads: rerankerConfig.threads },
         { diagnostics, ...(preparationId === undefined ? {} : { preparationId }) },
       ),
   });
@@ -139,11 +180,13 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
     embedding,
     (active) => updateActivity("index-operation", active),
     diagnostics,
+    reranker,
   );
   const sessions = createSessionService();
   const app = createBackendApp({
     backend,
     embedding,
+    reranker,
     port,
     keywordQueryService: createQueryService({ store }),
     semanticRuntime,
@@ -162,12 +205,23 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
       try {
         await semanticRuntime.waitForIdle(deadline);
       } catch (error) {
-        // Stop the native runtime, then wait for Engine to clean staging and release its writer lock.
-        await embedding.unload(Date.now() + settings.shutdownTimeoutMs).catch(() => {});
+        // Stop managed native runtimes, then wait for Engine to clean staging and release its writer lock.
+        const cleanupDeadline = Date.now() + settings.shutdownTimeoutMs;
+        await Promise.all([
+          embedding.unload(cleanupDeadline).catch(() => {}),
+          reranker.unload(cleanupDeadline).catch(() => {}),
+        ]);
         await semanticRuntime.waitForIdle();
         throw error;
       }
-      await embedding.unload(deadline);
+      const unloadResults = await Promise.allSettled([
+        embedding.unload(deadline),
+        reranker.unload(deadline),
+      ]);
+      const unloadFailure = unloadResults.find(
+        (entry): entry is PromiseRejectedResult => entry.status === "rejected",
+      );
+      if (unloadFailure !== undefined) throw unloadFailure.reason;
       await app.stop(false);
       await removeRecord(directory, instanceId);
       await withActivityLock(directory, settings.requestTimeoutMs, () =>
@@ -205,7 +259,7 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
       event: "backend.daemon.ready",
     });
   } catch (error) {
-    await embedding.unload().catch(() => {});
+    await Promise.all([embedding.unload().catch(() => {}), reranker.unload().catch(() => {})]);
     if (app.server) await app.stop(true);
     await withActivityLock(directory, settings.requestTimeoutMs, () =>
       removeActivityRecord(directory, instanceId),

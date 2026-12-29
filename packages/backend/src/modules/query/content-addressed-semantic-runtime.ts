@@ -19,6 +19,8 @@ import {
   type ContentAddressedCorpus,
   type EmbeddingPort,
   type EncodingContract,
+  type QueryRerankerPort,
+  type RerankOptions,
   type VectorExecution,
   type VectorRetrievalMethodId,
   type LocalStore,
@@ -201,6 +203,11 @@ interface CachedStoreSnapshot {
   readonly corpus: ContentAddressedCorpus;
 }
 
+export interface ContentAddressedSemanticReranker {
+  readonly candidateWidth: number;
+  createQueryRerankerPort(signal?: AbortSignal): QueryRerankerPort;
+}
+
 /** Shared daemon-owned target queue for Store-only and ProjectContext corpora. */
 export class ContentAddressedSemanticRuntime implements ContentAddressedSemanticRuntimePort {
   private readonly operations = new Map<string, SemanticOperation>();
@@ -222,6 +229,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     private readonly modelPreparation: ContentAddressedSemanticModelPreparation,
     private readonly onIndexActivityChange?: (active: boolean) => Promise<void>,
     private readonly diagnostics: LogEmitter = noopEmitter,
+    private readonly reranker?: ContentAddressedSemanticReranker,
   ) {}
 
   private static hash(parts: readonly string[]): string {
@@ -675,6 +683,13 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     const queryEmbedding = this.queryEmbeddingFor(policy.signal);
     const progress = this.progress(target, queryEmbedding);
     const complete = async () => {
+      const rerankOptions: RerankOptions | undefined =
+        policy.ranking === "rrf60" && this.reranker !== undefined
+          ? {
+              reranker: this.reranker.createQueryRerankerPort(policy.signal),
+              candidateWidth: this.reranker.candidateWidth,
+            }
+          : undefined;
       const services = createContentAddressedSemanticServices(
         target.corpus,
         target.cacheRoot,
@@ -682,6 +697,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
         queryEmbedding,
         policy.ranking,
         target.targetSlotId,
+        rerankOptions,
       );
       const result = await services.query.query(services.root, query);
       return {

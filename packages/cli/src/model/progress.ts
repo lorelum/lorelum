@@ -25,13 +25,19 @@ export function createModelProgressReporter(writer: OutputWriter) {
   guardClosedPipe(writer);
   let previous = "";
   return (status: ModelStatus) => {
-    const progress = status.progress;
-    if (!progress) return;
+    const active =
+      status.progress !== undefined
+        ? { label: "model", progress: status.progress }
+        : status.reranker?.progress !== undefined
+          ? { label: "reranker", progress: status.reranker.progress }
+          : undefined;
+    if (!active) return;
+    const { label, progress } = active;
     const percent =
       progress.totalBytes && progress.downloadedBytes !== undefined
         ? Math.floor((progress.downloadedBytes * 100) / progress.totalBytes)
         : undefined;
-    const message = `model: ${progress.phase}${percent === undefined ? "" : ` ${percent}%`}${progress.attempt ? ` (attempt ${progress.attempt})` : ""}`;
+    const message = `${label}: ${progress.phase}${percent === undefined ? "" : ` ${percent}%`}${progress.attempt ? ` (attempt ${progress.attempt})` : ""}`;
     if (message !== previous) {
       try {
         writer.write(`${message}\n`);
