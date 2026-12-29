@@ -32,6 +32,12 @@ lore model status
 
 The result reports `state`: `unloaded`, `loading`, `ready`, `unloading`, or `failed`, plus `encodingId`, `device`, `dimensions`, and `threads`. Loading results include `progress`; failed results include an embedding error code, a recovery message, and a safe `resource` object when a model or native file failed verification. The object names the logical file and check, with expected/actual size or digest when available; it does not reveal absolute paths.
 
+Windows x64 builds that include Intel NPU support prepare it automatically after the first CPU index build that encodes documents. Preparation may take about a minute and use about 170 MiB of disk cache. No extra model download or configuration is needed. When `acceleration: intel-npu` appears, new indexes can split document encoding between CPU and NPU. Queries still use CPU. Switching encoders can make the next Pack update slower because it uses a separate vector cache.
+
+After a Backend restart or idle model release, you can still query a complete mixed index. `lore index build` can resume an interrupted mixed build. If acceleration isn't ready, `lore index rebuild` can rebuild on CPU.
+
+If acceleration fails during a build, the installed Pack is retained. Retry on CPU with `lore index build`. Restart the Backend to try acceleration again. To force CPU, set `LORE_EMBED_DEVICE=cpu` before restarting the Backend.
+
 `ready` means the runtime can accept encoding requests, not that the model remains resident in memory. Status does not wake an idle model, start the Backend, or download the model. If the Backend is stopped, it returns `backend.unavailable`.
 
 ## unload

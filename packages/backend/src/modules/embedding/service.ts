@@ -14,6 +14,7 @@ import {
 } from "./errors";
 import {
   ENCODING_ID,
+  HYBRID_ENCODING_ID,
   EMBEDDING_MODEL,
   type EmbeddingRuntime,
   type EmbeddingResult,
@@ -32,7 +33,7 @@ export interface EmbedRequestOptions {
 }
 
 interface QueuedEmbed {
-  readonly kind: "query" | "document";
+  readonly kind: "query" | "document" | "hybrid";
   readonly inputs: readonly string[];
   readonly deadline: number;
   readonly signal?: AbortSignal | undefined;
@@ -50,6 +51,7 @@ export interface PreparationDiagnosticContext {
 }
 
 export interface EmbeddingServiceOptions {
+  readonly intelNpuInstalled?: boolean;
   readonly createRuntime: (
     prepared?: PreparedEmbeddingResources,
     preparationId?: string,
@@ -72,6 +74,8 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
   const threads = options.threads ?? DEFAULT_EMBEDDING_SETTINGS.threads;
   const maxQueuedRequests = Math.max(0, options.maxQueuedRequests ?? DEFAULT_MAX_QUEUED_EMBEDDINGS);
   const encodingId = ENCODING_ID;
+  let hybridFailed = false;
+  let hybridOwner: EmbeddingRuntime | undefined;
   let progress: ModelProgress | undefined;
   let state: ModelState = "unloaded";
   let device: ModelDevice = "cpu";
@@ -117,6 +121,9 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     threads,
     ...(progress ? { progress } : {}),
     device: state === "ready" ? device : "cpu",
+    ...(state === "ready" && !hybridFailed && runtime?.npuReady
+      ? { acceleration: "intel-npu" as const }
+      : {}),
     dimensions: EMBEDDING_MODEL.dimensions,
     ...(failure ? { error: failure } : {}),
     ...(resourceFailure === undefined ? {} : { resource: resourceFailure }),
@@ -136,6 +143,10 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     if (handle) {
       try {
         await recycle(handle, unloadDeadline ?? Date.now() + options.settings.shutdownTimeoutMs);
+        if (error.code === "embedding.npu-failed" && state === "failed") {
+          state = "unloaded";
+          failure = undefined;
+        }
       } catch (cleanupError) {
         // Keep the public operation error stable and retain ownership for a later cleanup retry.
         throw new EmbeddingError(
@@ -220,9 +231,12 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
         const active = handle;
         void handle.exited.then(() => {
           if (runtime === active && state === "ready") {
-            state = "failed";
+            // A failed accelerator can take its host down before or after the pipe rejects.
+            const retryOnCpu = hybridOwner === active;
+            if (retryOnCpu) hybridFailed = true;
+            state = retryOnCpu ? "unloaded" : "failed";
             device = "cpu";
-            failure = "embedding.failed";
+            failure = retryOnCpu ? undefined : "embedding.failed";
             resourceFailure = undefined;
             runtime = undefined;
             drainWaiters(() => new EmbeddingError("embedding.not-loaded"));
@@ -316,7 +330,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     return unloading;
   }
   function launchEncode(
-    kind: "query" | "document",
+    kind: QueuedEmbed["kind"],
     inputs: readonly string[],
     budgetMs: number,
     resolve: (value: EmbeddingResult) => void,
@@ -327,6 +341,11 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
       reject(new EmbeddingError(state === "unloading" ? "embedding.busy" : "embedding.not-loaded"));
       return;
     }
+    if (kind === "hybrid" && (hybridFailed || !handle.npuReady)) {
+      reject(new EmbeddingError("embedding.npu-failed"));
+      return;
+    }
+    hybridOwner = kind === "hybrid" ? handle : undefined;
     const timeout = createTimeoutSignal(budgetMs);
     const signal = timeout.signal;
     const work = async (): Promise<EmbeddingResult> => {
@@ -334,13 +353,15 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
         const vectors = await handle.encodeBatch(inputs, signal, kind);
         signal.throwIfAborted();
         if (runtime !== handle) throw new EmbeddingError("embedding.not-loaded");
-        return { encodingId, vectors };
+        hybridOwner = undefined;
+        return { encodingId: kind === "hybrid" ? HYBRID_ENCODING_ID : encodingId, vectors };
       } catch (error) {
         if (
           !signal.aborted &&
           error instanceof EmbeddingError &&
           isEmbeddingInputError(error.code)
         ) {
+          hybridOwner = undefined;
           throw error;
         }
         const visible = signal.aborted
@@ -356,7 +377,14 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
           code: visible.code,
           error,
         });
-        return recover(visible, handle);
+        if (kind !== "hybrid" || state === "unloading") return recover(visible, handle);
+        hybridFailed = true;
+        hybridOwner = undefined;
+        // Only a correlated device error leaves a usable CPU pipe.
+        if (visible.code === "embedding.npu-failed") throw visible;
+        const failed = new EmbeddingError("embedding.npu-failed", { cause: visible });
+        if (runtime !== handle) throw failed;
+        return recover(failed, handle);
       } finally {
         timeout.dispose();
       }
@@ -404,7 +432,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
     }
   }
   function embed(
-    kind: "query" | "document",
+    kind: QueuedEmbed["kind"],
     inputs: readonly string[],
     requestOptions?: EmbedRequestOptions,
   ): Promise<EmbeddingResult> {
@@ -421,7 +449,7 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
       );
     }
     const budgetMs =
-      kind === "document" && inputs.length > 1
+      kind !== "query" && inputs.length > 1
         ? Math.max(
             options.settings.requestTimeoutMs,
             Math.min(MAX_BATCH_TIMEOUT_MS, inputs.length * PER_DOCUMENT_TIMEOUT_MS),
@@ -514,10 +542,23 @@ export function createEmbeddingService(options: EmbeddingServiceOptions) {
   }
   return {
     status,
+    ...(options.intelNpuInstalled
+      ? {
+          npu: {
+            available: () => state === "ready" && !hybridFailed && runtime?.npuReady === true,
+            prepare: async () => !hybridFailed && (await runtime?.prepareNpu?.()) === true,
+            embed: (inputs: readonly string[]) => embed("hybrid", inputs),
+          },
+        }
+      : {}),
     beginLoad,
     load,
     unload,
-    embed,
+    embed: (
+      kind: "document" | "query",
+      inputs: readonly string[],
+      requestOptions?: EmbedRequestOptions,
+    ) => embed(kind, inputs, requestOptions),
     embedQuery,
     beginModelPreparation,
     modelPreparation,

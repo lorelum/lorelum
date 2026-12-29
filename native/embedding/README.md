@@ -18,6 +18,14 @@ bun scripts/native/test-parent-liveness.ts --mode direct-version
 
 The `direct-version` mode verifies that direct CLI invocation prints the `lore-model` version banner even when `stdin` is closed.
 
+### Optional Windows x64 Intel NPU staging
+
+For a local accelerated build, set `LORE_BUILD_OPENVINO_PYTHON` to the absolute path of a build-only Python interpreter with `openvino==2026.5.1` and NumPy installed, then run `bun run build:cli`. Leave it unset for the standard CPU package. Use the complete staged directory, including the sibling `native/intel-npu` directory. The CLI embeds its file digests; Python is not required at runtime. Inspect the staged OpenVINO license and notices before redistribution.
+
+The optional DLL uses the OpenVINO C API. Its three static graph templates contain no model weights; the verified GGUF supplies them at preparation. The Intel driver must provide Level Zero and the host must have the Microsoft Visual C++ x64 runtime. Missing dependencies disable acceleration, not CPU indexing. Build staging checks imports and notices; the Backend verifies executable components and templates only before preparing the NPU.
+
+For comparison run the same isolated Pack build with `LORE_EMBED_DEVICE=cpu` in a fresh Backend. Measure first preparation and switching profiles separately from warm incremental indexing. After restart or idle release, complete hybrid indexes remain readable. New work uses CPU until this process confirms acceleration; an old disk cache alone cannot select hybrid encoding.
+
 Linux builds use the distribution's `cmake` and `c++` (no pinned CMake download); the cache key fingerprints the system CMake, compiler, and glibc versions in place of the macOS SDK. The binary links only the system runtime (`libc.so.6`, `libstdc++.so.6`, `libm.so.6`, `libgcc_s.so.1`) and stays portable across distributions with a compatible glibc.
 
 Windows builds download the pinned CMake win64 zip and WinLibs MinGW-w64 GCC (UCRT, x86_64-posix-seh) into this worktree's `.cache/native-build/tools/`; no system install or PATH change is required. Extraction runs through `System32\tar.exe` (bsdtar). The recipe links `-static` so `lore-model.exe` depends only on Windows system DLLs and sets `--no-insert-timestamp` so link time does not change the executable digest. The cache key fingerprints the pinned toolchain digests plus the Windows build number.

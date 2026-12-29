@@ -18,7 +18,7 @@ export async function ensurePinnedDownload(
   if (actualSha256 === undefined || actualSha256 !== input.sha256) {
     rmSync(input.destination, { force: true });
     console.log(`Downloading ${basename(input.destination)}...`);
-    const response = await fetch(input.url, { redirect: "follow", signal });
+    const response = await fetch(input.url, { redirect: "follow", signal: signal ?? null });
     if (!response.ok) throw new Error(`download failed (${response.status}) for ${input.url}`);
     await Bun.write(input.destination, await response.arrayBuffer());
     actualSha256 = sha256File(input.destination);

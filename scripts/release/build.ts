@@ -11,6 +11,7 @@ import {
   verifyNativeArtifact,
 } from "../../packages/backend/src/runtime/native/embedding/manifest";
 import { compileReleaseCli } from "./compile-cli";
+import { stageIntelNpu } from "../native/build-intel-npu";
 
 const repositoryRoot = resolve(import.meta.dir, "../..");
 
@@ -36,6 +37,9 @@ export async function buildReleaseStaging(): Promise<{
   // Bun's compiler appends ".exe" to the outfile on Windows targets.
   const cliOutfile = join(directory, process.platform === "win32" ? "lore.exe" : "lore");
   const compiled = await compileReleaseCli({
+    ...(artifact.id === "win32-x64" && process.env.LORE_BUILD_OPENVINO_PYTHON
+      ? { intelNpu: await stageIntelNpu(directory, process.env.LORE_BUILD_OPENVINO_PYTHON) }
+      : {}),
     nativeManifest: manifest,
     outfile: cliOutfile,
     artifact,

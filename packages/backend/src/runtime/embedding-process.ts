@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { noopEmitter, type LogEmitter, type LogEventInput } from "@lorelum/log";
 import { DEFAULT_EMBEDDING_SETTINGS, type EmbeddingConfig } from "../config/embedding";
 import { platformEnvironment } from "../config/launch";
+import { npuPaths, verifyNpuComponents } from "./native/intel-npu";
 import { waitForSettlement } from "../lifecycle/deadline";
 import { createTimeoutSignal } from "../lifecycle/timeout";
 import { EmbeddingError } from "../modules/embedding/errors";
@@ -89,6 +90,34 @@ export function createEmbeddingProcess(
   let startTask: Promise<ModelDevice> | undefined;
   let stopTask: Promise<void> | undefined;
   let client: PipeEmbeddingClient | undefined;
+  const npu = npuPaths(config.executable);
+  let npuPreparation: Promise<boolean> | undefined;
+  async function prepareNpu(): Promise<boolean> {
+    if (!npu || !client?.prepareNpu || lifetime.signal.aborted) return false;
+    if (client.npuReady) return true;
+    const prepare = client.prepareNpu;
+    // Share pending work and retain failure for this process. Only idle release
+    // after success needs a new preparation.
+    npuPreparation ??= verifyNpuComponents(npu.directory, npu.cache, lifetime.signal)
+      .then(() => prepare(lifetime.signal))
+      .then((ok) => {
+        if (!ok) throw new Error("Intel NPU unavailable");
+        npuPreparation = undefined;
+        return !lifetime.signal.aborted;
+      })
+      .catch((error) => {
+        if (!lifetime.signal.aborted)
+          diagnostics.emit({
+            time: new Date().toISOString(),
+            component: "backend",
+            event: "native.npu-unavailable",
+            level: "warn",
+            error,
+          });
+        return false;
+      });
+    return npuPreparation;
+  }
   const lifetime = new AbortController();
   let resolveExit!: () => void;
   const exited = new Promise<void>((resolve) => {
@@ -120,12 +149,17 @@ export function createEmbeddingProcess(
     let stdoutBytes = 0;
     let stderrBytes = 0;
 
+    const env = platformEnvironment();
+    if (npu) {
+      env.LORE_INTEL_NPU_ROOT = npu.directory;
+      env.LORE_INTEL_NPU_CACHE = npu.cache;
+    }
     const owned = spawnProcess(
       resources.executable,
       pipeArguments(resources.modelPath, resources),
       {
         stdio: ["pipe", "pipe", "pipe"],
-        env: platformEnvironment(),
+        env,
         windowsHide: true,
       },
     );
@@ -237,8 +271,13 @@ export function createEmbeddingProcess(
     start,
     stop,
     exited,
+    prepareNpu,
+    get npuReady() {
+      return client?.npuReady === true;
+    },
     encodeBatch: async (inputs, signal, kind = "document") => {
       if (!client || lifetime.signal.aborted) throw new EmbeddingError("embedding.not-loaded");
+      if (kind === "hybrid" && !client.npuReady) throw new EmbeddingError("embedding.npu-failed");
       return client.encodeBatch(kind, inputs, signal);
     },
   };

@@ -6,6 +6,8 @@
 
 ## ModelStatus
 
+内部协议 7 起，Windows x64 增强包在 Intel NPU 文档加速就绪时额外返回 `acceleration: "intel-npu"`。`device` 与 `encodingId` 仍描述普通编码接口；混合索引使用单独的编码身份，不改变 HTTP 输入种类。混合推理失败的索引操作返回 `embedding.npu-failed`，不发布未完成索引，后续构建可使用 CPU。
+
 成功响应包含：
 
 ```json

@@ -15,6 +15,7 @@ export const modelStatusSchema = z.strictObject({
   state: z.enum(modelStates),
   encodingId: encodingIdSchema,
   device: z.enum(modelDevices),
+  acceleration: z.literal("intel-npu").optional(),
   dimensions: z.literal(EMBEDDING_MODEL.dimensions),
   error: z.enum(embeddingErrorCodes).optional(),
   resource: resourceFailureSchema.optional(),

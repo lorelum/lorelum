@@ -63,6 +63,51 @@ test("pipe client parses OP_READY device and decodes batched OP_VECTORS", async 
   client.dispose();
 });
 
+test("NPU readiness is independent of a fragmented in-flight CPU response", async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const client = createPipeEmbeddingClient(input, output, 384);
+  const signal = new AbortController().signal;
+  const preparing = client.prepareNpu!(signal);
+  const cpu = client.encodeBatch("query", ["during preparation"], signal);
+  const header = Buffer.alloc(12);
+  header.writeUInt32LE(1, 0);
+  header.writeUInt32LE(1, 4);
+  header.writeUInt32LE(384, 8);
+  const data = frame(3, Buffer.concat([header, unitVectorBytes()]));
+  output.write(data.subarray(0, 14));
+  output.write(Buffer.concat([data.subarray(14), frame(8, Buffer.alloc(0))]));
+  expect((await cpu)[0]![0]).toBe(1);
+  expect(await preparing).toBe(true);
+  output.write(frame(9, Buffer.alloc(0)));
+  expect(client.npuReady).toBe(false);
+  const shutdown = new AbortController();
+  const pending = client.prepareNpu!(shutdown.signal);
+  await new Promise<void>((resolve) => input.write(Buffer.alloc(0), () => resolve()));
+  shutdown.abort();
+  expect(await pending).toBe(false);
+  client.dispose();
+});
+
+test("only a correlated hybrid backend error permits continued CPU use", async () => {
+  const input = new PassThrough();
+  const output = new PassThrough();
+  const client = createPipeEmbeddingClient(input, output, 384);
+  const signal = new AbortController().signal;
+  for (const [id, code] of [
+    [1, "embedding.npu-failed"],
+    [99, "embedding.failed"],
+  ] as const) {
+    const error = Buffer.alloc(12);
+    error.writeUInt32LE(id);
+    error.writeUInt32LE(4, 4);
+    output.write(frame(4, error));
+    // eslint-disable-next-line no-await-in-loop -- one outstanding native response at a time.
+    await expect(client.encodeBatch("hybrid", ["item"], signal)).rejects.toMatchObject({ code });
+  }
+  client.dispose();
+});
+
 test("pipe client rejects non-unit vectors and protocol errors", async () => {
   const toChild = new PassThrough();
   const fromChild = new PassThrough();

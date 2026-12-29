@@ -4,7 +4,7 @@
 
 所有路径都以 `/internal/v1` 开头。identity 是唯一不要求 Bearer credential 的接口；其余接口必须通过本次 daemon 的 runtime secret 认证。
 
-Backend 内部协议为 `5`，支持 semantic 请求选择和响应报告实际 `ranking`。CLI JSON envelope 的 `protocolVersion` 为 `2`。见 [Query API](query.md)。
+Backend 内部协议为 `7`，支持 semantic 请求选择和响应报告实际 `ranking`，以及可选的[文档加速状态](embedding.md)。CLI JSON envelope 的 `protocolVersion` 为 `2`。见 [Query API](query.md)。
 
 ## Identity
 
@@ -16,12 +16,12 @@ Backend 内部协议为 `5`，支持 semantic 请求选择和响应报告实际 
 {
   "instanceId": "3c6c8d9e-3b52-4e66-a8f5-0a4b8c2e4f7b",
   "buildIdentity": "…",
-  "protocolVersion": 5,
+  "protocolVersion": 7,
   "proof": "…"
 }
 ```
 
-客户端必须用 runtime secret 重算 proof，并检查 instance、runtime record 中的 build 与 protocolVersion。远端 build 对 record 的精确匹配用于确认实例归属。客户端另检查远端协议与 record 及自身支持的协议一致。只要 Backend protocol 5 兼容，即使本地 CLI 与远端的 buildIdentity 不同，普通 query、model、index 和 control 请求都可以复用该实例。协议不兼容返回 `backend.protocol-mismatch`。
+客户端必须用 runtime secret 重算 proof，并检查 instance、runtime record 中的 build 与 protocolVersion。远端 build 对 record 的精确匹配用于确认实例归属。客户端另检查远端协议与 record 及自身支持的协议一致。只要 Backend 协议兼容，即使本地 CLI 与远端的 buildIdentity 不同，普通 query、model、index 和 control 请求都可以复用该实例。协议不兼容返回 `backend.protocol-mismatch`。
 
 ## Status
 

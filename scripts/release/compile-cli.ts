@@ -35,6 +35,7 @@ export interface CompileCliOptions {
 }
 
 export interface CompileReleaseCliOptions {
+  readonly intelNpu?: readonly { name: string; bytes: number; sha256: string }[];
   readonly nativeManifest: NativeArtifactManifest;
   readonly outfile: string;
   /** Native artifact whose checked-in manifest the release replaces at startup. */
@@ -76,6 +77,9 @@ export async function compileReleaseCli(
   const define = {
     ...job.define,
     ...releaseManifestDefine(options.artifact, options.nativeManifest),
+    ...(options.intelNpu
+      ? { LORELUM_INTEL_NPU: JSON.stringify(JSON.stringify(options.intelNpu)) }
+      : {}),
   };
   if (options.useBunCommand === true || process.platform === "win32") {
     return compileWithBunCommand(job, { define });

@@ -76,7 +76,7 @@ export function win32NativeToolchain(repositoryRoot: string): Win32NativeToolcha
     dynamicDependencies(executable) {
       const output = run([objdumpExecutable, "-p", executable]);
       const names = new Set<string>();
-      for (const match of output.matchAll(/DLL Name:\s*(\S+\.dll)/gi)) names.add(match[1]);
+      for (const match of output.matchAll(/DLL Name:\s*(\S+\.dll)/gi)) names.add(match[1]!);
       if (names.size === 0)
         throw new Error(`could not parse objdump dependencies for ${executable}`);
       return [...names];

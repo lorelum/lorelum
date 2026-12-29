@@ -28,6 +28,8 @@ model: starting
 
 ## `lore model status`
 
+Windows x64 增强包在文档加速就绪时返回 `acceleration: intel-npu`。未出现该字段时，不能根据硬件型号推断正在使用加速。准备时机及禁用方式见[站点 Model 命令](../../apps/site/content/docs/reference/model.zh.mdx)。
+
 只读取当前 daemon 的模型状态，不启动 backend、不触发下载、不扫描或 hash 模型文件，也不唤醒空闲模型；内部模型/context 已释放时仍可报告 ready：
 
 ```sh

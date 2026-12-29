@@ -159,6 +159,7 @@ add_executable(lore-model cli/main.cpp)
 target_link_libraries(lore-model PRIVATE lore_embed)
 if(WIN32)
     target_link_libraries(lore-model PRIVATE shell32)
+    target_sources(lore_embed PRIVATE backends/intel_npu/hybrid.cpp)
 endif()
 target_compile_definitions(lore-model PRIVATE
     LORE_EMBED_VERSION="${LORE_EMBED_VERSION}"

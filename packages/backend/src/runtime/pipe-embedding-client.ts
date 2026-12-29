@@ -11,6 +11,9 @@ const OP_READY = 1;
 const OP_ENCODE = 2;
 const OP_VECTORS = 3;
 const OP_ERROR = 4;
+const OP_PREPARE_NPU = 7;
+const OP_NPU_READY = 8;
+const OP_NPU_UNAVAILABLE = 9;
 
 export interface PipeReadyInfo {
   readonly device: ModelDevice;
@@ -19,9 +22,11 @@ export interface PipeReadyInfo {
 }
 
 export interface PipeEmbeddingClient {
+  readonly npuReady?: boolean;
+  prepareNpu?(signal: AbortSignal): Promise<boolean>;
   waitReady(signal: AbortSignal): Promise<PipeReadyInfo>;
   encodeBatch(
-    kind: "query" | "document",
+    kind: "query" | "document" | "hybrid",
     inputs: readonly string[],
     signal: AbortSignal,
   ): Promise<number[][]>;
@@ -57,6 +62,9 @@ export function createPipeEmbeddingClient(
   let chunks: Buffer[] = [];
   let bufferedBytes = 0;
   let closed = false;
+  let npuReady = false;
+  let prepared: ((ready: boolean) => void) | undefined;
+  let readingPayload = false;
   let nextReqId = 1;
   let pendingResolve: (() => void) | undefined;
   let pendingReject: ((error: Error) => void) | undefined;
@@ -80,13 +88,18 @@ export function createPipeEmbeddingClient(
     if (buf.length === 0) return;
     chunks.push(buf);
     bufferedBytes += buf.length;
+    consumeNotifications();
     notify();
   };
 
-  const onClose = () => {
+  function close(error: EmbeddingError) {
     closed = true;
-    failWaiter(new EmbeddingError("embedding.failed"));
-  };
+    npuReady = false;
+    prepared?.(false);
+    prepared = undefined;
+    failWaiter(error);
+  }
+  const onClose = () => close(new EmbeddingError("embedding.failed"));
 
   stdout.on("data", onData);
   stdout.once("end", onClose);
@@ -112,6 +125,29 @@ export function createPipeEmbeddingClient(
     return out;
   }
 
+  // Notification frames may arrive between ordinary responses, never inside a payload.
+  function consumeNotifications() {
+    if (readingPayload) return;
+    while (bufferedBytes >= FRAME_HEADER_BYTES) {
+      const head =
+        chunks[0]!.length >= FRAME_HEADER_BYTES
+          ? chunks[0]!
+          : Buffer.concat(chunks, FRAME_HEADER_BYTES);
+      const op = head[2];
+      if (
+        head[0] !== FRAME_MAGIC_0 ||
+        head[1] !== FRAME_MAGIC_1 ||
+        (op !== OP_NPU_READY && op !== OP_NPU_UNAVAILABLE) ||
+        head.readUInt32LE(4) !== 0
+      )
+        return;
+      consume(FRAME_HEADER_BYTES);
+      npuReady = op === OP_NPU_READY;
+      prepared?.(npuReady);
+      prepared = undefined;
+    }
+  }
+
   function waitForChunk(signal: AbortSignal): Promise<void> {
     if (signal.aborted) return Promise.reject(new EmbeddingError("embedding.deadline-exceeded"));
     if (closed) return Promise.reject(new EmbeddingError("embedding.failed"));
@@ -133,16 +169,19 @@ export function createPipeEmbeddingClient(
     });
   }
 
-  async function readExact(n: number, signal: AbortSignal): Promise<Buffer> {
+  async function readExact(n: number, signal: AbortSignal, header = false): Promise<Buffer> {
     while (true) {
-      if (bufferedBytes >= n) return consume(n);
+      if (bufferedBytes >= n) {
+        if (header) readingPayload = true;
+        return consume(n);
+      }
       // eslint-disable-next-line no-await-in-loop -- framed binary stream reads sequential chunks.
       await waitForChunk(signal);
     }
   }
 
   async function readFrame(signal: AbortSignal): Promise<Frame> {
-    const header = await readExact(FRAME_HEADER_BYTES, signal);
+    const header = await readExact(FRAME_HEADER_BYTES, signal, true);
     if (header[0] !== FRAME_MAGIC_0 || header[1] !== FRAME_MAGIC_1) {
       throw new EmbeddingError("embedding.failed");
     }
@@ -152,6 +191,8 @@ export function createPipeEmbeddingClient(
       throw new EmbeddingError("embedding.failed");
     }
     const payload = length > 0 ? await readExact(length, signal) : Buffer.alloc(0);
+    readingPayload = false;
+    consumeNotifications();
     return { op, payload };
   }
 
@@ -181,6 +222,26 @@ export function createPipeEmbeddingClient(
   }
 
   return {
+    get npuReady() {
+      return npuReady;
+    },
+    async prepareNpu(signal) {
+      if (npuReady) return true;
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      prepared = resolve;
+      const cancel = () => resolve(false);
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        await writeRawFrame(
+          Buffer.from([FRAME_MAGIC_0, FRAME_MAGIC_1, OP_PREPARE_NPU, 0, 0, 0, 0, 0]),
+          signal,
+        );
+        return await promise;
+      } finally {
+        signal.removeEventListener("abort", cancel);
+        if (prepared === resolve) prepared = undefined;
+      }
+    },
     async waitReady(signal: AbortSignal): Promise<PipeReadyInfo> {
       const frame = await readFrame(signal);
       if (frame.op !== OP_READY || frame.payload.length !== 9) {
@@ -200,7 +261,7 @@ export function createPipeEmbeddingClient(
     },
 
     async encodeBatch(
-      kind: "query" | "document",
+      kind: "query" | "document" | "hybrid",
       inputs: readonly string[],
       signal: AbortSignal,
     ): Promise<number[][]> {
@@ -222,7 +283,7 @@ export function createPipeEmbeddingClient(
       frame[3] = 0;
       frame.writeUInt32LE(payloadBytes, 4);
       frame.writeUInt32LE(reqId, 8);
-      frame[12] = kind === "query" ? 0 : 1;
+      frame[12] = kind === "query" ? 0 : kind === "hybrid" ? 2 : 1;
       frame.writeUInt32LE(inputs.length, 13);
       let offset = 17;
       for (let i = 0; i < inputs.length; i++) {
@@ -243,6 +304,8 @@ export function createPipeEmbeddingClient(
           errorPayload.readUInt32LE(8) === errorPayload.length - 12
         ) {
           const errCode = errorPayload.readUInt32LE(4);
+          // Only a complete, correlated backend error proves the pipe is still synchronized.
+          if (kind === "hybrid" && errCode === 4) throw new EmbeddingError("embedding.npu-failed");
           // 1=INVALID_ARG, 5=TOKENIZE, 6=CONTEXT (lore_embed_status in lore_embed.h)
           if (errCode === 1 || errCode === 5) {
             throw new EmbeddingError("embedding.input-invalid");
@@ -291,12 +354,11 @@ export function createPipeEmbeddingClient(
     },
 
     dispose() {
-      closed = true;
+      close(new EmbeddingError("embedding.not-loaded"));
       stdout.off("data", onData);
       stdout.off("end", onClose);
       stdout.off("close", onClose);
       stdout.off("error", onClose);
-      failWaiter(new EmbeddingError("embedding.not-loaded"));
     },
   };
 }

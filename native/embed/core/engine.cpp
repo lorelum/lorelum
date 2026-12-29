@@ -2,6 +2,7 @@
 #include "backend.h"
 #include "gguf.h"
 #include "tokenizer.h"
+#include "../backends/intel_npu/hybrid.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +17,9 @@ struct lore_embed_engine {
     std::unique_ptr<lore_embed::Backend>     cpu_backend;
     std::unique_ptr<lore_embed::Backend>     active_backend;
     uint32_t                                 max_context = 32768;
+#if defined(_WIN32) && defined(__x86_64__)
+    lore_embed::IntelNpu npu;
+#endif
 };
 
 namespace {
@@ -38,6 +42,12 @@ lore_embed_device resolve_requested_device(lore_embed_device opt) {
 }
 
 } // namespace
+
+#if defined(_WIN32) && defined(__x86_64__)
+bool prepare_intel_npu(lore_embed_engine * engine) {
+    return engine->npu.prepare(engine->model);
+}
+#endif
 
 extern "C" {
 
@@ -168,6 +178,13 @@ lore_embed_status lore_embed_encode_batch(
     }
 
     std::string err;
+#if defined(_WIN32) && defined(__x86_64__)
+    if (kind == LORE_EMBED_KIND_HYBRID_DOCUMENT) {
+        if (engine->npu.encode(*engine->active_backend, tokenized, out_vectors, err)) return LORE_EMBED_OK;
+        copy_err(err, err_buf, err_buf_size);
+        return LORE_EMBED_ERR_BACKEND;
+    }
+#endif
     if (!engine->active_backend->encode_batch(kind, tokenized, out_vectors, err)) {
         copy_err(err, err_buf, err_buf_size);
         return LORE_EMBED_ERR_BACKEND;

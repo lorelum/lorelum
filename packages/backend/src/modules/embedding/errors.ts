@@ -15,6 +15,7 @@ export const embeddingErrorCodes = [
   "embedding.input-invalid",
   "embedding.input-too-long",
   "embedding.deadline-exceeded",
+  "embedding.npu-failed",
   "embedding.failed",
 ] as const;
 export type EmbeddingErrorCode = (typeof embeddingErrorCodes)[number];
@@ -59,6 +60,8 @@ const messages: Record<EmbeddingErrorCode, string> = {
   "embedding.input-invalid": `Provide one to ${EMBEDDING_MODEL.maxInputs} nonblank texts.`,
   "embedding.input-too-long": "The embedding input exceeds the runtime token limit.",
   "embedding.deadline-exceeded": "The embedding operation exceeded its deadline.",
+  "embedding.npu-failed":
+    "Intel NPU indexing failed. Pack retained. Run lore index build to retry on CPU.",
   "embedding.failed": "The embedding runtime failed; explicitly load it again after cleanup.",
 };
 export class EmbeddingError extends Error {

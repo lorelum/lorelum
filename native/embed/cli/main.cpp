@@ -27,6 +27,10 @@
 #define LORE_EMBED_BUILD_COMMIT "dev"
 #endif
 
+#if defined(_WIN32) && defined(__x86_64__)
+bool prepare_intel_npu(lore_embed_engine *);
+#endif
+
 namespace {
 
 using namespace lore_embed::cli;
@@ -49,7 +53,12 @@ bool parse_encode_payload(
     std::memcpy(&req_id, p, 4); p += 4;
     kind_u8 = *p++;
     std::memcpy(&count, p, 4); p += 4;
-    if (count == 0 || count > 1024 || (kind_u8 != 0 && kind_u8 != 1)) return false;
+#if defined(_WIN32) && defined(__x86_64__)
+    if (kind_u8 > LORE_EMBED_KIND_HYBRID_DOCUMENT) return false;
+#else
+    if (kind_u8 > LORE_EMBED_KIND_DOCUMENT) return false;
+#endif
+    if (count == 0 || count > 1024) return false;
 
     ptrs.reserve(count);
     lens.reserve(count);
@@ -130,11 +139,28 @@ int run_stdio_server(
 
     std::vector<float> vec_buf;
     auto last_work = std::chrono::steady_clock::now();
+#if defined(_WIN32) && defined(__x86_64__)
+    bool npu_ready = false;
+    bool preparing = false;
+    std::thread compiler;
+#endif
 
     while (true) {
         PendingReq req;
         {
             std::unique_lock<std::mutex> lk(req_mu);
+#if defined(_WIN32) && defined(__x86_64__)
+            // The compiler borrows the model. Serve CPU requests while it owns that borrow.
+            if (compiler.joinable()) {
+                req_cv.wait(lk, [&] { return !preparing || !req_queue.empty(); });
+                if (!preparing) {
+                    compiler.join();
+                    last_work = std::chrono::steady_clock::now();
+                    write_frame(npu_ready ? OP_NPU_READY : OP_NPU_UNAVAILABLE, nullptr, 0);
+                    continue;
+                }
+            }
+#endif
             if (eng != nullptr && idle_sleep_s > 0) {
                 auto wake_deadline = last_work + std::chrono::seconds(idle_sleep_s);
                 if (!req_cv.wait_until(lk, wake_deadline, [&]() { return !req_queue.empty(); })) {
@@ -142,6 +168,10 @@ int run_stdio_server(
                     lk.unlock();
                     lore_embed_close(eng);
                     eng = nullptr;
+#if defined(_WIN32) && defined(__x86_64__)
+                    if (npu_ready) write_frame(OP_NPU_UNAVAILABLE, nullptr, 0);
+                    npu_ready = false;
+#endif
                     std::vector<float>().swap(vec_buf);
 #if defined(__GLIBC__)
                     // Release fragmented glibc heap arenas (e.g. tokenizer buffers) back to the OS.
@@ -161,6 +191,31 @@ int run_stdio_server(
             continue;
         }
 
+#if defined(_WIN32) && defined(__x86_64__)
+        if (req.op == OP_PREPARE_NPU) {
+            if (compiler.joinable()) continue; // One completion satisfies all waiters.
+            if (npu_ready || !eng || !req.payload.empty() || opts.device != LORE_EMBED_DEVICE_AUTO) {
+                write_frame(npu_ready ? OP_NPU_READY : OP_NPU_UNAVAILABLE, nullptr, 0);
+                continue;
+            }
+            preparing = true;
+            compiler = std::thread([&, eng]() {
+                bool ok = false;
+                try {
+                    ok = prepare_intel_npu(eng);
+                } catch (const std::exception & ex) {
+                    std::fprintf(stderr, "NPU initialization: %.160s\n", ex.what());
+                }
+                {
+                    std::lock_guard<std::mutex> lock(req_mu);
+                    npu_ready = ok;
+                    preparing = false;
+                }
+                req_cv.notify_one();
+            });
+            continue;
+        }
+#endif
         if (req.op != OP_ENCODE) {
             write_error_frame(0, LORE_EMBED_ERR_INVALID_ARG, "unknown frame opcode");
             continue;
@@ -185,17 +240,29 @@ int run_stdio_server(
             }
         }
 
+#if defined(_WIN32) && defined(__x86_64__)
+        if (kind_u8 == LORE_EMBED_KIND_HYBRID_DOCUMENT && (compiler.joinable() || !npu_ready)) {
+            write_error_frame(req_id, LORE_EMBED_ERR_BACKEND, "Intel NPU unavailable");
+            continue;
+        }
+#endif
         const uint32_t count = static_cast<uint32_t>(ptrs.size());
         vec_buf.resize(static_cast<size_t>(count) * dims);
         err_buf[0] = '\0';
         lore_embed_status est = lore_embed_encode_batch(
             eng,
-            kind_u8 == 0 ? LORE_EMBED_KIND_QUERY : LORE_EMBED_KIND_DOCUMENT,
+            static_cast<lore_embed_input_kind>(kind_u8),
             ptrs.data(), lens.data(), count,
             vec_buf.data(), err_buf, sizeof(err_buf));
         last_work = std::chrono::steady_clock::now();
 
         if (est != LORE_EMBED_OK) {
+#if defined(_WIN32) && defined(__x86_64__)
+            if (kind_u8 == LORE_EMBED_KIND_HYBRID_DOCUMENT && est == LORE_EMBED_ERR_BACKEND) {
+                npu_ready = false;
+                write_frame(OP_NPU_UNAVAILABLE, nullptr, 0);
+            }
+#endif
             write_error_frame(req_id, static_cast<uint32_t>(est),
                               err_buf[0] ? err_buf : "embedding failed");
             continue;
