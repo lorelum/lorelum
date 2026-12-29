@@ -8,11 +8,15 @@ if(NULL_TERMINATE)
     set(BYTE_LIST "${BYTE_LIST}0x00")
 endif()
 
+set(EXTRA_DEFINE_LINE "")
+if(DEFINED HAS_METALLIB)
+    set(EXTRA_DEFINE_LINE "#define LORE_METAL_HAS_METALLIB ${HAS_METALLIB}\n")
+endif()
+
 file(WRITE "${OUTPUT_FILE}"
 "#pragma once
 #include <cstddef>
 #include <cstdint>
-#define LORE_METAL_HAS_METALLIB ${HAS_METALLIB}
-inline constexpr uint8_t ${VAR_NAME}[] = {${BYTE_LIST}};
+${EXTRA_DEFINE_LINE}inline constexpr uint8_t ${VAR_NAME}[] = {${BYTE_LIST}};
 inline constexpr size_t ${VAR_NAME}Len = ${BYTE_LEN};
 ")

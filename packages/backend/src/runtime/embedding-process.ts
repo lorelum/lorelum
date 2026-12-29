@@ -72,7 +72,8 @@ function pipeArguments(
 ): string[] {
   const threads = String(options.threads ?? DEFAULT_EMBEDDING_SETTINGS.threads);
   const envDevice = process.env.LORE_EMBED_DEVICE;
-  const device = envDevice === "cpu" || envDevice === "metal" ? envDevice : "auto";
+  const device =
+    envDevice === "cpu" || envDevice === "metal" || envDevice === "cuda" ? envDevice : "auto";
   return ["--stdio", "--model", modelPath, "--threads", threads, "--device", device];
 }
 

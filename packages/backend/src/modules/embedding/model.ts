@@ -1,7 +1,7 @@
 import buildConfig from "../../../../../native/embedding/build-config.json";
 
 export const modelStates = ["unloaded", "loading", "ready", "unloading", "failed"] as const;
-export const modelDevices = ["cpu", "metal"] as const;
+export const modelDevices = ["cpu", "metal", "cuda"] as const;
 export type ModelDevice = (typeof modelDevices)[number];
 
 export const EMBEDDING_MODEL = Object.freeze({

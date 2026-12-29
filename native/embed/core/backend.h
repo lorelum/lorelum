@@ -41,6 +41,11 @@ std::unique_ptr<Backend> create_cpu_x64_backend(
     const GgufModel & model,
     int32_t           threads,
     std::string &     err);
+
+std::unique_ptr<Backend> create_cuda_backend(
+    const GgufModel & model,
+    Backend *         cpu_fast_query_fallback,
+    std::string &     err);
 #endif
 
 } // namespace lore_embed

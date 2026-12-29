@@ -52,3 +52,10 @@ test("platform environment keeps the required Windows values", () => {
     LOCALAPPDATA: "C:\\Users\\test\\AppData\\Local",
   });
 });
+
+test("platform environment forwards supported LORE_EMBED_DEVICE overrides including cuda", () => {
+  expect(platformEnvironment({ LORE_EMBED_DEVICE: "cuda" })).toEqual({
+    LORE_EMBED_DEVICE: "cuda",
+  });
+  expect(platformEnvironment({ LORE_EMBED_DEVICE: "vulkan" })).toEqual({});
+});

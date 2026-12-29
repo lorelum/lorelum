@@ -183,17 +183,31 @@ export function createPipeEmbeddingClient(
   return {
     async waitReady(signal: AbortSignal): Promise<PipeReadyInfo> {
       const frame = await readFrame(signal);
+      if (frame.op === OP_ERROR) {
+        let cause: Error | undefined;
+        if (
+          frame.payload.length >= 12 &&
+          frame.payload.readUInt32LE(8) === frame.payload.length - 12
+        ) {
+          const detail = frame.payload.toString("utf8", 12).trim();
+          if (detail.length > 0) cause = new Error(detail);
+        }
+        throw new EmbeddingError("embedding.failed", cause ? { cause } : undefined);
+      }
       if (frame.op !== OP_READY || frame.payload.length !== 9) {
         throw new EmbeddingError("embedding.failed");
       }
       const deviceCode = frame.payload[0];
       const dimensions = frame.payload.readUInt32LE(1);
       const maxContext = frame.payload.readUInt32LE(5);
-      if ((deviceCode !== 0 && deviceCode !== 1) || dimensions !== expectedDimensions) {
+      if (
+        (deviceCode !== 0 && deviceCode !== 1 && deviceCode !== 2) ||
+        dimensions !== expectedDimensions
+      ) {
         throw new EmbeddingError("embedding.failed");
       }
       return {
-        device: deviceCode === 1 ? "metal" : "cpu",
+        device: deviceCode === 1 ? "metal" : deviceCode === 2 ? "cuda" : "cpu",
         dimensions,
         maxContext,
       };

@@ -156,3 +156,55 @@ test("aborted encoding fails before writing a pipe request", async () => {
   expect(wrote).toBe(false);
   client.dispose();
 });
+
+test("pipe client decodes OP_READY cuda device code and rejects unknown codes", async () => {
+  const toChild = new PassThrough();
+  const fromChild = new PassThrough();
+  const client = createPipeEmbeddingClient(toChild, fromChild, 384);
+
+  const cudaReady = Buffer.alloc(9);
+  cudaReady[0] = 2;
+  cudaReady.writeUInt32LE(384, 1);
+  cudaReady.writeUInt32LE(4096, 5);
+  fromChild.write(frame(1, cudaReady));
+
+  const ready = await client.waitReady(new AbortController().signal);
+  expect(ready).toEqual({ device: "cuda", dimensions: 384, maxContext: 4096 });
+  client.dispose();
+
+  const toChildBad = new PassThrough();
+  const fromChildBad = new PassThrough();
+  const badClient = createPipeEmbeddingClient(toChildBad, fromChildBad, 384);
+  const badReady = Buffer.alloc(9);
+  badReady[0] = 3;
+  badReady.writeUInt32LE(384, 1);
+  badReady.writeUInt32LE(4096, 5);
+  fromChildBad.write(frame(1, badReady));
+
+  await expect(badClient.waitReady(new AbortController().signal)).rejects.toMatchObject({
+    code: "embedding.failed",
+  });
+  badClient.dispose();
+
+  const toChildErr = new PassThrough();
+  const fromChildErr = new PassThrough();
+  const errClient = createPipeEmbeddingClient(toChildErr, fromChildErr, 384);
+  const detail = "CUDA compute capability 6.1 is below required 7.5 (sm_75)";
+  const errPayload = Buffer.alloc(12 + Buffer.byteLength(detail, "utf8"));
+  errPayload.writeUInt32LE(0, 0);
+  errPayload.writeUInt32LE(4, 4); // LORE_EMBED_ERR_BACKEND
+  errPayload.writeUInt32LE(Buffer.byteLength(detail, "utf8"), 8);
+  errPayload.write(detail, 12, "utf8");
+  fromChildErr.write(frame(4, errPayload));
+
+  let caught: unknown;
+  try {
+    await errClient.waitReady(new AbortController().signal);
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toMatchObject({ code: "embedding.failed" });
+  expect((caught as Error).cause).toBeInstanceOf(Error);
+  expect(((caught as Error).cause as Error).message).toBe(detail);
+  errClient.dispose();
+});

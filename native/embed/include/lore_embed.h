@@ -13,6 +13,7 @@ typedef enum lore_embed_device {
     LORE_EMBED_DEVICE_AUTO  = 0,
     LORE_EMBED_DEVICE_CPU   = 1,
     LORE_EMBED_DEVICE_METAL = 2,
+    LORE_EMBED_DEVICE_CUDA  = 3,
 } lore_embed_device;
 
 typedef enum lore_embed_input_kind {
@@ -33,7 +34,7 @@ typedef enum lore_embed_status {
 typedef struct lore_embed_options {
     const char *      model_path;
     int32_t           threads;        /* <= 0 means auto */
-    lore_embed_device device;         /* AUTO prefers Metal on macOS with graceful CPU fallback */
+    lore_embed_device device;         /* AUTO prefers Metal on macOS, CUDA on x64, with graceful CPU fallback */
     int32_t           max_context;    /* <= 0 means model default (32768) */
 } lore_embed_options;
 

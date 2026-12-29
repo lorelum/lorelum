@@ -1,10 +1,17 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import buildConfig from "../../native/embedding/build-config.json";
 import darwinTrusted from "../../packages/backend/src/runtime/native/embedding/darwin-arm64.json";
 import linuxTrusted from "../../packages/backend/src/runtime/native/embedding/linux-x64.json";
 import win32Trusted from "../../packages/backend/src/runtime/native/embedding/win32-x64.json";
 import { stableSha256 } from "./cache-paths";
+import {
+  computeKernelsCuSha256,
+  isPtxIsaCompatible,
+  parsePtxIsaVersion,
+  readEmbeddedPtxSourceSha256,
+} from "./compile-cuda-ptx";
 import { EMPTY_SHA256, resolveEmbedSourceIdentity } from "./embed-source";
 
 const repositoryRoot = resolve(import.meta.dir, "../..");
@@ -56,4 +63,15 @@ test("all targets use lore-embed and x64 recipes stay portable baseline x86-64",
     // global flags must never force host-specific ISA instructions into baseline core/dispatch TUs.
     expect(joined).not.toMatch(/-march=native|-mavx2|-mavx512|-DCMAKE_OSX_/);
   }
+});
+
+test("embedded CUDA sm_75 PTX stays in sync with kernels.cu and within PTX 7.8 ceiling", () => {
+  expect(readEmbeddedPtxSourceSha256()).toBe(computeKernelsCuSha256());
+  const ptx = readFileSync(
+    resolve(repositoryRoot, "native/embed/backends/cuda/kernels_sm75.ptx"),
+    "utf8",
+  );
+  const version = parsePtxIsaVersion(ptx);
+  expect(version).toBeDefined();
+  expect(isPtxIsaCompatible(version!)).toBe(true);
 });

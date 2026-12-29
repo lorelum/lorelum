@@ -16,6 +16,42 @@ test("stop settles runtime.exited even when never started", async () => {
   expect(exited).toBe(true);
 });
 
+test("forwards LORE_EMBED_DEVICE=cuda as --device cuda to the native sidecar", async () => {
+  const prev = process.env.LORE_EMBED_DEVICE;
+  process.env.LORE_EMBED_DEVICE = "cuda";
+  let capturedArgs: readonly string[] = [];
+  try {
+    const runtime = createEmbeddingProcess(
+      {
+        modelPath: "/models/granite.gguf",
+        executable: "/bin/lore-model",
+        buildIdentity: "build-cuda",
+      },
+      {
+        spawnProcess(_exe, args) {
+          capturedArgs = args;
+          throw new Error("stop-after-capture");
+        },
+      },
+    );
+    await expect(runtime.start(new AbortController().signal, Date.now() + 1000)).rejects.toThrow(
+      "stop-after-capture",
+    );
+    expect(capturedArgs).toEqual([
+      "--stdio",
+      "--model",
+      "/models/granite.gguf",
+      "--threads",
+      "4",
+      "--device",
+      "cuda",
+    ]);
+  } finally {
+    if (prev === undefined) delete process.env.LORE_EMBED_DEVICE;
+    else process.env.LORE_EMBED_DEVICE = prev;
+  }
+});
+
 test("records a clean zero-output exit before readiness as a failed native run", () => {
   expect(
     nativeExitLogRecord({

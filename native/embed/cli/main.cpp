@@ -122,7 +122,10 @@ int run_stdio_server(
     const uint32_t mctx = lore_embed_max_context(eng);
     {
         uint8_t ready_payload[9];
-        ready_payload[0] = (lore_embed_active_device(eng) == LORE_EMBED_DEVICE_METAL) ? 1u : 0u;
+        const lore_embed_device active_dev = lore_embed_active_device(eng);
+        ready_payload[0] = active_dev == LORE_EMBED_DEVICE_METAL ? 1u
+                         : active_dev == LORE_EMBED_DEVICE_CUDA  ? 2u
+                                                                 : 0u;
         std::memcpy(ready_payload + 1, &dims, 4);
         std::memcpy(ready_payload + 5, &mctx, 4);
         if (!write_frame(OP_READY, ready_payload, sizeof(ready_payload))) _Exit(0);
@@ -265,6 +268,7 @@ int main(int argc, char ** argv) {
             const std::string & dv = args[++i];
             if (dv == "cpu") device = LORE_EMBED_DEVICE_CPU;
             else if (dv == "metal") device = LORE_EMBED_DEVICE_METAL;
+            else if (dv == "cuda") device = LORE_EMBED_DEVICE_CUDA;
             else if (dv == "auto") device = LORE_EMBED_DEVICE_AUTO;
             else {
                 std::fprintf(stderr, "invalid --device: %s\n", dv.c_str());
@@ -282,7 +286,7 @@ int main(int argc, char ** argv) {
     }
 
     if (!stdio_mode || model_path.empty()) {
-        std::fprintf(stderr, "usage: lore-model --stdio --model <path> [--threads N] [--device auto|metal|cpu] [--idle-sleep-s S]\n");
+        std::fprintf(stderr, "usage: lore-model --stdio --model <path> [--threads N] [--device auto|metal|cuda|cpu] [--idle-sleep-s S]\n");
         return 2;
     }
 

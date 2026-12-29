@@ -30,9 +30,35 @@ Each new preparation verifies the native executable and the fixed model; a verif
 lore model status
 ```
 
-The result reports `state`: `unloaded`, `loading`, `ready`, `unloading`, or `failed`, plus `encodingId`, `device`, `dimensions`, and `threads`. Loading results include `progress`; failed results include an embedding error code, a recovery message, and a safe `resource` object when a model or native file failed verification. The object names the logical file and check, with expected/actual size or digest when available; it does not reveal absolute paths.
+The result reports `state`: `unloaded`, `loading`, `ready`, `unloading`, or `failed`, plus `encodingId`, `device` (`"cpu"`, `"metal"`, or `"cuda"`), `dimensions`, and `threads`. Loading results include `progress`; failed results include an embedding error code, a recovery message, and a safe `resource` object when a model or native file failed verification. The object names the logical file and check, with expected/actual size or digest when available; it does not reveal absolute paths.
 
 `ready` means the runtime can accept encoding requests, not that the model remains resident in memory. Status does not wake an idle model, start the Backend, or download the model. If the Backend is stopped, it returns `backend.unavailable`.
+
+## Hardware acceleration and device selection
+
+By default (`LORE_EMBED_DEVICE=auto`), Lorelum selects available GPU acceleration for batch indexing while keeping short single-sentence semantic queries on the low-latency CPU fast path:
+
+- **macOS Apple Silicon (`darwin-arm64`)**: uses native Apple Metal (`device: "metal"`).
+- **Windows x64 (`win32-x64`) and Linux x64 (`linux-x64`)**: automatically uses NVIDIA CUDA (`device: "cuda"`) via the standard system NVIDIA display driver (`nvcuda.dll` / `libcuda.so.1`) — **no CUDA Toolkit installation is required**.
+
+### NVIDIA CUDA support matrix (Windows / Linux x64)
+
+| Scope | Supported | Behavior when unsupported (`auto`) |
+| --- | --- | --- |
+| **OS & Architecture** | Windows 10/11 x64 (`win32-x64`), Linux x64 (`linux-x64`) | Other architectures (`win32-arm64`, `linux-arm64`) do not use CUDA; macOS uses Metal |
+| **GPU Hardware** | NVIDIA GPU with Compute Capability `>= 7.5` (Turing and newer: GTX 16 / RTX 20 / T4, RTX 30 / A-series, RTX 40 / L4 / L40, H100, RTX 50) | AMD Radeon, Intel Arc / UHD / Iris Xe, and older NVIDIA GPUs (`< sm_75`, e.g. GTX 9xx / 10xx / Volta) fall back to CPU automatically without error |
+| **Driver & VRAM** | Standard NVIDIA driver supporting CUDA 11.8+ (R520+) and `>= 512 MiB` free VRAM | Missing driver, headless containers without GPU passthrough, or `< 512 MiB` free VRAM fall back to CPU automatically without error |
+| **Accelerated Workloads** | Batch document encoding (`lore pack install`, `lore index build`, `lore index rebuild`) and multi-input or long queries | Short single queries (`<= 64` tokens) stay on the CPU fast path to avoid GPU launch overhead; non-compute process cold-start delays are unaffected |
+| **Model & Compatibility** | Fixed 384-dimensional ModernBERT embedding model (`encodingId` unchanged) | Vectors match the CPU reference (`cos_sim >= 0.9995`), so existing semantic indexes remain compatible |
+
+When idle for 60 seconds, the runtime destroys its CUDA context and releases VRAM automatically; the next encoding request reloads transparently.
+
+To override automatic device selection, set `LORE_EMBED_DEVICE` before starting the Backend (or reload after changing it):
+
+- `auto` (default): use Metal on macOS or eligible NVIDIA CUDA on x64, falling back cleanly to CPU when unavailable.
+- `cpu`: force CPU execution without initializing a GPU context or allocating VRAM.
+- `cuda`: require NVIDIA CUDA on x64; loading fails explicitly instead of silently falling back to CPU if the host does not meet the requirements above.
+- `metal`: require Apple Metal on macOS; loading fails explicitly on other platforms.
 
 ## unload
 
