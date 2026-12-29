@@ -30,9 +30,19 @@ const inputs = [
 ];
 
 for (const threads of [2, 4, 8]) {
+  const checkNpuIdle = threads === 4 && process.argv.includes("--check-npu-idle");
   const child = spawnNode(
     executable,
-    ["--stdio", "--model", model, "--threads", String(threads), "--device", "auto"],
+    [
+      "--stdio",
+      "--model",
+      model,
+      "--threads",
+      String(threads),
+      "--device",
+      "auto",
+      ...(checkNpuIdle ? ["--idle-sleep-s", "1"] : []),
+    ],
     { stdio: ["pipe", "pipe", "pipe"] },
   );
   assert(child.stdin && child.stdout && child.stderr, "Expected stdio pipes for lore-model");
@@ -55,6 +65,13 @@ for (const threads of [2, 4, 8]) {
   try {
     await once(child, "spawn");
     const ready = await client.waitReady(AbortSignal.timeout(30_000));
+    if (checkNpuIdle) {
+      assert(await client.prepareNpu!(AbortSignal.timeout(120_000)), "Intel NPU must be available");
+      // Wait for the native idle notification, without sending an encode that would wake it.
+      const signal = AbortSignal.timeout(10_000);
+      while (client.npuReady) await once(child.stdout, "data", { signal });
+      assert(await client.prepareNpu!(AbortSignal.timeout(120_000)), "NPU did not wake after idle");
+    }
     let requests = 0;
     for (let repeat = 0; repeat < 5; repeat++) {
       for (const input of inputs) {

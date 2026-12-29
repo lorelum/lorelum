@@ -133,6 +133,13 @@ int run_stdio_server(
         if (!write_frame(OP_READY, ready_payload, sizeof(ready_payload))) _Exit(0);
     }
 
+    auto ensure_model = [&]() {
+        if (eng) return true;
+        err_buf[0] = '\0';
+        st = lore_embed_open(&opts, &eng, err_buf, sizeof(err_buf));
+        return st == LORE_EMBED_OK && eng != nullptr;
+    };
+
     std::vector<float> vec_buf;
     auto last_work = std::chrono::steady_clock::now();
 #ifdef LORE_INTEL_NPU
@@ -161,7 +168,7 @@ int run_stdio_server(
             if (eng != nullptr && idle_sleep_s > 0) {
                 auto wake_deadline = last_work + std::chrono::seconds(idle_sleep_s);
                 if (!req_cv.wait_until(lk, wake_deadline, [&]() { return !req_queue.empty(); })) {
-                    // Reclaim model/GPU/scratch memory after idle window; next OP_ENCODE wakes transparently.
+                    // Encoding and explicit NPU preparation both wake the idle model.
                     lk.unlock();
                     lore_embed_close(eng);
                     eng = nullptr;
@@ -191,8 +198,13 @@ int run_stdio_server(
 #ifdef LORE_INTEL_NPU
         if (req.op == OP_PREPARE_NPU) {
             if (compiler.joinable()) continue; // One completion satisfies all waiters.
-            if (npu_ready || !eng || !req.payload.empty() || opts.device != LORE_EMBED_DEVICE_AUTO) {
+            if (npu_ready || !req.payload.empty() || opts.device != LORE_EMBED_DEVICE_AUTO) {
                 write_frame(npu_ready ? OP_NPU_READY : OP_NPU_UNAVAILABLE, nullptr, 0);
+                continue;
+            }
+            if (!ensure_model()) {
+                std::fprintf(stderr, "NPU model reload after idle failed: %.160s\n", err_buf);
+                write_frame(OP_NPU_UNAVAILABLE, nullptr, 0);
                 continue;
             }
             preparing = true;
@@ -225,14 +237,10 @@ int run_stdio_server(
             continue;
         }
 
-        if (eng == nullptr) {
-            err_buf[0] = '\0';
-            st = lore_embed_open(&opts, &eng, err_buf, sizeof(err_buf));
-            if (st != LORE_EMBED_OK || !eng) {
-                write_error_frame(req_id, static_cast<uint32_t>(st),
-                                  err_buf[0] ? err_buf : "failed to reload model after idle sleep");
-                continue;
-            }
+        if (!ensure_model()) {
+            write_error_frame(req_id, static_cast<uint32_t>(st),
+                              err_buf[0] ? err_buf : "failed to reload model after idle sleep");
+            continue;
         }
 
         const uint32_t count = static_cast<uint32_t>(ptrs.size());
