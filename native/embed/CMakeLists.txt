@@ -16,8 +16,10 @@ find_package(Threads REQUIRED)
 set(CORE_SOURCES
     core/gguf.cpp
     core/tokenizer.cpp
+    core/spm_tokenizer.cpp
     core/plan.cpp
     core/engine.cpp
+    core/rerank_engine.cpp
 )
 
 set(BACKEND_SOURCES)
@@ -83,6 +85,7 @@ if(APPLE)
 
     list(APPEND BACKEND_SOURCES
         backends/cpu/accelerate_backend.cpp
+        backends/cpu/rerank_accelerate_backend.cpp
         backends/metal/metal_backend.mm
         "${METAL_HDR}"
     )
@@ -98,6 +101,7 @@ elseif(LORE_IS_X64)
         backends/cpu_x64/kernels_avx512.cpp
         backends/cpu_x64/kernels_avx512_vnni.cpp
         backends/cpu_x64/x64_backend.cpp
+        backends/cpu_x64/rerank_x64_backend.cpp
     )
     if(NOT MSVC)
         set_source_files_properties(

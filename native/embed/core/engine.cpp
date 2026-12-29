@@ -58,6 +58,10 @@ lore_embed_status lore_embed_open(
         copy_err(err, err_buf, err_buf_size);
         return LORE_EMBED_ERR_MODEL_FORMAT;
     }
+    if (eng->model.arch() != lore_embed::ModelArch::MODERN_BERT) {
+        copy_err("expected ModernBERT embedding model", err_buf, err_buf_size);
+        return LORE_EMBED_ERR_MODEL_FORMAT;
+    }
     if (!eng->tokenizer.init(eng->model, err)) {
         copy_err(err, err_buf, err_buf_size);
         return LORE_EMBED_ERR_MODEL_FORMAT;

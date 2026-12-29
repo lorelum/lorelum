@@ -36,6 +36,8 @@ enum FrameOp : uint8_t {
     OP_ERROR   = 4,
     OP_PING    = 5,
     OP_PONG    = 6,
+    OP_RERANK  = 7,
+    OP_SCORES  = 8,
 };
 
 inline void init_binary_stdio() {

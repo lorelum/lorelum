@@ -5,8 +5,10 @@
 #endif
 #include "../core/gguf.h"
 #include "../core/plan.h"
+#include "../core/spm_tokenizer.h"
 #include "../core/tokenizer.h"
 #include "../core/unicode_tables.h"
+#include "../include/lore_embed.h"
 
 #include <algorithm>
 #include <cmath>
@@ -328,17 +330,83 @@ void test_x64_isa_parity() {
 }
 #endif
 
+void test_q6_k_dequantization() {
+    using namespace lore_embed;
+    BlockQ6_K blk{};
+    std::memset(&blk, 0, sizeof(blk));
+    blk.d = f32_to_fp16_bits(0.5f);
+    for (int i = 0; i < 16; ++i) blk.scales[i] = static_cast<int8_t>(i - 8);
+    for (int i = 0; i < 128; ++i) blk.ql[i] = static_cast<uint8_t>((i & 0x0Fu) | (((i + 3) & 0x0Fu) << 4));
+    for (int i = 0; i < 64; ++i) blk.qh[i] = static_cast<uint8_t>(i & 0xFFu);
+
+    GgufTensor t{};
+    t.name = "test_q6k";
+    t.dims = {256, 1};
+    t.type = GgmlType::Q6_K;
+    t.data = reinterpret_cast<const uint8_t *>(&blk);
+    t.nbytes = sizeof(blk);
+
+    std::vector<float> out(256, 0.0f);
+    GgufModel::dequantize_row_f32(t, 0, out.data());
+
+    // Verify element 0: q1 = (ql[0] & 0xF) | ((qh[0] & 3) << 4) - 32 = 0 - 32 = -32; scale[0] = -8; d = 0.5
+    EXPECT_NEAR(out[0], 0.5f * (-8.0f) * (-32.0f), 1e-4);
+    // Verify element 32: q2 = (ql[32] & 0xF) | (((qh[0] >> 2) & 3) << 4) - 32 = 0 - 32 = -32; scale[2] = -6
+    EXPECT_NEAR(out[32], 0.5f * (-6.0f) * (-32.0f), 1e-4);
+    // Verify element 128 (second half): ql_2[0]=ql[64] (0), qh_2[0]=qh[32]=32 (bits 0..1 = 0), scale[8]=0
+    EXPECT_NEAR(out[128], 0.0f, 1e-4);
+}
+
+void test_rerank_model_optional_smoke() {
+    const char * path = std::getenv("LORE_TEST_RERANK_MODEL");
+    if (!path || path[0] == '\0') return;
+    lore_embed_options opts{};
+    opts.model_path = path;
+    opts.threads = 4;
+    opts.device = LORE_EMBED_DEVICE_AUTO;
+    opts.max_context = 512;
+
+    lore_rerank_engine * eng = nullptr;
+    char err[512] = {};
+    EXPECT_EQ(lore_rerank_open(&opts, &eng, err, sizeof(err)), LORE_EMBED_OK);
+    if (!eng) return;
+
+    const char * query = "Node.js backend PostgreSQL transaction timeout and deadlock retry";
+    const char * docs[2] = {
+        "Pack: backend-engineering | Stack: postgres, node\nTitle: Database Transaction Timeouts\nApplies when: Setting statement_timeout and lock_timeout for PostgreSQL backend transactions.",
+        "Pack: frontend-engineering | Stack: react, css\nTitle: React State Updates\nApplies when: Managing component rendering and CSS transitions in browser UI."
+    };
+    size_t dlens[2] = {std::strlen(docs[0]), std::strlen(docs[1])};
+
+    int32_t toks[512] = {};
+    size_t tok_n = 0;
+    EXPECT_EQ(lore_rerank_tokenize_pair(eng, query, std::strlen(query), docs[0], dlens[0], toks, 512, &tok_n), LORE_EMBED_OK);
+    EXPECT_TRUE(tok_n > 10 && tok_n <= 512);
+    EXPECT_EQ(toks[0], 0);
+    EXPECT_EQ(toks[tok_n - 1], 2);
+
+    float scores[2] = {};
+    EXPECT_EQ(lore_rerank_score_batch(eng, query, std::strlen(query), docs, dlens, 2, scores, err, sizeof(err)), LORE_EMBED_OK);
+    std::cout << "RERANK_SMOKE relevant=" << scores[0] << " irrelevant=" << scores[1] << " tokens=" << tok_n << "\n";
+    EXPECT_TRUE(std::isfinite(scores[0]) && std::isfinite(scores[1]));
+    EXPECT_TRUE(scores[0] > scores[1] + 2.0f);
+
+    lore_rerank_close(eng);
+}
+
 } // namespace
 
 int main() {
     test_unicode_tables();
     test_varlen_swa_cls_pruning();
     test_cpu_math_kernels();
+    test_q6_k_dequantization();
     test_query_pool_consecutive_dispatch();
     test_gguf_rejects_invalid_files();
 #if (defined(__x86_64__) || defined(_M_X64)) && !defined(__APPLE__)
     test_x64_isa_parity();
 #endif
+    test_rerank_model_optional_smoke();
     if (g_failures > 0) {
         std::cerr << g_failures << " test assertion(s) failed\n";
         return 1;

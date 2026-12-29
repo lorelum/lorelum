@@ -5,6 +5,11 @@ This directory configures the build recipes used to produce Lorelum's first-part
 - `darwin-arm64` builds `native/embed` with Apple Metal GPU acceleration (plus Metal+Accelerate heterogeneous batching and an L2-resident Q4_0 CPU fast path for short queries) over a framed binary `stdin/stdout` pipe (`lore-model --stdio`). It links only macOS system libraries and frameworks (`Metal`, `MetalPerformanceShaders`, `Accelerate`, `Foundation`, `CoreFoundation`, `libobjc`, `libc++`, `libSystem`).
 - `linux-x64` and `win32-x64` build `native/embed` with a single-binary pure-CPU x86-64 multi-ISA runtime dispatcher (`CPUID + XGETBV`): `AVX-512 VNNI -> AVX-512 -> AVX-VNNI -> AVX2 -> SSE4.2 -> Scalar`, over the same framed binary `stdin/stdout` pipe (`lore-model --stdio`). Core, dispatch, and CLI translation units compile at baseline x86-64 (SSE2 only) while each SIMD kernel tier lives in an isolated translation unit so older CPUs never hit `SIGILL`. `LORE_EMBED_CPU_LEVEL=scalar|sse42|avx2|avx2_vnni|avx512|avx512_vnni` overrides the selected tier (always capped to host-supported ISAs).
 
+On all three platforms, `lore-model --stdio` supports two execution modes via `--mode embed|rerank` (default `embed`):
+
+- `--mode embed` runs ModernBERT bi-encoder embedding (`OP_EMBED_BATCH` -> `OP_VECTORS`).
+- `--mode rerank` runs XLM-RoBERTa / BERT cross-encoder sequence classification (`OP_RERANK = 7` -> `OP_SCORES = 8`) with built-in SentencePiece Unigram (`t5`) tokenization (XCDA `precompiled_charsmap` + Viterbi DP) and `Q6_K` embedding table dequantization, sharing the same 60-second idle model/context reclamation policy in an independent daemon-managed process.
+
 On all three platforms, a dedicated `stdin` reader thread in `--stdio` mode exits immediately with `_Exit(0)` when the daemon closes `stdin` or dies (including mid-batch); direct invocations such as `lore-model --version` do not enter `--stdio` mode and are unaffected by closed `stdin`.
 
 Build and validate the host's native artifact (macOS arm64, Linux x64, Windows x64):

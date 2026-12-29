@@ -8,11 +8,17 @@
 
 namespace lore_embed {
 
+enum class ModelArch : uint32_t {
+    MODERN_BERT   = 0,
+    BERT_RERANKER = 1,
+};
+
 enum class GgmlType : uint32_t {
     F32  = 0,
     F16  = 1,
     Q4_0 = 2,
     Q8_0 = 8,
+    Q6_K = 14,
 };
 
 struct __attribute__((packed)) BlockQ4_0 {
@@ -26,6 +32,14 @@ struct __attribute__((packed)) BlockQ8_0 {
     int8_t   qs[32];
 };
 static_assert(sizeof(BlockQ8_0) == 34, "BlockQ8_0 must be 34 bytes");
+
+struct __attribute__((packed)) BlockQ6_K {
+    uint8_t  ql[128];
+    uint8_t  qh[64];
+    int8_t   scales[16];
+    uint16_t d;
+};
+static_assert(sizeof(BlockQ6_K) == 210, "BlockQ6_K must be 210 bytes");
 
 struct GgufTensor {
     std::string           name;
@@ -50,19 +64,28 @@ struct ModernBertHParams {
     float    rope_freq_base_swa = 160000.0f;
     float    norm_eps = 1e-5f;
     uint32_t pooling_type = 2; /* 2 = CLS */
+    bool     causal = false;
     int32_t  bos_token_id = -1;
     int32_t  eos_token_id = -1;
     int32_t  pad_token_id = -1;
+    int32_t  unk_token_id = -1;
+    int32_t  sep_token_id = -1;
+    int32_t  cls_token_id = -1;
     bool     add_bos = true;
     bool     add_eos = true;
+    bool     add_space_prefix = true;
+    bool     remove_extra_whitespaces = true;
     std::string hidden_activation;
+    std::string tokenizer_model;
     std::string tokenizer_pre;
 };
 
 struct TokenizerMetadata {
     std::vector<std::string> tokens;
+    std::vector<float>       scores;
     std::vector<int32_t>     token_types;
     std::vector<std::string> merges;
+    std::vector<uint8_t>     precompiled_charsmap;
 };
 
 class GgufModel {
@@ -75,11 +98,12 @@ public:
 
     bool load(const std::string & path, std::string & err);
 
+    ModelArch                 arch() const { return arch_; }
     const ModernBertHParams & hparams() const { return hparams_; }
     const TokenizerMetadata & tokenizer_meta() const { return tok_meta_; }
     const GgufTensor *        find_tensor(const std::string & name) const;
 
-    /* Dequantize a 1D or 2D tensor (F32 / F16 / Q8_0 / Q4_0) into row-major float32 [rows, cols]. */
+    /* Dequantize a 1D or 2D tensor (F32 / F16 / Q8_0 / Q4_0 / Q6_K) into row-major float32 [rows, cols]. */
     static bool dequantize_to_f32(const GgufTensor & t, std::vector<float> & out, std::string & err);
     /* Dequantize a 2D tensor into row-major fp16 [rows, cols] (stored as uint16_t IEEE-754 half). */
     static bool dequantize_to_f16(const GgufTensor & t, std::vector<uint16_t> & out, std::string & err);
@@ -89,6 +113,7 @@ public:
 private:
     void * mapped_ptr_ = nullptr;
     size_t mapped_size_ = 0;
+    ModelArch         arch_ = ModelArch::MODERN_BERT;
     ModernBertHParams hparams_;
     TokenizerMetadata tok_meta_;
     std::unordered_map<std::string, GgufTensor> tensors_;
