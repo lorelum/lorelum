@@ -4,10 +4,12 @@ import type { EffectivePractice } from "../local-store";
 import { canonicalizePractice } from "../local-store/model";
 import { InvalidQueryRequestError } from "./errors";
 import {
+  blendRerankWithStage1,
   DEFAULT_RERANK_CANDIDATE_WIDTH,
   formatRerankCard,
   resolveRerankCandidateWidth,
   resolveRerankedSelection,
+  type RerankCandidate,
 } from "./rerank";
 import type { QueryPractice } from "./result";
 
@@ -112,4 +114,30 @@ test("resolveRerankedSelection enforces canonical Stage-1 snapshot ownership, de
   expect(resolved.map((p) => p.practiceId)).toEqual(["pack.second", "pack.first", "pack.third"]);
   expect(resolved[0]).toBe(second);
   expect(resolved[0]!.practice.title).toBe("Canonical Second");
+});
+
+test("blendRerankWithStage1 applies deterministic 3:1 RRF blending and validates inputs", () => {
+  const candidates: RerankCandidate[] = [
+    { practiceId: "pack.a", stage1Rank: 0, cardText: "card a" },
+    { practiceId: "pack.b", stage1Rank: 1, cardText: "card b" },
+    { practiceId: "pack.c", stage1Rank: 2, cardText: "card c" },
+  ];
+
+  // Strong Stage-2 inversion promotes pack.c to rank 0 under 3:1 RRF.
+  const blended = blendRerankWithStage1(candidates, [-2.0, 0.5, 4.0]);
+  expect(blended.map((item) => item.practiceId)).toEqual(["pack.c", "pack.b", "pack.a"]);
+  expect(blended[0]!.score).toBeGreaterThan(blended[1]!.score!);
+
+  // Tied Stage-2 scores fall back deterministically to Stage-1 rank.
+  const tied = blendRerankWithStage1(candidates, [1.0, 1.0, 1.0]);
+  expect(tied.map((item) => item.practiceId)).toEqual(["pack.a", "pack.b", "pack.c"]);
+
+  expect(blendRerankWithStage1([], [])).toEqual([]);
+  expect(() => blendRerankWithStage1(candidates, [1.0])).toThrow(InvalidQueryRequestError);
+  expect(() => blendRerankWithStage1(candidates, [1.0, Number.NaN, 0.0])).toThrow(
+    InvalidQueryRequestError,
+  );
+  expect(() => blendRerankWithStage1(candidates, [1, 2, 3], { k: 0 })).toThrow(
+    InvalidQueryRequestError,
+  );
 });

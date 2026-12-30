@@ -22,6 +22,8 @@ import { createBackendApp } from "../../app";
 import { createBackendService } from "../backend/service";
 import { PROTOCOL_VERSION } from "../../protocol/constants";
 import { DEFAULT_BACKEND_SETTINGS } from "../../config/model";
+import { resolveRerankerConfig } from "../../config/reranker";
+import { createRerankerService } from "../reranker";
 import { ContentAddressedSemanticRuntime } from "./content-addressed-semantic-runtime";
 
 const encodingId = "c".repeat(64);
@@ -1490,3 +1492,117 @@ test.each(
     }
   },
 );
+
+test("opt-in reranker applies only to complete rrf60 queries, bypasses vector mode, and degrades losslessly", async () => {
+  const cacheRoot = await mkdtemp(join(tmpdir(), "lore-semantic-rerank-"));
+  const identity = {
+    rootBinding: "rerank-store",
+    generation: 1,
+    effectiveRevision: 1,
+    manifestDigest: "a".repeat(64),
+  };
+  const practices = [storePractice("pack.alpha"), storePractice("pack.beta")];
+  let rerankCalls = 0;
+  let shouldFail = false;
+
+  const reranker = createRerankerService({
+    config: resolveRerankerConfig({
+      enabled: true,
+      provider: "responses",
+      baseUrl: "https://api.example.test/v1",
+      model: "gpt-4o-mini",
+    }),
+    fetchImpl: async () => {
+      rerankCalls += 1;
+      if (shouldFail) return new Response("unavailable", { status: 503 });
+      return new Response(JSON.stringify({ output_text: '{"ranked_indices":[1, 0]}' }), {
+        status: 200,
+      });
+    },
+  });
+
+  const runtime = new ContentAddressedSemanticRuntime(
+    {
+      readSnapshotIdentity: async () => identity,
+      readEffectivePracticeSnapshot: async () => ({ identity, practices }),
+    },
+    { encodingId, dimensions: 2 },
+    {
+      maxBatchSize: 8,
+      async embed(inputs) {
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    },
+    {
+      maxBatchSize: 8,
+      async embed(inputs) {
+        return { encodingId, vectors: inputs.map(() => [1, 0]) };
+      },
+    },
+    {
+      beginModelPreparation() {
+        throw new Error("Unexpected model preparation");
+      },
+      async waitModelPreparation() {
+        throw new Error("Unexpected model preparation");
+      },
+    },
+    undefined,
+    undefined,
+    reranker,
+  );
+
+  const root = { rootPath: "/isolated/rerank-store" };
+  const target = {
+    kind: "store" as const,
+    cacheRoot,
+    retrievalMethod: "multi-view-vector" as const,
+  };
+  try {
+    await runtime.build(root, target);
+    await runtime.waitForIdle();
+
+    // Explicit vector ranking bypasses reranker completely.
+    const vectorOnly = await runtime.query(
+      root,
+      target,
+      { text: "guidance" },
+      { maxWaitMs: 0, minCoveragePercent: 100, ranking: "vector" },
+    );
+    expect(rerankCalls).toBe(0);
+    expect(vectorOnly).toMatchObject({
+      coverage: "complete",
+      results: [{ practiceId: "pack.alpha" }, { practiceId: "pack.beta" }],
+    });
+
+    // Complete rrf60 applies the opt-in reranker and promotes pack.beta ahead of pack.alpha.
+    const reranked = await runtime.query(
+      root,
+      target,
+      { text: "guidance" },
+      { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" },
+    );
+    expect(rerankCalls).toBe(1);
+    expect(reranked).toMatchObject({
+      coverage: "complete",
+      results: [{ practiceId: "pack.beta" }, { practiceId: "pack.alpha" }],
+    });
+
+    // Upstream failure degrades losslessly back to Stage-1 ordering.
+    shouldFail = true;
+    const degraded = await runtime.query(
+      root,
+      target,
+      { text: "guidance" },
+      { maxWaitMs: 0, minCoveragePercent: 100, ranking: "rrf60" },
+    );
+    expect(rerankCalls).toBe(2);
+    expect(degraded).toMatchObject({
+      coverage: "complete",
+      results: [{ practiceId: "pack.alpha" }, { practiceId: "pack.beta" }],
+    });
+  } finally {
+    await runtime.waitForIdle();
+    await rm(cacheRoot, { recursive: true, force: true });
+  }
+});

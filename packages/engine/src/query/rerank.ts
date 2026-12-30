@@ -4,6 +4,15 @@ import type { QueryPractice } from "./result";
 
 /** Default Stage-1 candidate pool width passed to a Stage-2 reranker when attached. */
 export const DEFAULT_RERANK_CANDIDATE_WIDTH = 15;
+export const DEFAULT_RERANK_BLEND_WEIGHT = 3;
+export const DEFAULT_STAGE1_BLEND_WEIGHT = 1;
+export const DEFAULT_RERANK_RRF_K = 60;
+
+export interface RerankBlendOptions {
+  readonly rerankWeight?: number;
+  readonly stage1Weight?: number;
+  readonly k?: number;
+}
 
 /**
  * Immutable candidate DTO passed across the Stage-2 reranking boundary.
@@ -73,6 +82,71 @@ export function formatRerankCard(effective: EffectivePractice): string {
     `Applies when: ${practice.applies_when}`,
     ...(antiPatternNames.length > 0 ? [`Anti-patterns: ${antiPatternNames}`] : []),
   ].join("\n");
+}
+
+/**
+ * Blend Stage-2 reranker scores with Stage-1 rankings via deterministic weighted RRF
+ * (default 3:1 with k=60). Tie-breaks deterministically by raw score descending, Stage-1 rank
+ * ascending, then locale-independent Practice ID ascending.
+ */
+export function blendRerankWithStage1(
+  candidates: readonly RerankCandidate[],
+  rawScores: readonly number[],
+  options: RerankBlendOptions = {},
+): readonly RerankResultItem[] {
+  if (candidates.length === 0) return [];
+  if (rawScores.length !== candidates.length) {
+    throw new InvalidQueryRequestError("Rerank score count must match candidate count");
+  }
+  const rerankWeight = options.rerankWeight ?? DEFAULT_RERANK_BLEND_WEIGHT;
+  const stage1Weight = options.stage1Weight ?? DEFAULT_STAGE1_BLEND_WEIGHT;
+  const k = options.k ?? DEFAULT_RERANK_RRF_K;
+  if (
+    !Number.isFinite(rerankWeight) ||
+    rerankWeight < 0 ||
+    !Number.isFinite(stage1Weight) ||
+    stage1Weight < 0 ||
+    !Number.isFinite(k) ||
+    k <= 0
+  ) {
+    throw new InvalidQueryRequestError("Rerank blend parameters must be valid finite numbers");
+  }
+
+  const scored = candidates.map((candidate, index) => {
+    const rawScore = rawScores[index]!;
+    if (!Number.isFinite(rawScore)) {
+      throw new InvalidQueryRequestError("Rerank scores must be finite numbers");
+    }
+    return { candidate, rawScore };
+  });
+
+  const byRerank = [...scored].sort((left, right) => {
+    if (right.rawScore !== left.rawScore) return right.rawScore - left.rawScore;
+    if (left.candidate.stage1Rank !== right.candidate.stage1Rank) {
+      return left.candidate.stage1Rank - right.candidate.stage1Rank;
+    }
+    return left.candidate.practiceId < right.candidate.practiceId
+      ? -1
+      : left.candidate.practiceId > right.candidate.practiceId
+        ? 1
+        : 0;
+  });
+
+  const blended = byRerank.map((entry, rerankRank) => ({
+    practiceId: entry.candidate.practiceId,
+    rawScore: entry.rawScore,
+    stage1Rank: entry.candidate.stage1Rank,
+    score: rerankWeight / (k + rerankRank) + stage1Weight / (k + entry.candidate.stage1Rank),
+  }));
+
+  blended.sort((left, right) => {
+    if (right.score !== left.score) return right.score - left.score;
+    if (right.rawScore !== left.rawScore) return right.rawScore - left.rawScore;
+    if (left.stage1Rank !== right.stage1Rank) return left.stage1Rank - right.stage1Rank;
+    return left.practiceId < right.practiceId ? -1 : left.practiceId > right.practiceId ? 1 : 0;
+  });
+
+  return blended.map(({ practiceId, score }) => ({ practiceId, score }));
 }
 
 /**

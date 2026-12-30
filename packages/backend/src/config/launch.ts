@@ -2,6 +2,11 @@ import { isAbsolute } from "node:path";
 import { z } from "zod";
 import { BackendError } from "../protocol/errors";
 import type { Environment } from "./model";
+import {
+  resolveRerankerConfig,
+  stripRerankerSecrets,
+  type ResolvedRerankerConfig,
+} from "./reranker";
 
 const launchKeys = [
   "LORELUM_BACKEND_DIRECTORY",
@@ -9,6 +14,8 @@ const launchKeys = [
   "LORELUM_BACKEND_PORT",
   "LORELUM_BACKEND_LOG_DIRECTORY",
 ] as const;
+const RERANKER_CONFIG_LAUNCH_ENV = "LORELUM_BACKEND_RERANKER_CONFIG";
+const RERANKER_API_KEY_LAUNCH_ENV = "LORELUM_BACKEND_RERANKER_API_KEY";
 const launchSchema = z.strictObject({
   runtimeDirectory: z.string().min(1).refine(isAbsolute),
   instanceId: z.string().regex(/^[a-f0-9-]{36}$/),
@@ -73,10 +80,46 @@ export function platformEnvironment(environment: Environment = process.env): Nod
   return selected;
 }
 
+export interface DaemonRerankerLaunch {
+  readonly config: ResolvedRerankerConfig;
+  readonly apiKey?: string;
+}
+
+export function consumeDaemonRerankerLaunch(
+  environment: NodeJS.ProcessEnv = process.env,
+): DaemonRerankerLaunch {
+  const rawConfig = environment[RERANKER_CONFIG_LAUNCH_ENV];
+  const rawApiKey = environment[RERANKER_API_KEY_LAUNCH_ENV]?.trim();
+  delete environment[RERANKER_CONFIG_LAUNCH_ENV];
+  delete environment[RERANKER_API_KEY_LAUNCH_ENV];
+  let parsed: unknown;
+  if (rawConfig !== undefined) {
+    try {
+      parsed = JSON.parse(rawConfig) as unknown;
+    } catch (error) {
+      throw new BackendError("backend.unauthorized", { cause: error });
+    }
+  }
+  const config = resolveRerankerConfig(parsed);
+  if (config.apiKey !== undefined) {
+    throw new BackendError("backend.unauthorized");
+  }
+  return Object.freeze({
+    config,
+    ...(rawApiKey ? { apiKey: rawApiKey } : {}),
+  });
+}
+
 export function daemonEnvironment(
   launch: DaemonLaunch,
   environment: Environment = process.env,
+  options?: {
+    readonly reranker?: ResolvedRerankerConfig;
+    readonly rerankerApiKey?: string;
+  },
 ): NodeJS.ProcessEnv {
+  const sanitizedReranker =
+    options?.reranker?.enabled === true ? stripRerankerSecrets(options.reranker) : undefined;
   return {
     ...platformEnvironment(environment),
     LORELUM_BACKEND_DIRECTORY: launch.runtimeDirectory,
@@ -85,5 +128,11 @@ export function daemonEnvironment(
     ...(launch.logDirectory === undefined
       ? {}
       : { LORELUM_BACKEND_LOG_DIRECTORY: launch.logDirectory }),
+    ...(sanitizedReranker === undefined
+      ? {}
+      : { [RERANKER_CONFIG_LAUNCH_ENV]: JSON.stringify(sanitizedReranker) }),
+    ...(sanitizedReranker === undefined || options?.rerankerApiKey === undefined
+      ? {}
+      : { [RERANKER_API_KEY_LAUNCH_ENV]: options.rerankerApiKey }),
   };
 }

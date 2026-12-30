@@ -16,9 +16,14 @@ export type {
 export * from "./artifacts";
 export { queryContentAddressedKeyword } from "./keyword/content-addressed-query";
 export {
+  blendRerankWithStage1,
+  DEFAULT_RERANK_BLEND_WEIGHT,
   DEFAULT_RERANK_CANDIDATE_WIDTH,
+  DEFAULT_RERANK_RRF_K,
+  DEFAULT_STAGE1_BLEND_WEIGHT,
   formatRerankCard,
   type QueryRerankerPort,
+  type RerankBlendOptions,
   type RerankCandidate,
   type RerankOptions,
   type RerankRequest,

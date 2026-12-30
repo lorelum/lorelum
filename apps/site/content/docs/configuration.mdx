@@ -18,6 +18,7 @@ Lorelum works out of the box with no config file. User-level settings live in `~
 | Control `lore query` text view | `query.textView` | `summary` | Next query |
 | Bound query wait / allow partial results | `query.maxWaitMs`, `query.minCoveragePercent` | `3000`, `0` | Next query |
 | Use a local model file or HTTPS mirror | `embedding.*` | Auto-download | Restart Backend |
+| Enable an optional custom API Stage-2 reranker | `reranker.*` | Disabled (`false`) | Restart Backend |
 | Adjust Backend timeouts | `backend.*` or `LORELUM_BACKEND_*_MS` | `10000` / `5000` / `5000` | Restart Backend |
 | Set persistent log level | `logging.level` | `info` (effective) | Next call / restart Backend |
 | Silence broad trigger-path validation warnings | `validate.warnBroadTriggerPaths` | `true` | Next `lore validate` |
@@ -113,8 +114,8 @@ Derived query caches live under `~/.lorelum/cache` (override per command with `-
 
 ```yaml
 query:
-  maxWaitMs: 3000          # 0–120000 ms
-  minCoveragePercent: 0    # 0–100 %
+  maxWaitMs: 3000 # 0–120000 ms
+  minCoveragePercent: 0 # 0–100 %
 ```
 
 If indexing exceeds `maxWaitMs`, background indexing continues; when indexed progress meets `minCoveragePercent`, `query` may return a `partial` result (pass `--require-complete` to reject partial results within the wait budget—if still incomplete, `query` returns `preparing` or `indexing`).
@@ -144,15 +145,41 @@ embedding:
 | `embedding.download.stallTimeoutSeconds` | `60` | Stall timeout with zero bytes received. |
 | `embedding.download.maxAttempts` | `3` | Retries for transient network errors. |
 
-Restart the Backend (`lore backend stop && lore backend start`) after changing `embedding.*` or `backend.*`.
+Restart the Backend (`lore backend stop && lore backend start`) after changing `embedding.*`, `reranker.*`, or `backend.*`.
+
+## Optional Stage-2 reranker
+
+Stage-2 reranking is **disabled by default** (`reranker.enabled: false`), so Lorelum never sends queries or candidate summaries to an external reranker endpoint unless you opt in. When enabled, Lorelum sends the query and top Stage-1 candidate summaries (never full Practice bodies) to your configured endpoint on complete `rrf60` semantic queries, blends the ranking via 3:1 RRF, and falls back losslessly to Stage-1 if the endpoint times out or fails.
+
+```yaml
+reranker:
+  enabled: true
+  provider: responses # responses (default) | rerank
+  baseUrl: https://api.openai.com/v1
+  model: gpt-4o-mini
+  apiKeyEnv: OPENAI_API_KEY
+  timeoutMs: 3000
+  candidateWidth: 15
+```
+
+| Key | Default | Purpose |
+| --- | --- | --- |
+| `reranker.enabled` | `false` | Opt-in toggle for Stage-2 reranking. |
+| `reranker.provider` | `responses` | `responses` (`POST <baseUrl>/responses`, OpenAI Responses API) or `rerank` (`POST <baseUrl>/rerank`, standard HTTP rerank API). |
+| `reranker.baseUrl` | Unset | Required when enabled. Accepts `https://` URLs or loopback `http://` (`localhost`, `127.0.0.1`, `[::1]`) without embedded credentials, query strings, or fragments. |
+| `reranker.model` | Unset | Required when enabled. Target model identifier passed to the endpoint. |
+| `reranker.apiKeyEnv` | Unset | Optional environment variable name read at Backend start and forwarded only to the Backend process (never persisted in runtime state or logs). |
+| `reranker.apiKey` | Unset | Optional inline API key fallback when `apiKeyEnv` is unset or empty (never written to runtime state or logs). |
+| `reranker.timeoutMs` | `3000` | Per-query rerank timeout (`100–60000` ms), bounded inside `backend.requestTimeoutMs` so timeouts fall back cleanly to Stage-1. Raise `backend.requestTimeoutMs` as well if you need a larger rerank budget. |
+| `reranker.candidateWidth` | `15` | Stage-1 candidate count passed to the reranker (`2–64`). |
 
 ## Backend timeouts
 
 ```yaml
 backend:
-  startupTimeoutMs: 10000   # 1–120000 ms
-  requestTimeoutMs: 5000    # 1–120000 ms
-  shutdownTimeoutMs: 5000   # 1–120000 ms
+  startupTimeoutMs: 10000 # 1–120000 ms
+  requestTimeoutMs: 5000 # 1–120000 ms
+  shutdownTimeoutMs: 5000 # 1–120000 ms
 ```
 
 Equivalent environment variables override YAML values: `LORELUM_BACKEND_STARTUP_TIMEOUT_MS`, `LORELUM_BACKEND_REQUEST_TIMEOUT_MS`, and `LORELUM_BACKEND_SHUTDOWN_TIMEOUT_MS`. Read once at Backend startup.
@@ -185,14 +212,14 @@ Automatic deterministic triggers are configured exclusively in user-level `~/.lo
 
 ```yaml
 triggers:
-  mode: off                # off (default) | hint | inject | auto
+  mode: off # off (default) | hint | inject | auto
   events:
-    before_commit: auto    # off | hint | inject | gate | auto
+    before_commit: auto # off | hint | inject | gate | auto
     before_push: gate
     before_delivery:
-      scope: read-only     # read-only (default) | all
-      mode: hint           # hint (default) | gate
-  paths: off               # off | hint | inject | auto
+      scope: read-only # read-only (default) | all
+      mode: hint # hint (default) | gate
+  paths: off # off | hint | inject | auto
   packs:
     some-noisy-pack: off
   practices:

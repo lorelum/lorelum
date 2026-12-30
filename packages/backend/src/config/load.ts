@@ -20,6 +20,7 @@ import {
 } from "./model";
 import { backendConfigError, backendDocumentError } from "./failure";
 import { resolveEmbeddingConfig } from "./embedding";
+import { resolveRerankerConfig } from "./reranker";
 
 const settingsSource = backendSettingsSchema.partial();
 const environmentKeys = {
@@ -175,6 +176,10 @@ export async function loadBackendConfig(
     kind: "file",
     path: configFile,
   });
+  const reranker = resolveRerankerConfig(document.reranker, {
+    kind: "file",
+    path: configFile,
+  });
   return Object.freeze({
     runtimeDirectory: defaultRuntimeDirectory(homeDirectory),
     settings: resolveSettings([
@@ -187,5 +192,6 @@ export async function loadBackendConfig(
       { value: options.overrides, source: { kind: "override", label: "Backend overrides" } },
     ]),
     embedding,
+    reranker,
   });
 }
