@@ -18,7 +18,8 @@ Lorelum 开箱即用，无需先建配置文件。需要自定义时，编辑用
 | 控制 `lore query` 文本视图 | `query.textView` | `summary` | 下次 query |
 | 控制查询等待时间与部分覆盖率 | `query.maxWaitMs`、`query.minCoveragePercent` | `3000`、`0` | 下次 query |
 | 指定本地模型路径或下载镜像 | `embedding.*` | 自动下载 | 重启 Backend |
-| 开启可选的自定义 API Stage-2 精排 | `reranker.*` | 关闭（`false`） | 重启 Backend |
+| 配置外部模型 Provider（`providers.<name>`） | `providers.*` | 内置 `deepseek` | 重启 Backend |
+| 开启可选的 Stage-2 精排 | `reranker.*` | 关闭（`false`） | 重启 Backend |
 | 调整 Backend 超时 | `backend.*` 或 `LORELUM_BACKEND_*_MS` | `10000` / `5000` / `5000` | 重启 Backend |
 | 设置持久日志级别 | `logging.level` | `info` | 下次调用 / 重启 Backend |
 | 关闭过宽触发路径的校验提醒 | `validate.warnBroadTriggerPaths` | `true` | 下次 `lore validate` |
@@ -145,31 +146,42 @@ embedding:
 | `embedding.download.stallTimeoutSeconds` | `60` | 持续无字节到达的超时秒数。 |
 | `embedding.download.maxAttempts` | `3` | 临时网络错误重试次数。 |
 
-修改 `embedding.*`、`reranker.*` 或 `backend.*` 后，运行 `lore backend stop && lore backend start` 重启 Backend 生效。
+修改 `embedding.*`、`providers.*`、`reranker.*` 或 `backend.*` 后，运行 `lore backend stop && lore backend start` 重启 Backend 生效。
 
-## 可选 Stage-2 精排（Reranker）
+## 模型 Provider 与可选 Stage-2 精排
 
-Stage-2 精排**默认关闭**（`reranker.enabled: false`），未显式开启时不会向任何外部精排服务发送查询词或候选摘要。开启后，仅对完整的 `rrf60` 语义查询将查询词与 Stage-1 候选摘要卡片（不含完整正文）发往自定义端点，使用 3:1 RRF 融合排序；端点超时或失败时自动无损回退 Stage-1 结果。
+外部 API 连接信息独立配置在顶层 `providers.<name>` 下，与具体功能配置解耦。默认内置 `deepseek` Provider（`type: responses`、`baseUrl: https://api.deepseek.com/v1`、`apiKeyEnv: DEEPSEEK_API_KEY`），但 Stage-2 精排**默认关闭**（`reranker.enabled: false`），未显式开启时不会向任何外部精排服务发送查询词或候选摘要。
+
+开启后，仅对完整的 `rrf60` 语义查询将查询词与 Stage-1 候选摘要卡片（不含完整正文）发往所选 Provider，使用 3:1 RRF 融合排序；端点超时或失败时自动无损回退 Stage-1 结果。
 
 ```yaml
+providers:
+  deepseek:
+    type: responses # responses（默认）| rerank
+    baseUrl: https://api.deepseek.com/v1
+    apiKeyEnv: DEEPSEEK_API_KEY
+  # 可选自定义 Provider 示例：
+  # local-rerank:
+  #   type: rerank
+  #   baseUrl: http://127.0.0.1:8000/v1
+
 reranker:
   enabled: true
-  provider: responses # responses（默认）| rerank
-  baseUrl: https://api.openai.com/v1
-  model: gpt-4o-mini
-  apiKeyEnv: OPENAI_API_KEY
+  provider: deepseek # 引用 providers.<name>
+  model: deepseek-flash
   timeoutMs: 3000
   candidateWidth: 15
 ```
 
 | 字段 | 默认值 | 用途 |
 | --- | --- | --- |
+| `providers.<name>.type` | `responses` | `responses`（`POST <baseUrl>/responses`，OpenAI Responses API）或 `rerank`（`POST <baseUrl>/rerank`，标准 HTTP Rerank API）。 |
+| `providers.<name>.baseUrl` | `https://api.deepseek.com/v1`（`deepseek`） | 自定义 Provider 必填。支持 `https://` 地址或本机回环 `http://`（`localhost`、`127.0.0.1`、`[::1]`），禁止内嵌凭据、查询参数或 fragment。 |
+| `providers.<name>.apiKeyEnv` | `DEEPSEEK_API_KEY`（`deepseek`） | 可选环境变量名；仅在启动 Backend 时读取并传递给后台进程，不写入运行态文件或日志。 |
+| `providers.<name>.apiKey` | 未设置 | 可选内联 API Key（`apiKeyEnv` 未设置或为空时生效），同样不写入运行态文件或日志。 |
 | `reranker.enabled` | `false` | Stage-2 精排开关，默认关闭。 |
-| `reranker.provider` | `responses` | `responses`（`POST <baseUrl>/responses`，OpenAI Responses API）或 `rerank`（`POST <baseUrl>/rerank`，标准 HTTP Rerank API）。 |
-| `reranker.baseUrl` | 未设置 | 开启时必填。支持 `https://` 地址或本机回环 `http://`（`localhost`、`127.0.0.1`、`[::1]`），禁止内嵌凭据、查询参数或 fragment。 |
-| `reranker.model` | 未设置 | 开启时必填，传给目标端点的模型名。 |
-| `reranker.apiKeyEnv` | 未设置 | 可选环境变量名；仅在启动 Backend 时读取并传递给后台进程，不写入运行态文件或日志。 |
-| `reranker.apiKey` | 未设置 | 可选内联 API Key（`apiKeyEnv` 未设置或为空时生效），同样不写入运行态文件或日志。 |
+| `reranker.provider` | `deepseek` | 引用的 `providers` 名称。 |
+| `reranker.model` | `deepseek-flash` | 传给所选 Provider 的模型名。 |
 | `reranker.timeoutMs` | `3000` | 单次精排超时毫秒数（`100–60000`），受限于 `backend.requestTimeoutMs` 以确保超时能干净回退 Stage-1；如需更高预算请同步调大 `backend.requestTimeoutMs`。 |
 | `reranker.candidateWidth` | `15` | 送入精排的 Stage-1 候选数量（`2–64`）。 |
 

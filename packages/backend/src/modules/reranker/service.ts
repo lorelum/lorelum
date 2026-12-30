@@ -5,7 +5,10 @@ import {
   type RerankResultItem,
 } from "@lorelum/engine";
 import { noopEmitter, type LogEmitter } from "@lorelum/log";
-import type { ResolvedRerankerConfig } from "../../config/reranker";
+import {
+  DEFAULT_RERANKER_SETTINGS,
+  type ResolvedRerankerRuntimeConfig,
+} from "../../config/reranker";
 import { createHttpRerankProvider } from "./http-rerank-provider";
 import { createResponsesRerankProvider } from "./responses-provider";
 import {
@@ -16,7 +19,7 @@ import {
 } from "./types";
 
 export interface RerankerServiceOptions {
-  readonly config: ResolvedRerankerConfig;
+  readonly runtime?: ResolvedRerankerRuntimeConfig;
   readonly apiKey?: string;
   readonly provider?: RerankScoreProvider;
   readonly fetchImpl?: RerankFetch;
@@ -24,16 +27,15 @@ export interface RerankerServiceOptions {
 }
 
 function buildProvider(options: RerankerServiceOptions): RerankScoreProvider | undefined {
-  if (!options.config.enabled) return undefined;
+  if (options.runtime === undefined) return undefined;
   if (options.provider !== undefined) return options.provider;
-  if (options.config.baseUrl === undefined || options.config.model === undefined) return undefined;
   const providerOptions = {
-    baseUrl: options.config.baseUrl,
-    model: options.config.model,
+    baseUrl: options.runtime.baseUrl,
+    model: options.runtime.model,
     ...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
     ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
   };
-  return options.config.provider === "rerank"
+  return options.runtime.providerType === "rerank"
     ? createHttpRerankProvider(providerOptions)
     : createResponsesRerankProvider(providerOptions);
 }
@@ -60,8 +62,9 @@ export function createRerankerService(options: RerankerServiceOptions): Reranker
   const diagnostics = options.diagnostics ?? noopEmitter;
   const provider = buildProvider(options);
   const enabled = provider !== undefined;
-  const candidateWidth = options.config.candidateWidth;
-  const timeoutMs = options.config.timeoutMs;
+  const candidateWidth =
+    options.runtime?.candidateWidth ?? DEFAULT_RERANKER_SETTINGS.candidateWidth;
+  const timeoutMs = options.runtime?.timeoutMs ?? DEFAULT_RERANKER_SETTINGS.timeoutMs;
 
   async function rerank(
     request: RerankRequest,
@@ -84,7 +87,8 @@ export function createRerankerService(options: RerankerServiceOptions): Reranker
         component: "backend",
         event: "backend.reranker.degraded",
         context: {
-          provider: provider.kind,
+          ...(options.runtime === undefined ? {} : { provider: options.runtime.providerName }),
+          providerType: provider.kind,
           reason,
           candidateCount: request.candidates.length,
           durationMs: Date.now() - startedAt,
@@ -102,7 +106,12 @@ export function createRerankerService(options: RerankerServiceOptions): Reranker
 
   return {
     enabled,
-    provider: options.config.provider,
+    ...(options.runtime === undefined
+      ? {}
+      : {
+          provider: options.runtime.providerName,
+          providerType: options.runtime.providerType,
+        }),
     candidateWidth,
     rerank,
     asPort,

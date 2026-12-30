@@ -1,90 +1,86 @@
 import { expect, test } from "bun:test";
+import { resolveProvidersConfig } from "./providers";
 import {
   DEFAULT_RERANKER_SETTINGS,
-  resolveRerankerApiKey,
+  resolveRerankerBinding,
   resolveRerankerConfig,
-  stripRerankerSecrets,
 } from "./reranker";
 
-test("reranker defaults to disabled opt-in configuration without requiring endpoint fields", () => {
+test("reranker defaults to disabled opt-in targeting deepseek and deepseek-flash", () => {
   const config = resolveRerankerConfig(undefined);
   expect(config).toEqual(DEFAULT_RERANKER_SETTINGS);
   expect(config.enabled).toBe(false);
-  expect(config.provider).toBe("responses");
-  expect(resolveRerankerApiKey(config, { OPENAI_API_KEY: "secret" })).toBeUndefined();
+  expect(config.provider).toBe("deepseek");
+  expect(config.model).toBe("deepseek-flash");
+  expect(resolveRerankerBinding(config, resolveProvidersConfig(undefined))).toEqual({});
 });
 
-test("enabled reranker requires baseUrl and model and accepts HTTPS or loopback HTTP endpoints", () => {
-  expect(() => resolveRerankerConfig({ enabled: true, model: "gpt-4o-mini" })).toThrow();
-  expect(() =>
-    resolveRerankerConfig({ enabled: true, baseUrl: "https://api.openai.com/v1" }),
-  ).toThrow();
+test("enabling reranker with defaults binds directly to built-in deepseek provider and deepseek-flash", () => {
+  const providers = resolveProvidersConfig(undefined);
+  const reranker = resolveRerankerConfig({ enabled: true });
 
-  const remote = resolveRerankerConfig({
-    enabled: true,
-    provider: "responses",
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
-    apiKeyEnv: "OPENAI_API_KEY",
-    timeoutMs: 12_000,
-    candidateWidth: 12,
+  const bound = resolveRerankerBinding(reranker, providers, {
+    environment: { DEEPSEEK_API_KEY: "ds-env-secret" },
   });
-  expect(remote).toMatchObject({
-    enabled: true,
-    provider: "responses",
-    baseUrl: "https://api.openai.com/v1",
-    model: "gpt-4o-mini",
-    apiKeyEnv: "OPENAI_API_KEY",
-    timeoutMs: 12_000,
-    candidateWidth: 12,
+  expect(bound).toEqual({
+    runtime: {
+      enabled: true,
+      providerName: "deepseek",
+      providerType: "responses",
+      baseUrl: "https://api.deepseek.com/v1",
+      model: "deepseek-flash",
+      timeoutMs: 3_000,
+      candidateWidth: 15,
+    },
+    apiKey: "ds-env-secret",
+  });
+});
+
+test("enabled reranker binds to custom named providers and rejects unknown provider references", () => {
+  const providers = resolveProvidersConfig({
+    "local-rerank": {
+      type: "rerank",
+      baseUrl: "http://127.0.0.1:8000/v1",
+    },
   });
 
-  const localHttp = resolveRerankerConfig({
+  const reranker = resolveRerankerConfig({
     enabled: true,
-    provider: "rerank",
-    baseUrl: "http://127.0.0.1:8000/v1",
+    provider: "local-rerank",
     model: "bge-reranker-v2-m3",
+    timeoutMs: 4_000,
+    candidateWidth: 12,
   });
-  expect(localHttp.baseUrl).toBe("http://127.0.0.1:8000/v1");
 
-  const ipv6Loopback = resolveRerankerConfig({
-    enabled: true,
-    baseUrl: "http://[::1]:11434/v1",
-    model: "qwen3",
+  expect(resolveRerankerBinding(reranker, providers)).toEqual({
+    runtime: {
+      enabled: true,
+      providerName: "local-rerank",
+      providerType: "rerank",
+      baseUrl: "http://127.0.0.1:8000/v1",
+      model: "bge-reranker-v2-m3",
+      timeoutMs: 4_000,
+      candidateWidth: 12,
+    },
   });
-  expect(ipv6Loopback.baseUrl).toBe("http://[::1]:11434/v1");
+
+  const missingProvider = resolveRerankerConfig({
+    enabled: true,
+    provider: "nonexistent",
+    model: "deepseek-flash",
+  });
+  expect(() => resolveRerankerBinding(missingProvider, providers)).toThrow();
 });
 
-test("rejects non-loopback HTTP, credentials in URL, unknown keys, and internal env prefixes", () => {
+test("rejects provider connection fields placed directly on reranker", () => {
   for (const invalid of [
-    { enabled: true, baseUrl: "http://api.example.com/v1", model: "m" },
-    { enabled: true, baseUrl: "https://user:pass@api.example.com/v1", model: "m" },
-    { enabled: true, baseUrl: "https://api.example.com/v1?x=1", model: "m" },
-    { enabled: true, baseUrl: "https://api.example.com/v1#frag", model: "m" },
-    { enabled: false, provider: "unknown" },
-    { enabled: false, apiKeyEnv: "LORELUM_BACKEND_INSTANCE" },
-    { enabled: false, apiKeyEnv: "lowercase_env" },
-    { enabled: false, extraField: true },
+    { enabled: false, baseUrl: "https://api.deepseek.com/v1" },
+    { enabled: false, apiKeyEnv: "DEEPSEEK_API_KEY" },
+    { enabled: false, apiKey: "sk-123" },
     { enabled: false, timeoutMs: 50 },
     { enabled: false, candidateWidth: 1 },
+    { enabled: true, model: "   " },
   ]) {
     expect(() => resolveRerankerConfig(invalid)).toThrow();
   }
-});
-
-test("resolves apiKeyEnv ahead of inline apiKey and strips inline secrets for persistence", () => {
-  const config = resolveRerankerConfig({
-    enabled: true,
-    baseUrl: "https://api.example.com/v1",
-    model: "gpt-4o-mini",
-    apiKeyEnv: "CUSTOM_KEY",
-    apiKey: "inline-secret",
-  });
-  expect(resolveRerankerApiKey(config, { CUSTOM_KEY: "env-secret" })).toBe("env-secret");
-  expect(resolveRerankerApiKey(config, {})).toBe("inline-secret");
-
-  const stripped = stripRerankerSecrets(config);
-  expect(stripped.apiKey).toBeUndefined();
-  expect(stripped.apiKeyEnv).toBe("CUSTOM_KEY");
-  expect(JSON.stringify(stripped)).not.toContain("inline-secret");
 });

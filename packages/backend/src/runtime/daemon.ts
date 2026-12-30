@@ -141,12 +141,15 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
   // Keep rerank timeout inside the outer Backend request timeout so Stage-1 fallback completes
   // before the CLI request deadline expires.
   const rerankerTimeoutBudgetMs = Math.max(100, settings.requestTimeoutMs - 500);
-  const rerankerConfig = Object.freeze({
-    ...rerankerLaunch.config,
-    timeoutMs: Math.min(rerankerLaunch.config.timeoutMs, rerankerTimeoutBudgetMs),
-  });
+  const rerankerRuntime =
+    rerankerLaunch.runtime === undefined
+      ? undefined
+      : Object.freeze({
+          ...rerankerLaunch.runtime,
+          timeoutMs: Math.min(rerankerLaunch.runtime.timeoutMs, rerankerTimeoutBudgetMs),
+        });
   const reranker = createRerankerService({
-    config: rerankerConfig,
+    ...(rerankerRuntime === undefined ? {} : { runtime: rerankerRuntime }),
     ...(rerankerLaunch.apiKey === undefined ? {} : { apiKey: rerankerLaunch.apiKey }),
     diagnostics,
   });

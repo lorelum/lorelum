@@ -8,7 +8,8 @@ import {
   defaultRuntimeDirectory,
   resolveBackendSettings,
   resolveEmbeddingConfig,
-  resolveRerankerApiKey,
+  resolveProvidersConfig,
+  resolveRerankerBinding,
   resolveRerankerConfig,
   daemonEnvironment,
   type BackendConfig,
@@ -95,6 +96,7 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
     throw new BackendError("backend.invalid-request");
   const settings = resolveBackendSettings(options.config?.settings);
   const embedding = resolveEmbeddingConfig(options.config?.embedding);
+  const providers = resolveProvidersConfig(options.config?.providers);
   const reranker = resolveRerankerConfig(options.config?.reranker);
   const timeoutMs = options.timeoutMs ?? settings.startupTimeoutMs;
   const expectedProtocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
@@ -273,7 +275,9 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
     const executable = options.command[0];
     if (!executable) throw new BackendError("backend.invalid-request");
     const instanceId = randomUUID();
-    const rerankerApiKey = resolveRerankerApiKey(reranker);
+    const rerankerBinding = resolveRerankerBinding(reranker, providers, {
+      environment: process.env,
+    });
     const child = spawn(executable, options.command.slice(1), {
       detached: true,
       stdio: ["pipe", "ignore", "ignore"],
@@ -286,12 +290,14 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
           ...(logDirectory === undefined ? {} : { logDirectory }),
         },
         process.env,
-        reranker.enabled
-          ? {
-              reranker,
-              ...(rerankerApiKey === undefined ? {} : { rerankerApiKey }),
-            }
-          : undefined,
+        rerankerBinding.runtime === undefined
+          ? undefined
+          : {
+              reranker: rerankerBinding.runtime,
+              ...(rerankerBinding.apiKey === undefined
+                ? {}
+                : { rerankerApiKey: rerankerBinding.apiKey }),
+            },
       ),
     });
     const exited = childCompletion(child);

@@ -2,55 +2,33 @@ import type { ConfigFailure, ConfigRule, ConfigSource } from "@lorelum/config";
 import { z } from "zod";
 import { backendConfigError } from "./failure";
 import type { Environment } from "./model";
+import {
+  DEFAULT_PROVIDER_NAME,
+  providerNameSchema,
+  resolveProviderApiKey,
+  stripProviderSecrets,
+  type ProviderType,
+  type ResolvedProvidersConfig,
+} from "./providers";
 
-export const rerankerProviders = ["responses", "rerank"] as const;
-export type RerankerProvider = (typeof rerankerProviders)[number];
-
-export const MAX_SERIALIZED_RERANKER_BYTES = 2_048;
+export const DEFAULT_RERANKER_MODEL = "deepseek-flash";
+export const MAX_SERIALIZED_RERANKER_BYTES = 1_024;
 export const RERANKER_LIMITS = Object.freeze({
   timeoutMs: Object.freeze({ minimum: 100, maximum: 60_000 }),
   candidateWidth: Object.freeze({ minimum: 2, maximum: 64 }),
 });
 export const DEFAULT_RERANKER_SETTINGS = Object.freeze({
   enabled: false,
-  provider: "responses" as RerankerProvider,
+  provider: DEFAULT_PROVIDER_NAME,
+  model: DEFAULT_RERANKER_MODEL,
   timeoutMs: 3_000,
   candidateWidth: 15,
 });
 
-function isLoopbackHost(hostname: string): boolean {
-  return (
-    hostname === "localhost" ||
-    hostname === "127.0.0.1" ||
-    hostname === "::1" ||
-    hostname === "[::1]"
-  );
-}
-
-const endpointUrl = z.url().refine((value) => {
-  try {
-    const url = new URL(value);
-    if (url.username || url.password || url.search || url.hash) return false;
-    return url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
-  } catch {
-    return false;
-  }
-});
-
-const apiKeyEnvName = z
-  .string()
-  .min(1)
-  .max(128)
-  .regex(/^[A-Z_][A-Z0-9_]*$/)
-  .refine((value) => !value.startsWith("LORELUM_BACKEND_"));
-
 const rerankerFieldsSchema = z.strictObject({
   enabled: z.boolean().default(DEFAULT_RERANKER_SETTINGS.enabled),
-  provider: z.enum(rerankerProviders).default(DEFAULT_RERANKER_SETTINGS.provider),
-  baseUrl: endpointUrl.optional(),
-  model: z.string().trim().min(1).max(256).optional(),
-  apiKeyEnv: apiKeyEnvName.optional(),
-  apiKey: z.string().trim().min(1).max(512).optional(),
+  provider: providerNameSchema.default(DEFAULT_RERANKER_SETTINGS.provider),
+  model: z.string().trim().min(1).max(256).default(DEFAULT_RERANKER_SETTINGS.model),
   timeoutMs: z
     .int()
     .min(RERANKER_LIMITS.timeoutMs.minimum)
@@ -64,20 +42,6 @@ const rerankerFieldsSchema = z.strictObject({
 });
 
 export const rerankerConfigSchema = rerankerFieldsSchema.superRefine((value, ctx) => {
-  if (value.enabled && value.baseUrl === undefined) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["baseUrl"],
-      message: "baseUrl is required when reranker is enabled",
-    });
-  }
-  if (value.enabled && value.model === undefined) {
-    ctx.addIssue({
-      code: "custom",
-      path: ["model"],
-      message: "model is required when reranker is enabled",
-    });
-  }
   if (Buffer.byteLength(JSON.stringify(value), "utf8") > MAX_SERIALIZED_RERANKER_BYTES) {
     ctx.addIssue({
       code: "custom",
@@ -89,6 +53,22 @@ export const rerankerConfigSchema = rerankerFieldsSchema.superRefine((value, ctx
 
 export type RerankerConfig = Readonly<z.input<typeof rerankerConfigSchema>>;
 export type ResolvedRerankerConfig = Readonly<z.output<typeof rerankerConfigSchema>>;
+
+/** Self-contained, secret-free runtime configuration passed to the daemon when reranker is enabled. */
+export interface ResolvedRerankerRuntimeConfig {
+  readonly enabled: true;
+  readonly providerName: string;
+  readonly providerType: ProviderType;
+  readonly baseUrl: string;
+  readonly model: string;
+  readonly timeoutMs: number;
+  readonly candidateWidth: number;
+}
+
+export interface ResolvedRerankerBinding {
+  readonly runtime?: ResolvedRerankerRuntimeConfig;
+  readonly apiKey?: string;
+}
 
 function issueSubject(issue: z.ZodIssue): string {
   const [section] = issue.path;
@@ -133,11 +113,7 @@ function issueRule(issue: z.ZodIssue): ConfigRule | undefined {
   const [section] = issue.path;
   if (issue.path.length !== 1 || typeof section !== "string") return undefined;
   if (section === "enabled") return { kind: "shape", expected: "boolean" };
-  if (section === "provider") return { kind: "enum", values: rerankerProviders };
-  if (section === "baseUrl") return { kind: "https-url-without-credentials-or-fragment" };
-  if (section === "model" || section === "apiKeyEnv" || section === "apiKey") {
-    return { kind: "shape", expected: "string" };
-  }
+  if (section === "provider" || section === "model") return { kind: "shape", expected: "string" };
   if (section === "timeoutMs" || section === "candidateWidth") {
     const limits = RERANKER_LIMITS[section];
     return { kind: "integer", minimum: limits.minimum, maximum: limits.maximum };
@@ -168,23 +144,51 @@ export function resolveRerankerConfig(
   return Object.freeze(result.data);
 }
 
-/** Resolve optional bearer credential from configured env var first, falling back to inline apiKey. */
-export function resolveRerankerApiKey(
-  config: ResolvedRerankerConfig,
-  environment: Environment = process.env,
-): string | undefined {
-  if (!config.enabled) return undefined;
-  if (config.apiKeyEnv !== undefined) {
-    const fromEnv = environment[config.apiKeyEnv]?.trim();
-    if (fromEnv) return fromEnv;
+/** Validate that an enabled reranker references a defined provider and bind its secret-free endpoint. */
+export function resolveRerankerBinding(
+  reranker: ResolvedRerankerConfig,
+  providers: ResolvedProvidersConfig,
+  options: {
+    readonly environment?: Environment;
+    readonly source?: ConfigSource;
+  } = {},
+): ResolvedRerankerBinding {
+  if (!reranker.enabled) return Object.freeze({});
+  const providerName = reranker.provider;
+  const model = reranker.model;
+  const source = options.source ?? { kind: "resolved", label: "Backend reranker settings" };
+  if (providerName === undefined || !Object.hasOwn(providers, providerName)) {
+    const available = Object.keys(providers);
+    throw backendConfigError({
+      kind: "setting",
+      source,
+      subject: "reranker.provider",
+      reason: available.length > 0 ? "enum" : "format",
+      ...(available.length > 0 ? { rule: { kind: "enum", values: available } } : {}),
+    });
   }
-  const inline = config.apiKey?.trim();
-  return inline ? inline : undefined;
-}
-
-/** Strip inline credentials before persisting reranker config in runtime state files. */
-export function stripRerankerSecrets(config: ResolvedRerankerConfig): ResolvedRerankerConfig {
-  if (config.apiKey === undefined) return config;
-  const { apiKey: _omitted, ...sanitized } = config;
-  return Object.freeze(sanitized);
+  if (model === undefined) {
+    throw backendConfigError({
+      kind: "setting",
+      source,
+      subject: "reranker.model",
+      reason: "format",
+      rule: { kind: "shape", expected: "string" },
+    });
+  }
+  const provider = providers[providerName]!;
+  const sanitized = stripProviderSecrets(provider);
+  const apiKey = resolveProviderApiKey(provider, options.environment);
+  return Object.freeze({
+    runtime: Object.freeze({
+      enabled: true,
+      providerName,
+      providerType: sanitized.type,
+      baseUrl: sanitized.baseUrl,
+      model,
+      timeoutMs: reranker.timeoutMs,
+      candidateWidth: reranker.candidateWidth,
+    }),
+    ...(apiKey === undefined ? {} : { apiKey }),
+  });
 }

@@ -1,7 +1,12 @@
 import { expect, test } from "bun:test";
 import type { RerankRequest } from "@lorelum/engine";
 import { MemoryLogSink, SinkLogEmitter } from "@lorelum/log";
-import { resolveRerankerConfig } from "../../config/reranker";
+import { resolveProvidersConfig } from "../../config/providers";
+import {
+  resolveRerankerBinding,
+  resolveRerankerConfig,
+  type ResolvedRerankerRuntimeConfig,
+} from "../../config/reranker";
 import { createRerankerService } from "./service";
 import type { RerankFetch } from "./types";
 
@@ -27,10 +32,24 @@ const sampleRequest: RerankRequest = {
   ],
 };
 
+function runtimeFixture(
+  overrides: Partial<ResolvedRerankerRuntimeConfig> = {},
+): ResolvedRerankerRuntimeConfig {
+  return {
+    enabled: true,
+    providerName: "deepseek",
+    providerType: "responses",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-flash",
+    timeoutMs: 3_000,
+    candidateWidth: 15,
+    ...overrides,
+  };
+}
+
 test("disabled reranker is a no-op and never issues network requests", async () => {
   let called = false;
   const service = createRerankerService({
-    config: resolveRerankerConfig(undefined),
     fetchImpl: async () => {
       called = true;
       return new Response("{}");
@@ -47,14 +66,17 @@ test("Responses API provider sends standard /responses payload, parses ranked_in
   let capturedRedirect: RequestInit["redirect"];
   let capturedBody: Record<string, unknown> | undefined;
 
-  const service = createRerankerService({
-    config: resolveRerankerConfig({
-      enabled: true,
-      provider: "responses",
-      baseUrl: "https://api.example.test/v1/",
-      model: "gpt-4o-mini",
+  const bound = resolveRerankerBinding(
+    resolveRerankerConfig({ enabled: true }),
+    resolveProvidersConfig({
+      deepseek: { baseUrl: "https://api.deepseek.com/v1/" },
     }),
-    apiKey: "sk-test-secret",
+    { environment: { DEEPSEEK_API_KEY: "sk-test-secret" } },
+  );
+
+  const service = createRerankerService({
+    ...(bound.runtime === undefined ? {} : { runtime: bound.runtime }),
+    ...(bound.apiKey === undefined ? {} : { apiKey: bound.apiKey }),
     fetchImpl: async (url, init) => {
       capturedUrl = url;
       capturedAuth = new Headers(init.headers).get("authorization");
@@ -80,10 +102,10 @@ test("Responses API provider sends standard /responses payload, parses ranked_in
   });
 
   const ranked = await service.rerank(sampleRequest);
-  expect(capturedUrl).toBe("https://api.example.test/v1/responses");
+  expect(capturedUrl).toBe("https://api.deepseek.com/v1/responses");
   expect(capturedAuth).toBe("Bearer sk-test-secret");
   expect(capturedRedirect).toBe("error");
-  expect(capturedBody?.model).toBe("gpt-4o-mini");
+  expect(capturedBody?.model).toBe("deepseek-flash");
   expect(capturedBody?.store).toBe(false);
   expect(capturedBody?.temperature).toBeUndefined();
   expect(ranked.map((item) => item.practiceId)).toEqual([
@@ -98,9 +120,8 @@ test("Responses API provider accepts output_text, scores format, and explicit /r
   let capturedAuth: string | null = "present";
 
   const service = createRerankerService({
-    config: resolveRerankerConfig({
-      enabled: true,
-      provider: "responses",
+    runtime: runtimeFixture({
+      providerName: "local-llm",
       baseUrl: "http://127.0.0.1:8080/v1/responses",
       model: "local-llm",
     }),
@@ -130,9 +151,9 @@ test("HTTP rerank provider posts to /rerank and blends relevance_score results",
   let capturedBody: Record<string, unknown> | undefined;
 
   const service = createRerankerService({
-    config: resolveRerankerConfig({
-      enabled: true,
-      provider: "rerank",
+    runtime: runtimeFixture({
+      providerName: "local-vllm",
+      providerType: "rerank",
       baseUrl: "http://localhost:8000/v1",
       model: "bge-reranker-v2-m3",
     }),
@@ -173,13 +194,7 @@ test("remote errors, invalid output, and timeouts degrade losslessly to Stage-1 
 
   const makeService = (fetchImpl: RerankFetch) =>
     createRerankerService({
-      config: resolveRerankerConfig({
-        enabled: true,
-        provider: "responses",
-        baseUrl: "https://api.example.test/v1",
-        model: "gpt-4o-mini",
-        timeoutMs: 100,
-      }),
+      runtime: runtimeFixture({ timeoutMs: 100 }),
       apiKey: secret,
       fetchImpl,
       diagnostics,
@@ -225,12 +240,7 @@ test("streaming responses exceeding 512 KiB cancel early and degrade losslessly"
   let cancelled = false;
   const chunk = new Uint8Array(128 * 1024).fill(0x61);
   const service = createRerankerService({
-    config: resolveRerankerConfig({
-      enabled: true,
-      provider: "responses",
-      baseUrl: "https://api.example.test/v1",
-      model: "gpt-4o-mini",
-    }),
+    runtime: runtimeFixture(),
     fetchImpl: async () =>
       new Response(
         new ReadableStream<Uint8Array>({

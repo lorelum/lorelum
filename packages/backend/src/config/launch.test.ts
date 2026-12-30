@@ -6,7 +6,8 @@ import {
   hasDaemonLaunchEnvironment,
   platformEnvironment,
 } from "./launch";
-import { resolveRerankerConfig } from "./reranker";
+import { resolveProvidersConfig } from "./providers";
+import { resolveRerankerBinding, resolveRerankerConfig } from "./reranker";
 
 test("private launch values are validated and consumed separately from user settings", () => {
   const launch = {
@@ -25,33 +26,40 @@ test("private launch values are validated and consumed separately from user sett
   expect(consumeDaemonLaunch(environment)).toEqual(launch);
   expect(hasDaemonLaunchEnvironment(environment)).toBe(false);
   expect(environment.PATH).toBe("/bin");
-  expect(consumeDaemonRerankerLaunch(environment)).toEqual({
-    config: resolveRerankerConfig(undefined),
-  });
+  expect(consumeDaemonRerankerLaunch(environment)).toEqual({});
 
-  const reranker = resolveRerankerConfig({
-    enabled: true,
-    provider: "responses",
-    baseUrl: "https://api.example.test/v1",
-    model: "gpt-4o-mini",
-    apiKey: "sk-inline-must-not-leak-in-config-json",
+  const providers = resolveProvidersConfig({
+    deepseek: {
+      apiKey: "sk-inline-must-not-leak-in-config-json",
+    },
+  });
+  const bound = resolveRerankerBinding(resolveRerankerConfig({ enabled: true }), providers, {
+    environment: {},
   });
   const withRerankerSecret = daemonEnvironment(
     launch,
     { PATH: "/bin", UNRELATED_SECRET: "nope" },
-    { reranker, rerankerApiKey: "sk-ephemeral" },
+    {
+      ...(bound.runtime === undefined ? {} : { reranker: bound.runtime }),
+      ...(bound.apiKey === undefined ? {} : { rerankerApiKey: bound.apiKey }),
+    },
   );
   expect(withRerankerSecret.UNRELATED_SECRET).toBeUndefined();
   expect(withRerankerSecret.LORELUM_BACKEND_RERANKER_CONFIG).not.toContain(
     "sk-inline-must-not-leak-in-config-json",
   );
   const consumed = consumeDaemonRerankerLaunch(withRerankerSecret);
-  expect(consumed.config.enabled).toBe(true);
-  expect(consumed.config.apiKey).toBeUndefined();
-  expect(consumed.apiKey).toBe("sk-ephemeral");
-  expect(consumeDaemonRerankerLaunch(withRerankerSecret)).toEqual({
-    config: resolveRerankerConfig(undefined),
+  expect(consumed.runtime).toEqual({
+    enabled: true,
+    providerName: "deepseek",
+    providerType: "responses",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-flash",
+    timeoutMs: 3_000,
+    candidateWidth: 15,
   });
+  expect(consumed.apiKey).toBe("sk-inline-must-not-leak-in-config-json");
+  expect(consumeDaemonRerankerLaunch(withRerankerSecret)).toEqual({});
 });
 
 test("invalid private launch is rejected", () => {

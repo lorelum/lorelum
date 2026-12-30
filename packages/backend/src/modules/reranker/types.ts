@@ -1,18 +1,19 @@
 import type { QueryRerankerPort, RerankRequest, RerankResultItem } from "@lorelum/engine";
-import type { RerankerProvider } from "../../config/reranker";
+import type { ProviderType } from "../../config/providers";
 
 export const MAX_RERANK_RESPONSE_BYTES = 512 * 1024;
 
 export type RerankFetch = (input: string, init: RequestInit) => Promise<Response>;
 
 export interface RerankScoreProvider {
-  readonly kind: RerankerProvider;
+  readonly kind: ProviderType;
   score(request: RerankRequest, signal: AbortSignal): Promise<readonly number[]>;
 }
 
 export interface RerankerService {
   readonly enabled: boolean;
-  readonly provider: RerankerProvider;
+  readonly provider?: string;
+  readonly providerType?: ProviderType;
   readonly candidateWidth: number;
   rerank(request: RerankRequest, signal?: AbortSignal): Promise<readonly RerankResultItem[]>;
   asPort(signal?: AbortSignal): QueryRerankerPort;

@@ -22,7 +22,8 @@ import { createBackendApp } from "../../app";
 import { createBackendService } from "../backend/service";
 import { PROTOCOL_VERSION } from "../../protocol/constants";
 import { DEFAULT_BACKEND_SETTINGS } from "../../config/model";
-import { resolveRerankerConfig } from "../../config/reranker";
+import { resolveProvidersConfig } from "../../config/providers";
+import { resolveRerankerBinding, resolveRerankerConfig } from "../../config/reranker";
 import { createRerankerService } from "../reranker";
 import { ContentAddressedSemanticRuntime } from "./content-addressed-semantic-runtime";
 
@@ -1505,13 +1506,12 @@ test("opt-in reranker applies only to complete rrf60 queries, bypasses vector mo
   let rerankCalls = 0;
   let shouldFail = false;
 
+  const bound = resolveRerankerBinding(
+    resolveRerankerConfig({ enabled: true }),
+    resolveProvidersConfig(undefined),
+  );
   const reranker = createRerankerService({
-    config: resolveRerankerConfig({
-      enabled: true,
-      provider: "responses",
-      baseUrl: "https://api.example.test/v1",
-      model: "gpt-4o-mini",
-    }),
+    ...(bound.runtime === undefined ? {} : { runtime: bound.runtime }),
     fetchImpl: async () => {
       rerankCalls += 1;
       if (shouldFail) return new Response("unavailable", { status: 503 });
