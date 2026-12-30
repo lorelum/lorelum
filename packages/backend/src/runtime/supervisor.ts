@@ -8,6 +8,9 @@ import {
   defaultRuntimeDirectory,
   resolveBackendSettings,
   resolveEmbeddingConfig,
+  resolveProvidersConfig,
+  resolveRerankerBinding,
+  resolveRerankerConfig,
   daemonEnvironment,
   type BackendConfig,
 } from "../config";
@@ -93,6 +96,8 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
     throw new BackendError("backend.invalid-request");
   const settings = resolveBackendSettings(options.config?.settings);
   const embedding = resolveEmbeddingConfig(options.config?.embedding);
+  const providers = resolveProvidersConfig(options.config?.providers);
+  const reranker = resolveRerankerConfig(options.config?.reranker);
   const timeoutMs = options.timeoutMs ?? settings.startupTimeoutMs;
   const expectedProtocolVersion = options.protocolVersion ?? PROTOCOL_VERSION;
   const client = (record: RuntimeRecord, deadline?: number) =>
@@ -270,16 +275,30 @@ export function createBackendSupervisor(options: BackendSupervisorOptions): Back
     const executable = options.command[0];
     if (!executable) throw new BackendError("backend.invalid-request");
     const instanceId = randomUUID();
+    const rerankerBinding = resolveRerankerBinding(reranker, providers, {
+      environment: process.env,
+    });
     const child = spawn(executable, options.command.slice(1), {
       detached: true,
       stdio: ["pipe", "ignore", "ignore"],
       ...(options.daemonArgv0 === undefined ? {} : { argv0: options.daemonArgv0 }),
-      env: daemonEnvironment({
-        runtimeDirectory: directory,
-        instanceId,
-        port: Number(address.port || 80),
-        ...(logDirectory === undefined ? {} : { logDirectory }),
-      }),
+      env: daemonEnvironment(
+        {
+          runtimeDirectory: directory,
+          instanceId,
+          port: Number(address.port || 80),
+          ...(logDirectory === undefined ? {} : { logDirectory }),
+        },
+        process.env,
+        rerankerBinding.runtime === undefined
+          ? undefined
+          : {
+              reranker: rerankerBinding.runtime,
+              ...(rerankerBinding.apiKey === undefined
+                ? {}
+                : { rerankerApiKey: rerankerBinding.apiKey }),
+            },
+      ),
     });
     const exited = childCompletion(child);
     child.stdin?.on("error", () => {

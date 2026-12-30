@@ -1,7 +1,12 @@
 import { prepareEmbeddingResources } from "./embedding-resources";
 import { createEmbeddingService } from "../modules/embedding/service";
 import { createEmbeddingProcess } from "./embedding-process";
-import { consumeDaemonLaunch, resolveBackendSettings, resolveEmbeddingConfig } from "../config";
+import {
+  consumeDaemonLaunch,
+  consumeDaemonRerankerLaunch,
+  resolveBackendSettings,
+  resolveEmbeddingConfig,
+} from "../config";
 import { createLocalStore, createQueryService } from "@lorelum/engine";
 import { defaultLogDirectory, resolveLoggingSettings } from "@lorelum/config";
 import { SinkLogEmitter, TraceDetailLogEmitter } from "@lorelum/log";
@@ -16,6 +21,7 @@ import {
   createEmbeddingAdapter,
   createQueryEmbeddingAdapter,
 } from "../modules/index/embedding-adapter";
+import { createRerankerService } from "../modules/reranker";
 import { ContentAddressedSemanticRuntime } from "../modules/query/content-addressed-semantic-runtime";
 import { isSameProcess } from "./process-identity";
 import {
@@ -31,6 +37,7 @@ import type { BuildInfo } from "../protocol/build-provenance";
 
 export async function runBackendDaemon(options: { readonly build: BuildInfo }): Promise<void> {
   const { runtimeDirectory: directory, instanceId, port, logDirectory } = consumeDaemonLaunch();
+  const rerankerLaunch = consumeDaemonRerankerLaunch();
   // Bounded stdin launch grant ensures a dead starter cannot leave an unpublished daemon.
   const grant = await readGrant();
   const record = await readRecord(directory);
@@ -131,6 +138,21 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
   });
   const store = createLocalStore();
   const model = embedding.status();
+  // Keep rerank timeout inside the outer Backend request timeout so Stage-1 fallback completes
+  // before the CLI request deadline expires.
+  const rerankerTimeoutBudgetMs = Math.max(100, settings.requestTimeoutMs - 500);
+  const rerankerRuntime =
+    rerankerLaunch.runtime === undefined
+      ? undefined
+      : Object.freeze({
+          ...rerankerLaunch.runtime,
+          timeoutMs: Math.min(rerankerLaunch.runtime.timeoutMs, rerankerTimeoutBudgetMs),
+        });
+  const reranker = createRerankerService({
+    ...(rerankerRuntime === undefined ? {} : { runtime: rerankerRuntime }),
+    ...(rerankerLaunch.apiKey === undefined ? {} : { apiKey: rerankerLaunch.apiKey }),
+    diagnostics,
+  });
   const semanticRuntime = new ContentAddressedSemanticRuntime(
     store,
     { encodingId: model.encodingId, dimensions: model.dimensions },
@@ -139,6 +161,7 @@ export async function runBackendDaemon(options: { readonly build: BuildInfo }): 
     embedding,
     (active) => updateActivity("index-operation", active),
     diagnostics,
+    reranker,
   );
   const sessions = createSessionService();
   const app = createBackendApp({

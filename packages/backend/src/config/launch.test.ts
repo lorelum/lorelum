@@ -1,10 +1,13 @@
 import { expect, test } from "bun:test";
 import {
   consumeDaemonLaunch,
+  consumeDaemonRerankerLaunch,
   daemonEnvironment,
   hasDaemonLaunchEnvironment,
   platformEnvironment,
 } from "./launch";
+import { resolveProvidersConfig } from "./providers";
+import { resolveRerankerBinding, resolveRerankerConfig } from "./reranker";
 
 test("private launch values are validated and consumed separately from user settings", () => {
   const launch = {
@@ -23,6 +26,40 @@ test("private launch values are validated and consumed separately from user sett
   expect(consumeDaemonLaunch(environment)).toEqual(launch);
   expect(hasDaemonLaunchEnvironment(environment)).toBe(false);
   expect(environment.PATH).toBe("/bin");
+  expect(consumeDaemonRerankerLaunch(environment)).toEqual({});
+
+  const providers = resolveProvidersConfig({
+    deepseek: {
+      apiKey: "sk-inline-must-not-leak-in-config-json",
+    },
+  });
+  const bound = resolveRerankerBinding(resolveRerankerConfig({ enabled: true }), providers, {
+    environment: {},
+  });
+  const withRerankerSecret = daemonEnvironment(
+    launch,
+    { PATH: "/bin", UNRELATED_SECRET: "nope" },
+    {
+      ...(bound.runtime === undefined ? {} : { reranker: bound.runtime }),
+      ...(bound.apiKey === undefined ? {} : { rerankerApiKey: bound.apiKey }),
+    },
+  );
+  expect(withRerankerSecret.UNRELATED_SECRET).toBeUndefined();
+  expect(withRerankerSecret.LORELUM_BACKEND_RERANKER_CONFIG).not.toContain(
+    "sk-inline-must-not-leak-in-config-json",
+  );
+  const consumed = consumeDaemonRerankerLaunch(withRerankerSecret);
+  expect(consumed.runtime).toEqual({
+    enabled: true,
+    providerName: "deepseek",
+    providerType: "responses",
+    baseUrl: "https://api.deepseek.com/v1",
+    model: "deepseek-flash",
+    timeoutMs: 3_000,
+    candidateWidth: 15,
+  });
+  expect(consumed.apiKey).toBe("sk-inline-must-not-leak-in-config-json");
+  expect(consumeDaemonRerankerLaunch(withRerankerSecret)).toEqual({});
 });
 
 test("invalid private launch is rejected", () => {

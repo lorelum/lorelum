@@ -1,5 +1,7 @@
 import { z } from "zod";
 import type { EmbeddingConfig } from "./embedding";
+import type { ProvidersConfig } from "./providers";
+import type { RerankerConfig } from "./reranker";
 
 export const BACKEND_TIMEOUT_LIMITS = Object.freeze({ minimum: 1, maximum: 120_000 });
 const timeout = z
@@ -22,5 +24,7 @@ export interface BackendConfig {
   readonly runtimeDirectory: string;
   readonly settings: BackendSettings;
   readonly embedding?: EmbeddingConfig;
+  readonly providers?: ProvidersConfig;
+  readonly reranker?: RerankerConfig;
 }
 export type Environment = Readonly<Record<string, string | undefined>>;

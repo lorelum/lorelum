@@ -37,6 +37,7 @@ import type { PreparationDiagnosticContext } from "../embedding/service";
 import type { CancellableEmbeddingPort } from "../index/embedding-adapter";
 import type { ModelPreparation, ModelStatus } from "../embedding/dto";
 import type { IndexOperation, IndexOperationErrorCode, IndexStatus } from "../index/model";
+import type { RerankerService } from "../reranker";
 import type { QueryRanking } from "./model";
 
 const MAX_IN_MEMORY_OPERATIONS = 128;
@@ -222,6 +223,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     private readonly modelPreparation: ContentAddressedSemanticModelPreparation,
     private readonly onIndexActivityChange?: (active: boolean) => Promise<void>,
     private readonly diagnostics: LogEmitter = noopEmitter,
+    private readonly reranker?: RerankerService,
   ) {}
 
   private static hash(parts: readonly string[]): string {
@@ -675,6 +677,13 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
     const queryEmbedding = this.queryEmbeddingFor(policy.signal);
     const progress = this.progress(target, queryEmbedding);
     const complete = async () => {
+      const rerankOptions =
+        this.reranker?.enabled && policy.ranking === "rrf60"
+          ? {
+              reranker: this.reranker.asPort(policy.signal),
+              candidateWidth: this.reranker.candidateWidth,
+            }
+          : undefined;
       const services = createContentAddressedSemanticServices(
         target.corpus,
         target.cacheRoot,
@@ -682,6 +691,7 @@ export class ContentAddressedSemanticRuntime implements ContentAddressedSemantic
         queryEmbedding,
         policy.ranking,
         target.targetSlotId,
+        rerankOptions,
       );
       const result = await services.query.query(services.root, query);
       return {
