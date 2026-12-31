@@ -30,9 +30,35 @@ lore model load
 lore model status
 ```
 
-结果中的 `state` 为 `unloaded`、`loading`、`ready`、`unloading` 或 `failed`，并包含 `encodingId`、`device`、`dimensions`、`threads`。加载时包含 `progress`；模型或 native 文件校验失败时包含错误码、恢复提示和受限的 `resource` 信息：逻辑文件名、检查项，以及可取得时的预期/实际大小或 digest，不暴露绝对路径。
+结果中的 `state` 为 `unloaded`、`loading`、`ready`、`unloading` 或 `failed`，并包含 `encodingId`、`device`（`"cpu"`、`"metal"` 或 `"cuda"`）、`dimensions`、`threads`。加载时包含 `progress`；模型或 native 文件校验失败时包含错误码、恢复提示和受限的 `resource` 信息：逻辑文件名、检查项，以及可取得时的预期/实际大小或 digest，不暴露绝对路径。
 
 `ready` 表示 runtime 可接受编码请求，不表示模型持续驻留内存。status 不唤醒空闲模型、不启动 Backend，也不下载模型。Backend 停止时返回 `backend.unavailable`。
+
+## 硬件加速与设备选择
+
+默认模式（`LORE_EMBED_DEVICE=auto`）下，Lorelum 会自动启用可用的 GPU 加速批量索引构建，同时将短单句语义查询保留在低延迟 CPU 快速路径：
+
+- **macOS Apple Silicon（`darwin-arm64`）**：使用原生 Apple Metal（`device: "metal"`）。
+- **Windows x64（`win32-x64`）与 Linux x64（`linux-x64`）**：通过系统自带的 NVIDIA 显示驱动（`nvcuda.dll` / `libcuda.so.1`）自动启用 CUDA 加速（`device: "cuda"`），**无需安装 CUDA Toolkit**。
+
+### NVIDIA CUDA 支持与不支持范围（Windows / Linux x64）
+
+| 维度 | 支持范围 | 不支持范围与默认（`auto`）行为 |
+| --- | --- | --- |
+| **系统与架构** | Windows 10/11 x64（`win32-x64`）、Linux x64（`linux-x64`） | 非 x64 平台（`win32-arm64`、`linux-arm64`）不支持 CUDA；macOS 沿用 Apple Metal |
+| **显卡硬件** | Compute Capability `>= 7.5` 的 NVIDIA GPU（Turing 及以上：GTX 16 / RTX 20 / T4、RTX 30 / A 系列、RTX 40 / L4 / L40、H100、RTX 50 等） | AMD Radeon、Intel Arc / UHD / Iris Xe 核显以及老旧 NVIDIA 显卡（`< sm_75`，如 GTX 9xx / 10xx / Volta）自动无损回落至 CPU，不报错 |
+| **驱动与显存** | 支持 CUDA 11.8+（R520+）的常规 NVIDIA 显卡驱动，且空闲显存 `>= 512 MiB` | 未装驱动、未透传 GPU 的无头容器或可用显存 `< 512 MiB` 时自动无损回落至 CPU，不报错 |
+| **加速场景** | 批量文档编码（`lore pack install`、`lore index build`、`lore index rebuild`）及多输入/长输入查询 | 短单句查询（`<= 64` tokens）刻意保留在 CPU 快速路径以避免 GPU 启动与拷贝开销；CUDA 不消除进程冷启动或安全软件扫描耗时 |
+| **模型与兼容性** | 固定 384 维 ModernBERT 嵌入模型（`encodingId` 不变） | 输出向量与 CPU 参考保持高度一致（余弦相似度 `>= 0.9995`），已构建的语义索引完全兼容 |
+
+连续空闲 60 秒后，runtime 会自动销毁 CUDA 上下文并归还显存；下一次编码请求到来时在同一受控 native 进程内自动恢复。
+
+如需覆盖默认设备选择，可在启动 Backend 前设置 `LORE_EMBED_DEVICE`（修改后需重载模型或重启 Backend）：
+
+- `auto`（默认）：macOS 优先 Metal、x64 优先满足条件的 NVIDIA CUDA，不支持时静默无损回落 CPU。
+- `cpu`：强制纯 CPU 运行，不初始化 CUDA 上下文、不占用显存。
+- `cuda`：在 x64 上强制要求 NVIDIA CUDA；若宿主机不满足上述条件则明确失败，不静默降级为 CPU。
+- `metal`：在 macOS 上强制要求 Apple Metal；其他平台明确失败。
 
 ## unload
 

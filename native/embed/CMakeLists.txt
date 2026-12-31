@@ -87,6 +87,20 @@ if(APPLE)
         "${METAL_HDR}"
     )
 elseif(LORE_IS_X64)
+    set(CUDA_PTX_SRC "${CMAKE_CURRENT_SOURCE_DIR}/backends/cuda/kernels_sm75.ptx")
+    set(CUDA_PTX_HDR "${CMAKE_CURRENT_BINARY_DIR}/cuda_kernels_embedded.h")
+    add_custom_command(
+        OUTPUT "${CUDA_PTX_HDR}"
+        COMMAND ${CMAKE_COMMAND}
+            -DINPUT_FILE=${CUDA_PTX_SRC}
+            -DOUTPUT_FILE=${CUDA_PTX_HDR}
+            -DVAR_NAME=kCudaKernelsPtx
+            -DNULL_TERMINATE=1
+            -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bytes.cmake"
+        DEPENDS "${CUDA_PTX_SRC}" "${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_bytes.cmake"
+        COMMENT "Embedding precompiled sm_75 CUDA PTX kernels"
+    )
+
     # Multi-ISA x86-64 CPU backend: core & dispatch stay baseline x86-64 (SSE2 only);
     # each SIMD tier is isolated in its own translation unit to prevent SIGILL on older CPUs.
     list(APPEND BACKEND_SOURCES
@@ -98,6 +112,8 @@ elseif(LORE_IS_X64)
         backends/cpu_x64/kernels_avx512.cpp
         backends/cpu_x64/kernels_avx512_vnni.cpp
         backends/cpu_x64/x64_backend.cpp
+        backends/cuda/cuda_backend.cpp
+        "${CUDA_PTX_HDR}"
     )
     if(NOT MSVC)
         set_source_files_properties(
@@ -151,6 +167,9 @@ if(APPLE)
     )
 elseif(LORE_IS_X64 AND NOT MSVC)
     target_compile_options(lore_embed PRIVATE -O3 -Wall -Wextra -march=x86-64)
+    if(UNIX AND NOT APPLE)
+        target_link_libraries(lore_embed PUBLIC ${CMAKE_DL_LIBS})
+    endif()
 elseif(NOT MSVC)
     target_compile_options(lore_embed PRIVATE -O3 -Wall -Wextra)
 endif()

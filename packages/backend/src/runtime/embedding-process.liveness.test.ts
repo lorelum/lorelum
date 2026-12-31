@@ -4,6 +4,7 @@ import { PassThrough } from "node:stream";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
 import { createEmbeddingProcess, type EmbeddingProcessDeps } from "./embedding-process";
 import { EmbeddingError } from "../modules/embedding/errors";
+import { modelDeviceOverrides } from "../modules/embedding/model";
 
 /**
  * The launcher's child spawn is injected, so the startup contract can be observed
@@ -74,7 +75,7 @@ test("daemon-owned spawn launches lore-model in --stdio mode and enforces startu
       "--threads",
       "1",
       "--device",
-      expect.stringMatching(/^(auto|cpu|metal)$/),
+      expect.stringMatching(new RegExp(`^(${modelDeviceOverrides.join("|")})$`)),
     ]);
   } finally {
     await runtime.stop(Date.now() + 1_000);

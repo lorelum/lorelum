@@ -33,6 +33,7 @@ lore_embed_device resolve_requested_device(lore_embed_device opt) {
     if (env != nullptr) {
         if (std::strcmp(env, "cpu") == 0) return LORE_EMBED_DEVICE_CPU;
         if (std::strcmp(env, "metal") == 0) return LORE_EMBED_DEVICE_METAL;
+        if (std::strcmp(env, "cuda") == 0) return LORE_EMBED_DEVICE_CUDA;
     }
     return LORE_EMBED_DEVICE_AUTO;
 }
@@ -79,6 +80,10 @@ lore_embed_status lore_embed_open(
     }
 
     lore_embed_device req = resolve_requested_device(options->device);
+    if (req == LORE_EMBED_DEVICE_CUDA) {
+        copy_err("CUDA backend is unavailable on this platform", err_buf, err_buf_size);
+        return LORE_EMBED_ERR_BACKEND;
+    }
     if (req == LORE_EMBED_DEVICE_AUTO || req == LORE_EMBED_DEVICE_METAL) {
         std::string metal_err;
         auto metal = lore_embed::create_metal_backend(eng->model, eng->cpu_backend.get(), metal_err);
@@ -100,6 +105,18 @@ lore_embed_status lore_embed_open(
     if (!eng->cpu_backend) {
         copy_err(err, err_buf, err_buf_size);
         return LORE_EMBED_ERR_BACKEND;
+    }
+    if (req == LORE_EMBED_DEVICE_AUTO || req == LORE_EMBED_DEVICE_CUDA) {
+        std::string cuda_err;
+        auto cuda = lore_embed::create_cuda_backend(eng->model, eng->cpu_backend.get(), cuda_err);
+        if (cuda) {
+            eng->active_backend = std::move(cuda);
+        } else if (req == LORE_EMBED_DEVICE_CUDA) {
+            copy_err(cuda_err.empty() ? "CUDA backend initialization failed" : cuda_err,
+                     err_buf, err_buf_size);
+            return LORE_EMBED_ERR_BACKEND;
+        }
+        // In AUTO mode, silently and gracefully fall back to cpu_backend.
     }
 #else
     (void)resolve_requested_device;

@@ -6,10 +6,11 @@ import { platformEnvironment } from "../config/launch";
 import { waitForSettlement } from "../lifecycle/deadline";
 import { createTimeoutSignal } from "../lifecycle/timeout";
 import { EmbeddingError } from "../modules/embedding/errors";
-import type {
-  EmbeddingRuntime,
-  ModelDevice,
-  PreparedEmbeddingResources,
+import {
+  parseModelDeviceOverride,
+  type EmbeddingRuntime,
+  type ModelDevice,
+  type PreparedEmbeddingResources,
 } from "../modules/embedding/model";
 import { createPipeEmbeddingClient, type PipeEmbeddingClient } from "./pipe-embedding-client";
 
@@ -71,8 +72,7 @@ function pipeArguments(
   options: { threads?: number | undefined } = {},
 ): string[] {
   const threads = String(options.threads ?? DEFAULT_EMBEDDING_SETTINGS.threads);
-  const envDevice = process.env.LORE_EMBED_DEVICE;
-  const device = envDevice === "cpu" || envDevice === "metal" ? envDevice : "auto";
+  const device = parseModelDeviceOverride(process.env.LORE_EMBED_DEVICE) ?? "auto";
   return ["--stdio", "--model", modelPath, "--threads", threads, "--device", device];
 }
 

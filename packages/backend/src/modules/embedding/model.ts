@@ -1,8 +1,19 @@
 import buildConfig from "../../../../../native/embedding/build-config.json";
 
 export const modelStates = ["unloaded", "loading", "ready", "unloading", "failed"] as const;
-export const modelDevices = ["cpu", "metal"] as const;
+export const modelDevices = ["cpu", "metal", "cuda"] as const;
 export type ModelDevice = (typeof modelDevices)[number];
+export const modelDeviceOverrides = ["auto", ...modelDevices] as const;
+export type ModelDeviceOverride = (typeof modelDeviceOverrides)[number];
+
+export function parseModelDeviceOverride(
+  value: string | undefined,
+): ModelDeviceOverride | undefined {
+  if (value === undefined) return undefined;
+  return (modelDeviceOverrides as readonly string[]).includes(value)
+    ? (value as ModelDeviceOverride)
+    : undefined;
+}
 
 export const EMBEDDING_MODEL = Object.freeze({
   sha256: buildConfig.model.sha256,

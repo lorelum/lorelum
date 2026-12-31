@@ -2,6 +2,8 @@
 #include "../backends/cpu/query_pool.h"
 #if (defined(__x86_64__) || defined(_M_X64)) && !defined(__APPLE__)
 #include "../backends/cpu_x64/dispatch.h"
+#include "../backends/cuda/cuda_driver.h"
+#include "cuda_kernels_embedded.h"
 #endif
 #include "../core/gguf.h"
 #include "../core/plan.h"
@@ -326,6 +328,111 @@ void test_x64_isa_parity() {
         }
     }
 }
+
+void test_cuda_eligibility_and_gemm() {
+    using namespace lore_embed;
+    using namespace lore_embed::cuda;
+
+    std::string reason;
+    // Driver < 11.8 rejected
+    EXPECT_TRUE(!evaluate_cuda_device_eligibility(11070, 8, 9, kMinFreeVramBytes, reason));
+    EXPECT_TRUE(!reason.empty());
+    // Compute capability < 7.5 rejected (Pascal 6.1, Volta 7.0)
+    EXPECT_TRUE(!evaluate_cuda_device_eligibility(12000, 6, 1, kMinFreeVramBytes, reason));
+    EXPECT_TRUE(!evaluate_cuda_device_eligibility(12000, 7, 0, kMinFreeVramBytes, reason));
+    // Free VRAM < 512 MiB rejected
+    EXPECT_TRUE(!evaluate_cuda_device_eligibility(11080, 7, 5, kMinFreeVramBytes - 1, reason));
+    // Exact boundary accepted (11.8, sm_75, 512 MiB)
+    EXPECT_TRUE(evaluate_cuda_device_eligibility(11080, 7, 5, kMinFreeVramBytes, reason));
+    EXPECT_TRUE(reason.empty());
+    // Modern Ada sm_89 accepted
+    EXPECT_TRUE(evaluate_cuda_device_eligibility(12080, 8, 9, 6ull * 1024ull * 1024ull * 1024ull, reason));
+
+    // When a supported NVIDIA GPU is present on the host, also verify embedded PTX loading
+    // and Tensor Core FP16 GEMM accuracy across unaligned M and beta=0/1 residual adds.
+    std::string err;
+    const auto * api_ptr = CudaDriverApi::acquire(err);
+    if (!api_ptr) {
+        return; // Headless / non-NVIDIA host: eligibility tests above still ran.
+    }
+    const auto & api = *api_ptr;
+    SelectedCudaDevice dev;
+    if (!select_and_create_cuda_context(api, dev, err)) {
+        return;
+    }
+
+    {
+        ScopedCudaContext guard(api, dev.context);
+        EXPECT_TRUE(guard.ok());
+        if (guard.ok()) {
+            CUmodule mod = nullptr;
+            CUresult r = api.cuModuleLoadDataEx(&mod, kCudaKernelsPtx, 0, nullptr, nullptr);
+            EXPECT_EQ(r, CUDA_SUCCESS);
+            CUfunction gemm_fn = nullptr;
+            if (r == CUDA_SUCCESS && mod != nullptr) {
+                r = api.cuModuleGetFunction(&gemm_fn, mod, "gemm_f16_nt_tc");
+                EXPECT_EQ(r, CUDA_SUCCESS);
+            }
+
+            if (r == CUDA_SUCCESS && mod != nullptr && gemm_fn != nullptr) {
+                const uint32_t test_ms[] = {1u, 17u, 65u};
+                const uint32_t N = 384u;
+                const uint32_t K = 384u;
+                for (uint32_t M : test_ms) {
+                    std::vector<uint16_t> hA(M * K), hB(N * K), hC0(M * N), hC_out(M * N);
+                    for (size_t i = 0; i < hA.size(); ++i) hA[i] = f32_to_fp16_bits(std::sin(static_cast<float>(i) * 0.031f) * 0.5f);
+                    for (size_t i = 0; i < hB.size(); ++i) hB[i] = f32_to_fp16_bits(std::cos(static_cast<float>(i) * 0.017f) * 0.5f);
+                    for (size_t i = 0; i < hC0.size(); ++i) hC0[i] = f32_to_fp16_bits(std::sin(static_cast<float>(i) * 0.07f) * 0.25f);
+
+                    DeviceBuffer dA, dB, dC;
+                    const bool alloc_ok = dA.alloc(api, hA.size() * 2, err) &&
+                                          dB.alloc(api, hB.size() * 2, err) &&
+                                          dC.alloc(api, hC0.size() * 2, err);
+                    EXPECT_TRUE(alloc_ok);
+                    if (!alloc_ok) break;
+                    EXPECT_EQ(api.cuMemcpyHtoD(dA.ptr(), hA.data(), hA.size() * 2), CUDA_SUCCESS);
+                    EXPECT_EQ(api.cuMemcpyHtoD(dB.ptr(), hB.data(), hB.size() * 2), CUDA_SUCCESS);
+
+                    for (int add_c = 0; add_c <= 1; ++add_c) {
+                        EXPECT_EQ(api.cuMemcpyHtoD(dC.ptr(), hC0.data(), hC0.size() * 2), CUDA_SUCCESS);
+                        CUdeviceptr pA = dA.ptr(), pB = dB.ptr(), pC = dC.ptr();
+                        uint32_t aM = M, aN = N, aK = K;
+                        int aAdd = add_c;
+                        void * params[7] = {&pA, &pB, &pC, &aM, &aN, &aK, &aAdd};
+                        r = api.cuLaunchKernel(
+                            gemm_fn,
+                            (N + 63u) / 64u, (M + 63u) / 64u, 1u,
+                            128u, 1u, 1u,
+                            0u, nullptr, params, nullptr);
+                        EXPECT_EQ(r, CUDA_SUCCESS);
+                        if (r != CUDA_SUCCESS) break;
+                        EXPECT_EQ(api.cuMemcpyDtoHAsync(hC_out.data(), dC.ptr(), hC_out.size() * 2, nullptr), CUDA_SUCCESS);
+                        EXPECT_EQ(api.cuStreamSynchronize(nullptr), CUDA_SUCCESS);
+
+                        double max_abs_err = 0.0;
+                        for (uint32_t m = 0; m < M; ++m) {
+                            for (uint32_t n = 0; n < N; ++n) {
+                                double ref = add_c ? static_cast<double>(fp16_bits_to_f32(hC0[m * N + n])) : 0.0;
+                                for (uint32_t k = 0; k < K; ++k) {
+                                    ref += static_cast<double>(fp16_bits_to_f32(hA[m * K + k])) *
+                                           static_cast<double>(fp16_bits_to_f32(hB[n * K + k]));
+                                }
+                                double got = static_cast<double>(fp16_bits_to_f32(hC_out[m * N + n]));
+                                EXPECT_TRUE(std::isfinite(got));
+                                max_abs_err = std::max(max_abs_err, std::fabs(got - ref));
+                            }
+                        }
+                        EXPECT_TRUE(max_abs_err < 0.05);
+                    }
+                }
+            }
+            if (mod != nullptr) {
+                api.cuModuleUnload(mod);
+            }
+        }
+    }
+    api.cuCtxDestroy(dev.context);
+}
 #endif
 
 } // namespace
@@ -338,6 +445,7 @@ int main() {
     test_gguf_rejects_invalid_files();
 #if (defined(__x86_64__) || defined(_M_X64)) && !defined(__APPLE__)
     test_x64_isa_parity();
+    test_cuda_eligibility_and_gemm();
 #endif
     if (g_failures > 0) {
         std::cerr << g_failures << " test assertion(s) failed\n";
